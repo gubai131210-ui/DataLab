@@ -25,6 +25,7 @@
 #include <QLineEdit>
 #include <QLineF>
 #include <QMenu>
+#include <QPointer>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
@@ -488,7 +489,10 @@ void AnalysisChartWidget::contextMenuEvent(QContextMenuEvent* event)
     event->accept();
     const auto hit = hit_test(event->pos());
     clear_hover();
-    QMenu menu(this);
+    const QPointer<AnalysisChartWidget> owner(this);
+    // A tab can be closed while the popup's event loop is running.
+    QMenu menu;
+    connect(this, &QObject::destroyed, &menu, &QMenu::close);
     QAction* element_edit_action = hit.has_value() ? menu.addAction(QStringLiteral("编辑当前对象…")) : nullptr;
     QAction* edit_action = menu.addAction(QStringLiteral("编辑图形…"));
     QAction* full_action = menu.addAction(QStringLiteral("完整属性…"));
@@ -498,7 +502,7 @@ void AnalysisChartWidget::contextMenuEvent(QContextMenuEvent* event)
     QAction* fit_action = menu.addAction(QStringLiteral("适合窗口"));
     QAction* clear_action = menu.addAction(QStringLiteral("清除刷选"));
     QAction* chosen = menu.exec(event->globalPos());
-    if (chosen == nullptr) return;
+    if (!owner || chosen == nullptr) return;
     if (chosen == edit_action || (element_edit_action != nullptr && chosen == element_edit_action)) {
         enter_edit_mode(hit.has_value() ? chart_interaction::element_path(model_, chart_interaction::element_for_hit(*hit)) : QString());
         if (hit.has_value() && hit->series_index.has_value() && panel_ != nullptr) panel_->set_selected_series(*hit->series_index);

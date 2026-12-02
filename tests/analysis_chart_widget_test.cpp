@@ -5,6 +5,7 @@
 #include <QClipboard>
 #include <QMenu>
 #include <QMimeData>
+#include <QPointer>
 #include <QTest>
 #include <QTimer>
 
@@ -14,6 +15,7 @@ class AnalysisChartWidgetTest final : public QObject {
 private slots:
     void doubleClickDoesNotOpenGraphProperties();
     void contextMenuProvidesGraphPropertiesAction();
+    void closingChartClosesItsContextMenu();
     void browseModeKeepsChartSurface();
     void copyToClipboardPublishesImageMime();
     void copyIncludesVisibilityFootnoteWhenHidden();
@@ -59,7 +61,12 @@ void AnalysisChartWidgetTest::contextMenuProvidesGraphPropertiesAction()
         auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
         if (menu != nullptr) {
             for (QAction* action : menu->actions()) {
-                has_edit_action = action->text().contains(QStringLiteral("编辑图形"));
+                if (action->text().contains(QStringLiteral("编辑图形"))) {
+                    has_edit_action = true;
+                    menu->setActiveAction(action);
+                    QTest::keyClick(menu, Qt::Key_Return);
+                    break;
+                }
             }
             menu->close();
         }
@@ -68,6 +75,34 @@ void AnalysisChartWidgetTest::contextMenuProvidesGraphPropertiesAction()
 
     QVERIFY(event.isAccepted());
     QVERIFY(has_edit_action);
+    auto* properties = widget.findChild<QWidget*>(QStringLiteral("graph_properties_panel"));
+    QVERIFY(properties != nullptr);
+    QVERIFY(properties->isVisible());
+}
+
+void AnalysisChartWidgetTest::closingChartClosesItsContextMenu()
+{
+    QPointer<AnalysisChartWidget> chart = new AnalysisChartWidget;
+    chart->set_model(make_chart_model());
+    chart->show();
+    QVERIFY(QTest::qWaitForWindowExposed(chart));
+    const QPoint position(80, 80);
+    QContextMenuEvent event(QContextMenuEvent::Mouse, position, chart->mapToGlobal(position));
+    bool timed_out = false;
+    QTimer fallback;
+    fallback.setSingleShot(true);
+    connect(&fallback, &QTimer::timeout, this, [&timed_out] {
+        timed_out = true;
+        if (auto* popup = QApplication::activePopupWidget()) {
+            popup->close();
+        }
+    });
+    fallback.start(1000);
+    QTimer::singleShot(0, this, [chart] { delete chart.data(); });
+    QApplication::sendEvent(chart, &event);
+    QVERIFY(chart.isNull());
+    QVERIFY(!timed_out);
+    QVERIFY(QApplication::activePopupWidget() == nullptr);
 }
 
 void AnalysisChartWidgetTest::browseModeKeepsChartSurface()
