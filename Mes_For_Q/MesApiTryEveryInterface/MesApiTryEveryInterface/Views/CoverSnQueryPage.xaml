@@ -1,0 +1,28 @@
+<UserControl x:Class="MesApiTryEveryInterface.Views.CoverSnQueryPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:ctrl="clr-namespace:MesApiTryEveryInterface.Controls"
+             mc:Ignorable="d"
+             d:DesignHeight="500" d:DesignWidth="700">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="12">
+            <TextBlock Text="【COVER_SN_QUERY】按盖板 SN 查询。根据盖板序号查询关联信息。routingData: 盖板SN。"
+                       TextWrapping="Wrap" Margin="0,0,0,12" Foreground="#333"/>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="盖板 SN：" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBox x:Name="TbCoverSn" Grid.Column="1" Padding="6,4" Margin="0,0,8,0" VerticalContentAlignment="Center"/>
+                <Button x:Name="BtnQuery" Content="按盖板 SN 查询" Grid.Column="2" Padding="12,6" Click="BtnQuery_Click"/>
+            </Grid>
+            <Border BorderBrush="#ddd" BorderThickness="1" Padding="8" CornerRadius="2" Margin="0,12,0,0">
+                <ctrl:ApiResultViewer x:Name="ResultViewer"/>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

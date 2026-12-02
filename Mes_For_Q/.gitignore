@@ -1,0 +1,27 @@
+# Local MES credentials - NEVER commit.
+mes/mes_local_config.h
+MesApiTryEveryInterface/MesApiTryEveryInterface/MesApi/MesLocalConfig.cs
+
+# Build output and release packages
+build/
+build-*/
+dist/
+release/
+*.zip
+*.exe
+*.dll
+
+# Local data
+*.db
+MesApiLog/
+
+# IDE
+.qtcreator/
+.vs/
+*.user
+*.user.*
+
+# C# reference project output
+packages/
+bin/
+obj/

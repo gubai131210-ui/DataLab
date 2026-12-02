@@ -1,0 +1,14 @@
+// Template for MesLocalConfig.cs (ignored by git).
+// Copy this file to MesLocalConfig.cs in the same folder and fill in the real values.
+
+namespace MesApiTryEveryInterface
+{
+    internal static class MesLocalConfig
+    {
+        public const string SecretKey = "YOUR_SECRET_KEY";
+        public const string TokenID = "YOUR_TOKEN_ID";
+        public const string ServerIP = "MES_SERVER_IP";
+        public const string VirtualIP = "MES_VIRTUAL_IP";
+        public const string EmployeeNo = "YOUR_EMPLOYEE_NO";
+    }
+}

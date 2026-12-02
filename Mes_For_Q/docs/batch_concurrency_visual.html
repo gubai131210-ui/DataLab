@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mes_For_Q 批量并发查询 · 可视化</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --panel: #1a2332;
+      --panel2: #243044;
+      --text: #e8eef7;
+      --muted: #8fa3bf;
+      --accent: #42a5f5;
+      --green: #66bb6a;
+      --orange: #ffa726;
+      --red: #ef5350;
+      --purple: #ab47bc;
+      --slot: #2d3a4f;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 24px;
+    }
+    h1 { font-size: 1.5rem; margin-bottom: 6px; }
+    .subtitle { color: var(--muted); margin-bottom: 24px; font-size: 0.95rem; }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .card h2 {
+      font-size: 1rem;
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .badge {
+      font-size: 0.7rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--panel2);
+      color: var(--muted);
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 16px;
+    }
+    button, select {
+      background: var(--panel2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 14px;
+      cursor: pointer;
+      font-size: 0.9rem;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: #1565c0; border-color: #1565c0; }
+    label { color: var(--muted); font-size: 0.85rem; }
+    input[type=range] { width: 120px; vertical-align: middle; }
+
+    /* Pipeline */
+    .pipeline {
+      display: flex;
+      align-items: stretch;
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 8px;
+    }
+    .stage {
+      min-width: 140px;
+      background: var(--panel2);
+      border-radius: 10px;
+      padding: 10px;
+      border: 1px dashed var(--border);
+    }
+    .stage.active { border-color: var(--accent); box-shadow: 0 0 0 1px #1565c044; }
+    .stage-title { font-size: 0.75rem; color: var(--muted); margin-bottom: 8px; }
+    .arrow { align-self: center; color: var(--muted); font-size: 1.2rem; }
+
+    /* Queue & pool */
+    .queue, .pool, .slots {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-height: 120px;
+    }
+    .task-chip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: var(--slot);
+      border: 1px solid var(--border);
+      font-size: 0.82rem;
+      animation: fadeIn 0.25s ease;
+    }
+    .task-chip .idx {
+      background: #1565c0;
+      color: white;
+      font-weight: 700;
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.75rem;
+      flex-shrink: 0;
+    }
+    .task-chip.in-flight {
+      border-color: var(--orange);
+      background: #3d2f1a;
+    }
+    .task-chip.done {
+      border-color: var(--green);
+      background: #1e3a24;
+      opacity: 0.7;
+    }
+    .task-chip.failed { border-color: var(--red); background: #3a1e1e; }
+
+    /* Table preview */
+    .table-preview {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.82rem;
+    }
+    .table-preview th, .table-preview td {
+      border: 1px solid var(--border);
+      padding: 6px 10px;
+      text-align: left;
+    }
+    .table-preview th { background: var(--panel2); color: var(--muted); }
+    .table-preview tr.empty td { color: #556; font-style: italic; }
+    .table-preview tr.filled td { background: #1e2d1e; }
+    .table-preview tr.filled-late td { background: #1e2838; }
+    .row-idx { color: var(--accent); font-weight: 700; width: 36px; }
+
+    /* Log */
+    .log {
+      background: #0a0e14;
+      border-radius: 8px;
+      padding: 10px;
+      height: 160px;
+      overflow-y: auto;
+      font-family: Consolas, "Cascadia Code", monospace;
+      font-size: 0.78rem;
+    }
+    .log div { margin-bottom: 4px; }
+    .log .t { color: var(--muted); }
+    .log .ok { color: var(--green); }
+    .log .warn { color: var(--orange); }
+    .log .info { color: var(--accent); }
+
+    /* Legend */
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 12px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    .legend span::before {
+      content: "";
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+    .legend .l-queue::before { background: var(--slot); border: 1px solid var(--border); }
+    .legend .l-flight::before { background: #3d2f1a; border: 1px solid var(--orange); }
+    .legend .l-done::before { background: #1e3a24; border: 1px solid var(--green); }
+
+    .key-point {
+      background: #1565c015;
+      border-left: 3px solid var(--accent);
+      padding: 10px 12px;
+      border-radius: 0 8px 8px 0;
+      margin-top: 12px;
+      font-size: 0.88rem;
+    }
+    .key-point strong { color: var(--accent); }
+
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
+    .pulse { animation: pulse 1s infinite; }
+
+    .phase-tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+    .phase-tab {
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 0.8rem;
+      background: var(--panel2);
+      color: var(--muted);
+    }
+    .phase-tab.on { background: #1565c0; color: white; }
+  </style>
+</head>
+<body>
+  <h1>Mes_For_Q 批量并发查询 · 可视化</h1>
+  <p class="subtitle">不是「一次请求塞多个 SN」，而是「多条独立 HTTP 同时在途 + 按 task.index 写固定槽位」</p>
+
+  <div class="controls card" style="margin-bottom:16px">
+    <button class="primary" id="btnStart">▶ 开始模拟</button>
+    <button id="btnReset">↺ 重置</button>
+    <label>并发数 <input type="range" id="concurrency" min="1" max="5" value="3" /> <span id="concVal">3</span></label>
+    <label>场景
+      <select id="scenario">
+        <option value="getsn">GetSnInfo（3 个 SN）</option>
+        <option value="testvalue">TestValueQuery 直查（2 SN × 2 Item = 4 任务）</option>
+        <option value="twophase">TestValueQuery 非直查（2 阶段）</option>
+      </select>
+    </label>
+    <label>返回顺序
+      <select id="returnOrder">
+        <option value="random">随机（模拟真实网络）</option>
+        <option value="reverse">故意倒序返回</option>
+        <option value="inorder">按 index 顺序</option>
+      </select>
+    </label>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>① 任务展开 <span class="badge">启动前编好 index</span></h2>
+      <div id="taskList" class="queue"></div>
+      <div class="key-point">
+        <strong>要点：</strong>表格第 N 行 = <code>task.index = N</code>，与 HTTP 返回先后无关。
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>② 并发池 <span class="badge">最多 N 条在途</span></h2>
+      <div class="phase-tabs">
+        <span class="phase-tab on" id="tabPhase">阶段: Query</span>
+        <span class="phase-tab" id="tabActive">在途: 0</span>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div>
+          <div class="stage-title">待发送队列</div>
+          <div id="pending" class="queue"></div>
+        </div>
+        <div>
+          <div class="stage-title">正在飞行 ✈</div>
+          <div id="inflight" class="pool"></div>
+        </div>
+      </div>
+      <div class="legend">
+        <span class="l-queue">等待</span>
+        <span class="l-flight">HTTP 进行中</span>
+        <span class="l-done">已完成</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:16px">
+    <h2>③ 固定槽位写入 → 表格展示 <span class="badge">按 index，不按返回顺序</span></h2>
+    <table class="table-preview">
+      <thead>
+        <tr><th>#</th><th>输入 SN</th><th>TestItem</th><th>结果</th><th>状态</th></tr>
+      </thead>
+      <tbody id="tableBody"></tbody>
+    </table>
+    <div class="key-point" id="orderNote">
+      <strong>观察：</strong>即使 SN002 先返回，也会写入第 1 行（index=1），表格顺序始终与粘贴顺序一致。
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>④ 事件日志</h2>
+    <div class="log" id="log"></div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h2>架构对照（与代码一致）</h2>
+    <div class="pipeline">
+      <div class="stage">
+        <div class="stage-title">MainWindow</div>
+        <div style="font-size:0.82rem;color:var(--muted)">粘贴 SN → expand_batch_tasks → BatchJobConfig</div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="stage active">
+        <div class="stage-title">MesBatchRunner</div>
+        <div style="font-size:0.82rem;color:var(--muted)">dispatch_query / active_count / 重试 / 停止</div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="stage">
+        <div class="stage-title">MesApiService</div>
+        <div style="font-size:0.82rem;color:var(--muted)">QNetworkAccessManager 异步 POST</div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="stage">
+        <div class="stage-title">callback</div>
+        <div style="font-size:0.82rem;color:var(--muted)">complete_task(index, row)</div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="stage">
+        <div class="stage-title">UI 表格</div>
+        <div style="font-size:0.82rem;color:var(--muted)">batch_rows_[index] 节流刷新</div>
+      </div>
+    </div>
+  </div>
+
+<script>
+const $ = id => document.getElementById(id);
+
+let tasks = [];
+let pending = [];
+let inflight = [];
+let results = [];
+let timer = null;
+let phase = 'Query';
+let resolveCache = {};
+
+function buildTasks(scenario) {
+  if (scenario === 'getsn') {
+    return ['SN001','SN002','SN003'].map((sn, i) => ({
+      index: i, input_sn: sn, test_item: '', phase: 'query', api: 'get_sn_info'
+    }));
+  }
+  if (scenario === 'testvalue') {
+    const sns = ['SN001','SN002'];
+    const items = ['Voltage','Current'];
+    const out = [];
+    let idx = 0;
+    for (const sn of sns) for (const item of items)
+      out.push({ index: idx++, input_sn: sn, test_item: item, phase: 'query', api: 'test_value_query' });
+    return out;
+  }
+  // twophase
+  const sns = ['SN001','SN002'];
+  const items = ['Voltage','Current'];
+  const resolve = sns.map((sn, i) => ({ index: i, input_sn: sn, test_item: '', phase: 'resolve', api: 'get_sn_info' }));
+  const query = [];
+  let idx = 0;
+  for (const sn of sns) for (const item of items)
+    query.push({ index: idx++, input_sn: sn, test_item: item, phase: 'query', api: 'test_value_query', needsResolve: true });
+  return { resolve, query };
+}
+
+function renderTaskList() {
+  const el = $('taskList');
+  el.innerHTML = '';
+  const list = Array.isArray(tasks) ? tasks : [...(tasks.resolve||[]), ...(tasks.query||[])];
+  list.forEach(t => {
+    el.innerHTML += chip(t, false);
+  });
+}
+
+function chip(t, state) {
+  const cls = state === 'flight' ? 'in-flight' : state === 'done' ? 'done' : state === 'fail' ? 'failed' : '';
+  const api = t.api === 'get_sn_info' ? 'GetSnInfo' : 'TestValue';
+  const extra = t.test_item ? ` / ${t.test_item}` : '';
+  return `<div class="task-chip ${cls}"><span class="idx">${t.index}</span><span>${t.input_sn}${extra} <small style="color:var(--muted)">[${api}]</small></span></div>`;
+}
+
+function renderTable() {
+  const tbody = $('tableBody');
+  tbody.innerHTML = '';
+  const displayTasks = getQueryTasks();
+  displayTasks.forEach(t => {
+    const r = results[t.index];
+    const empty = !r;
+    const tr = document.createElement('tr');
+    tr.className = empty ? 'empty' : (r.late ? 'filled-late' : 'filled');
+    tr.innerHTML = `
+      <td class="row-idx">${t.index}</td>
+      <td>${t.input_sn}</td>
+      <td>${t.test_item || '—'}</td>
+      <td>${empty ? '…' : r.value}</td>
+      <td>${empty ? '等待' : r.status}</td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+function getQueryTasks() {
+  if (Array.isArray(tasks)) return tasks;
+  return tasks.query || [];
+}
+
+function getAllPendingTasks() {
+  if (Array.isArray(tasks)) return [...tasks];
+  if (phase === 'ResolveSn') return [...(tasks.resolve||[])];
+  return [...(tasks.query||[])];
+}
+
+function log(msg, cls='info') {
+  const d = document.createElement('div');
+  const now = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  d.innerHTML = `<span class="t">[${now}]</span> <span class="${cls}">${msg}</span>`;
+  $('log').prepend(d);
+}
+
+function renderQueues() {
+  $('pending').innerHTML = pending.map(t => chip(t)).join('') || '<div style="color:var(--muted);font-size:0.8rem">（空）</div>';
+  $('inflight').innerHTML = inflight.map(t => chip(t, 'flight')).join('') || '<div style="color:var(--muted);font-size:0.8rem">（空）</div>';
+  $('tabPhase').textContent = '阶段: ' + phase;
+  $('tabActive').textContent = '在途: ' + inflight.length;
+}
+
+function shuffle(arr) {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function reset() {
+  clearInterval(timer);
+  timer = null;
+  phase = 'Query';
+  resolveCache = {};
+  results = [];
+  inflight = [];
+  const scenario = $('scenario').value;
+  const raw = buildTasks(scenario);
+  if (Array.isArray(raw)) {
+    tasks = raw;
+    pending = raw.map(t => ({...t}));
+  } else {
+    tasks = raw;
+    phase = 'ResolveSn';
+    pending = (raw.resolve||[]).map(t => ({...t}));
+  }
+  $('log').innerHTML = '';
+  renderTaskList();
+  renderTable();
+  renderQueues();
+  log('已重置。点击「开始模拟」观察并发调度。');
+}
+
+function dispatch() {
+  const maxConc = +$('concurrency').value;
+  while (inflight.length < maxConc && pending.length > 0) {
+    const t = pending.shift();
+    inflight.push(t);
+    log(`发出 HTTP → task.index=${t.index} ${t.input_sn}${t.test_item?'/'+t.test_item:''} (${t.api})`, 'warn');
+    scheduleComplete(t);
+  }
+  renderQueues();
+  if (pending.length === 0 && inflight.length === 0) {
+    if (!Array.isArray(tasks) && phase === 'ResolveSn') {
+      phase = 'Query';
+      pending = (tasks.query||[]).map(t => ({...t}));
+      log('── 阶段 A 完成，进入阶段 B：并发 test_value_query ──', 'info');
+      renderQueues();
+      dispatch();
+      return;
+    }
+    log('✓ 全部任务完成。表格顺序 = index 顺序。', 'ok');
+    clearInterval(timer);
+  }
+}
+
+function scheduleComplete(t) {
+  const base = 600 + Math.random() * 1200;
+  const delay = base / (+$('concurrency').value * 0.5 + 0.5);
+  setTimeout(() => onComplete(t), delay);
+}
+
+function onComplete(t) {
+  inflight = inflight.filter(x => x.index !== t.index || x.phase !== t.phase);
+  const fail = Math.random() < 0.05;
+  if (t.phase === 'resolve' || t.api === 'get_sn_info') {
+    if (!fail) resolveCache[t.input_sn] = true;
+  }
+  if (t.needsResolve && !resolveCache[t.input_sn]) {
+    results[t.index] = { value: '—', status: 'GetSnInfo失败', late: true };
+    log(`← 回调 task.index=${t.index} 失败（SN 未解析）`, 'warn');
+  } else {
+    const val = t.test_item ? `${(Math.random()*5+1).toFixed(2)} V` : `内部SN_${t.input_sn.slice(-3)}`;
+    results[t.index] = { value: val, status: fail ? '失败' : '成功', late: inflight.length > 0 };
+    log(`← 回调 task.index=${t.index} 写入 batch_rows_[${t.index}]（${fail?'失败':'成功'}）`, fail?'warn':'ok');
+  }
+  renderTable();
+  renderQueues();
+  dispatch();
+}
+
+function startSim() {
+  if (timer) return;
+  reset();
+  const order = $('returnOrder').value;
+  let list = getAllPendingTasks();
+  if (order === 'reverse') list = [...list].reverse();
+  else if (order === 'random') list = shuffle(list);
+  pending = list.map(t => ({...t}));
+  log(`开始：并发=${$('concurrency').value}，待处理=${pending.length} 条`, 'info');
+  timer = setInterval(dispatch, 400);
+  dispatch();
+}
+
+$('concurrency').oninput = e => $('concVal').textContent = e.target.value;
+$('btnStart').onclick = startSim;
+$('btnReset').onclick = reset;
+$('scenario').onchange = () => {
+  $('orderNote').innerHTML = $('scenario').value === 'twophase'
+    ? '<strong>两阶段：</strong>阶段 A 对<strong>去重 SN</strong>并发 GetSnInfo；阶段 B 对每个 (SN×TestItem) 并发 test_value_query。同一 SN 只解析一次。'
+    : '<strong>观察：</strong>即使 SN002 先返回，也会写入第 1 行（index=1），表格顺序始终与粘贴顺序一致。';
+  reset();
+};
+
+reset();
+</script>
+</body>
+</html>

@@ -1,0 +1,37 @@
+<UserControl x:Class="MesApiTryEveryInterface.Views.GetMoInfoPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:ctrl="clr-namespace:MesApiTryEveryInterface.Controls"
+             mc:Ignorable="d"
+             d:DesignHeight="500" d:DesignWidth="700">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="12">
+            <TextBlock Text="根据工单查询目标数量、客户代码等。可先输入 SN 用「从 SN 带出」自动填入工单号。"
+                       TextWrapping="Wrap" Margin="0,0,0,12" Foreground="#333"/>
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="120"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="moType：" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBox x:Name="TbMoType" Grid.Column="1" Padding="6,4" Text="0" VerticalContentAlignment="Center"/>
+                <TextBlock Grid.Column="2" Text="mo：" VerticalAlignment="Center" Margin="16,0,8,0"/>
+                <TextBox x:Name="TbMo" Grid.Column="3" Padding="6,4" VerticalContentAlignment="Center"/>
+                <Button x:Name="BtnLoadFromSn" Content="从 SN 带出" Grid.Column="4" Padding="8,6" Margin="8,0,0,0" Click="BtnLoadFromSn_Click"/>
+            </Grid>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                <TextBlock Text="或输入 SN 带出工单：" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBox x:Name="TbSnForMo" Width="180" Padding="6,4" VerticalContentAlignment="Center"/>
+            </StackPanel>
+            <Button x:Name="BtnGetMoInfo" Content="调用 GetMoInfo" Padding="12,6" HorizontalAlignment="Left" Click="BtnGetMoInfo_Click"/>
+            <Border BorderBrush="#ddd" BorderThickness="1" Padding="8" CornerRadius="2" Margin="0,12,0,0">
+                <ctrl:ApiResultViewer x:Name="ResultViewer"/>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

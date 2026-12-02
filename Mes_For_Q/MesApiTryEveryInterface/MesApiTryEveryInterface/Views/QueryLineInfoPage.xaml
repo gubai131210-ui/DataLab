@@ -1,0 +1,36 @@
+<UserControl x:Class="MesApiTryEveryInterface.Views.QueryLineInfoPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:ctrl="clr-namespace:MesApiTryEveryInterface.Controls"
+             mc:Ignorable="d"
+             d:DesignHeight="500" d:DesignWidth="700">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="12">
+            <TextBlock Text="查询指定线别的段、组、站等信息。入参：厂区、人员工号、线别名称（LINE_NAME 为 ALL 时可查全部线别）。"
+                       TextWrapping="Wrap" Margin="0,0,0,12" Foreground="#333"/>
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <TextBlock Text="factory：" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBox x:Name="TbFactory" Grid.Column="1" Padding="6,4" Margin="0,0,0,6" Text="WJ7" VerticalContentAlignment="Center"/>
+                <TextBlock Grid.Row="1" Text="EMP_NO：" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBox x:Name="TbEmpNo" Grid.Row="1" Grid.Column="1" Padding="6,4" Margin="0,0,0,6" VerticalContentAlignment="Center"/>
+                <TextBlock Grid.Row="2" Text="LINE_NAME：" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBox x:Name="TbLineName" Grid.Row="2" Grid.Column="1" Padding="6,4" VerticalContentAlignment="Center"/>
+            </Grid>
+            <Button x:Name="BtnQuery" Content="调用 QueryLineInfo" Padding="12,6" HorizontalAlignment="Left" Click="BtnQuery_Click"/>
+            <Border BorderBrush="#ddd" BorderThickness="1" Padding="8" CornerRadius="2" Margin="0,12,0,0">
+                <ctrl:ApiResultViewer x:Name="ResultViewer"/>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

@@ -1,0 +1,28 @@
+<UserControl x:Class="MesApiTryEveryInterface.Views.GetSnRouteInfoPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:ctrl="clr-namespace:MesApiTryEveryInterface.Controls"
+             mc:Ignorable="d"
+             d:DesignHeight="500" d:DesignWidth="700">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="12">
+            <TextBlock Text="获取序号已过途程信息：查询序号已经经过的途程信息。返回格式为：组别1;过站时间1;}组别2;过站时间2;}…"
+                       TextWrapping="Wrap" Margin="0,0,0,12" Foreground="#333"/>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="SN（内部序号）：" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBox x:Name="TbSn" Grid.Column="1" Padding="6,4" Margin="0,0,8,0" VerticalContentAlignment="Center"/>
+                <Button x:Name="BtnGetSnRouteInfo" Content="获取途程信息" Grid.Column="2" Padding="12,6" Click="BtnGetSnRouteInfo_Click"/>
+            </Grid>
+            <Border BorderBrush="#ddd" BorderThickness="1" Padding="8" CornerRadius="2" Margin="0,12,0,0">
+                <ctrl:ApiResultViewer x:Name="ResultViewer"/>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>
