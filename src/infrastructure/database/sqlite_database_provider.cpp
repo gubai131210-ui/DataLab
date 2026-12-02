@@ -567,6 +567,15 @@ private:
             table.row_ids.push_back(row_id);
         }
 
+        if (const QSqlError error = query.lastError(); error.isValid()) {
+            query.finish();
+            if (in_transaction) {
+                db->rollback();
+            }
+            return domain::DatabaseResult<domain::ImportedTable>::failure(
+                "fetch_failed", sanitize_error(error));
+        }
+
         if (in_transaction && !db->commit()) {
             db->rollback();
             return domain::DatabaseResult<domain::ImportedTable>::failure(

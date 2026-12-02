@@ -430,6 +430,12 @@ private:
             table.cell_states.push_back(std::move(states));
             table.row_ids.push_back(synthetic++);
         }
+        if (const QSqlError error = query.lastError(); error.isValid()) {
+            query.finish();
+            return domain::DatabaseResult<domain::ImportedTable>::failure(
+                "fetch_failed", sanitize_error(error));
+        }
+
         if (used_keyset) {
             imported.diagnostics.push_back(
                 {"keyset_paging", "使用 keyset 分页。", "info", false});

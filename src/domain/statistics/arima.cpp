@@ -395,8 +395,10 @@ bool fit_on_differenced_series(
         result.intercept = std::accumulate(differenced.begin(), differenced.end(), 0.0)
             / static_cast<double>(differenced.size());
         result.sse = 0.0;
+        result.residuals.reserve(differenced.size());
         for (const double value : differenced) {
             const double residual = value - result.intercept;
+            result.residuals.push_back(residual);
             result.sse += residual * residual;
         }
         diff_forecasts.assign(forecast_periods, result.intercept);
@@ -415,11 +417,12 @@ bool fit_on_differenced_series(
     result.forecasts = order.d > 0
         ? integrate_forecasts(last_levels, diff_forecasts, order.d)
         : diff_forecasts;
-    result.fitted.assign(observations.size(), observations.front());
-    result.residuals.assign(observations.size(), 0.0);
-    for (std::size_t index = 1; index < observations.size(); ++index) {
-        result.fitted[index] = observations[index - 1];
-        result.residuals[index] = observations[index] - result.fitted[index];
+    // One-step fits use observed history. Integrating a difference with that
+    // history preserves its one-step error on the original scale.
+    result.residuals.insert(result.residuals.begin(), static_cast<std::size_t>(order.d), 0.0);
+    result.fitted = observations;
+    for (std::size_t index = 0; index < observations.size(); ++index) {
+        result.fitted[index] -= result.residuals[index];
     }
     information_criteria(result, std::max<std::size_t>(1, effective_n), parameter_count(order));
     intervals(result, std::max(result.sse / static_cast<double>(std::max<std::size_t>(1, effective_n)),

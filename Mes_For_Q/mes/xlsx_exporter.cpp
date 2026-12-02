@@ -2,6 +2,8 @@
 
 #include <QFileInfo>
 #include <QDir>
+#include <QSaveFile>
+#include <QTemporaryFile>
 
 #include <xlsxdocument.h>
 #include <xlsxformat.h>
@@ -11,6 +13,12 @@ bool XlsxExporter::write(const QString& file_path, const QStringList& headers,
     if (headers.isEmpty()) {
         if (error_message != nullptr) {
             *error_message = QStringLiteral("没有可导出的列。");
+        }
+        return false;
+    }
+    if (headers.size() > 16384 || rows.size() > 1048575) {
+        if (error_message != nullptr) {
+            *error_message = QStringLiteral("结果超出单个 Excel 工作表的行列上限，请分批导出。");
         }
         return false;
     }
@@ -48,7 +56,18 @@ bool XlsxExporter::write(const QString& file_path, const QStringList& headers,
                            cell_format);
         }
     }
-    if (!document.saveAs(file_path)) {
+    // QXlsx closes its output device, while QSaveFile must be closed by commit().
+    QTemporaryFile package(file_info.absolutePath() + QStringLiteral("/.mes-export-XXXXXX"));
+    QSaveFile file(file_path);
+    bool saved = package.open() && document.saveAs(&package);
+    package.close();
+    QFile input(package.fileName());
+    saved = saved && input.open(QIODevice::ReadOnly) && file.open(QIODevice::WriteOnly);
+    while (saved && !input.atEnd()) {
+        const QByteArray chunk = input.read(1024 * 1024);
+        saved = !chunk.isEmpty() && file.write(chunk) == chunk.size();
+    }
+    if (!saved || !file.commit()) {
         if (error_message != nullptr) {
             *error_message = QStringLiteral("XLSX 文件保存失败：") + file_path;
         }
