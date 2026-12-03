@@ -9,7 +9,8 @@ include(FetchContent)
 FetchContent_Declare(
     QXlsx
     GIT_REPOSITORY https://github.com/QtExcel/QXlsx.git
-    GIT_TAG master
+    # Reuse the validated revision without fetching if it is already cached.
+    GIT_TAG 93f9864a19e4badd8c1bc5c9bd1a66e34682b759
     SOURCE_SUBDIR QXlsx
 )
 FetchContent_MakeAvailable(QXlsx)
