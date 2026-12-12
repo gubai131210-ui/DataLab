@@ -85,7 +85,7 @@ void G9ShowYourWorkDeepenTrackTest::capabilityPilotL3Steps()
     QVERIFY(tr.steps.size() >= 2);
     QVERIFY(has_step_field(tr, "expression_before"));
     QVERIFY(has_step_field(tr, "value"));
-    QVERIFY(!tr.plain_formula.contains(QStringLiteral("主公式")));
+    QVERIFY(tr.plain_formula.find("主公式") == std::string::npos);
 }
 
 void G9ShowYourWorkDeepenTrackTest::oneSampleTPilotL3Steps()
@@ -130,7 +130,7 @@ void G9ShowYourWorkDeepenTrackTest::imrControlChartL3Steps()
     QVERIFY(!page.computation_traces.empty());
     const auto& tr = page.computation_traces.front();
     QVERIFY(tr.steps.size() >= 2);
-    QVERIFY(!tr.plain_formula.contains(QStringLiteral("主公式")));
+    QVERIFY(tr.plain_formula.find("主公式") == std::string::npos);
     QStringList syms;
     for (const auto& b : tr.bindings) {
         syms << QString::fromStdString(b.symbol);
@@ -154,7 +154,7 @@ void G9ShowYourWorkDeepenTrackTest::regressionFamilyL3Steps()
     QVERIFY(!page.computation_traces.empty());
     const auto& tr = page.computation_traces.front();
     QVERIFY(tr.steps.size() >= 2);
-    QVERIFY(!tr.plain_formula.contains(QStringLiteral("主公式")));
+    QVERIFY(tr.plain_formula.find("主公式") == std::string::npos);
 }
 
 void G9ShowYourWorkDeepenTrackTest::gageRrMsaL3Steps()
@@ -175,7 +175,7 @@ void G9ShowYourWorkDeepenTrackTest::gageRrMsaL3Steps()
     QVERIFY(!page.computation_traces.empty());
     const auto& tr = page.computation_traces.front();
     QVERIFY(tr.steps.size() >= 2);
-    QVERIFY(!tr.plain_formula.contains(QStringLiteral("主公式")));
+    QVERIFY(tr.plain_formula.find("主公式") == std::string::npos);
 }
 
 void G9ShowYourWorkDeepenTrackTest::deepTraceNoStubFormulaLiteral()

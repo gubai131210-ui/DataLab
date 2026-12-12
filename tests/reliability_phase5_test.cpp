@@ -374,8 +374,8 @@ private slots:
         options.valid_count = 10;
 
         std::vector<WarrantyStratumInput> strata = {
-            {"wear", "failure_mode", 60.0, 3, 1, 4, {0, 1}},
-            {"early", "failure_mode", 40.0, 1, 1, 2, {2}}};
+            {"wear", "failure_mode", 60.0, 3, 1, 4, std::nullopt, {0, 1}},
+            {"early", "failure_mode", 40.0, 1, 1, 2, std::nullopt, {2}}};
         const auto result = summarize_warranty_strata(options, strata);
         QVERIFY(result.ok);
         QVERIFY(result.uses_pooled_reliability);

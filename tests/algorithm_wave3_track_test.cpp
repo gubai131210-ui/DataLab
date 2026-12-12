@@ -116,7 +116,7 @@ void AlgorithmWave3TrackTest::logRankKGroupsThreeGroups()
     std::vector<int> groups = {0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2};
     const auto result = datalab::domain::statistics::log_rank_k_groups(
         times, events, groups);
-    QVERIFY(result.degrees_of_freedom >= 2.0);
+    QVERIFY(result.df >= 2.0);
     QVERIFY(result.p_value >= 0.0 && result.p_value <= 1.0);
     QCOMPARE(result.group_summaries.size(), std::size_t{3});
 }

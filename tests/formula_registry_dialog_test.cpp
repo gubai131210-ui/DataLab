@@ -29,31 +29,12 @@ class FormulaRegistryDialogTest final : public QObject {
     Q_OBJECT
 
 private slots:
-    void initTestCase();
     void dialogBuildsTreeAndShowsFormulaDetail();
     void searchFiltersById();
     void searchFiltersByReferenceUrl();
     void searchFiltersByResearchMdPath();
     void searchFiltersByFormulaSymbol();
-    void cleanupTestCase();
-
-private:
-    int argc_ = 1;
-    char argv0_[2] = {'t', '\0'};
-    char* argv_[1] = {argv0_};
-    QApplication* app_ = nullptr;
 };
-
-void FormulaRegistryDialogTest::initTestCase()
-{
-    app_ = new QApplication(argc_, argv_);
-}
-
-void FormulaRegistryDialogTest::cleanupTestCase()
-{
-    delete app_;
-    app_ = nullptr;
-}
 
 void FormulaRegistryDialogTest::dialogBuildsTreeAndShowsFormulaDetail()
 {

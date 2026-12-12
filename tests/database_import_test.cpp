@@ -1,3 +1,6 @@
+// Value-returning fixture helpers must abort the test on failure (Qt 6.8+).
+#define QTEST_THROW_ON_FAIL
+
 #include "application/database/database_import_service.h"
 #include "domain/column_extract.h"
 #include "domain/database/database_provider.h"
@@ -7,6 +10,7 @@
 #include "infrastructure/database/sqlite_database_provider.h"
 
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -46,18 +50,15 @@ namespace {
 QString seed_path(QTemporaryDir& dir, const QString& name, const QStringList& sqls)
 {
     const QString db_path = dir.filePath(name);
-    {
-        QSqlDatabase db = QSqlDatabase::addDatabase(
-            QStringLiteral("QSQLITE"), QStringLiteral("seed_") + name);
-        db.setDatabaseName(db_path);
-        QVERIFY(db.open());
-        QSqlQuery query(db);
-        for (const QString& sql : sqls) {
-            QVERIFY2(query.exec(sql), query.lastError().text().toUtf8().constData());
-        }
-        db.close();
+    const auto connection_name = QStringLiteral("seed_") + name;
+    const auto cleanup = qScopeGuard([&] { QSqlDatabase::removeDatabase(connection_name); });
+    auto db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection_name);
+    db.setDatabaseName(db_path);
+    QVERIFY2(db.open(), qPrintable(db.lastError().text()));
+    QSqlQuery query(db);
+    for (const QString& sql : sqls) {
+        QVERIFY2(query.exec(sql), qPrintable(query.lastError().text()));
     }
-    QSqlDatabase::removeDatabase(QStringLiteral("seed_") + name);
     return db_path;
 }
 
@@ -157,11 +158,11 @@ void DatabaseImportTest::invalidNumberGetsInvalidState()
         QStringLiteral("CREATE TABLE t(id INTEGER PRIMARY KEY, v REAL)"),
         QStringLiteral("INSERT INTO t VALUES (1, 'abc')")
     });
-    service = connect_service(registry, path2);
+    DatabaseImportService service2 = connect_service(registry, path2);
     datalab::domain::ObjectRef object{{}, "main", "t", datalab::domain::DatabaseObjectKind::table};
-    auto plan = service.build_plan(object, {"v"}, {}, "id", std::nullopt,
+    auto plan = service2.build_plan(object, {"v"}, {}, "id", std::nullopt,
                                    datalab::domain::DatabaseNullPolicy::keep_null, "t");
-    const auto imported = service.import_table(plan);
+    const auto imported = service2.import_table(plan);
     QVERIFY(imported.ok);
     QCOMPARE(imported.value.table.column_types[0], datalab::domain::ColumnType::numeric);
     QCOMPARE(imported.value.table.cell_states[0][0], datalab::domain::CellState::invalid);
@@ -274,12 +275,12 @@ void DatabaseImportTest::cancelDoesNotLeaveTable()
         db.close();
     }
     QSqlDatabase::removeDatabase(QStringLiteral("fill"));
-    service = connect_service(registry, path2);
-    plan = service.build_plan(object, {"id", "v"}, {}, "id", std::nullopt,
+    DatabaseImportService service2 = connect_service(registry, path2);
+    plan = service2.build_plan(object, {"id", "v"}, {}, "id", std::nullopt,
                               datalab::domain::DatabaseNullPolicy::keep_null, "t");
     ImportCancellationToken token2;
     token2.request_cancel();
-    const auto imported = service.import_table(plan, &token2);
+    const auto imported = service2.import_table(plan, &token2);
     // First row check happens after next(), so cancelled token should fail quickly.
     QVERIFY(!imported.ok);
     QCOMPARE(imported.error_code, std::string("cancelled"));

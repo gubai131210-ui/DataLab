@@ -13,7 +13,6 @@ class AlgorithmHelpDialogTest final : public QObject {
     Q_OBJECT
 
 private slots:
-    void initTestCase();
     void dialogBuildsTreeAndShowsDetail();
     void searchFiltersEntries();
     void formulaCopyProvidesPlainText();
@@ -21,25 +20,7 @@ private slots:
     void invalidReferenceUrlIsRejected();
     void formulaSourcesTabShowsFormulasAndLinks();
     void formulaRegistryButtonExists();
-    void cleanupTestCase();
-
-private:
-    int argc_ = 1;
-    char argv0_[2] = {'t', '\0'};
-    char* argv_[1] = {argv0_};
-    QApplication* app_ = nullptr;
 };
-
-void AlgorithmHelpDialogTest::initTestCase()
-{
-    app_ = new QApplication(argc_, argv_);
-}
-
-void AlgorithmHelpDialogTest::cleanupTestCase()
-{
-    delete app_;
-    app_ = nullptr;
-}
 
 void AlgorithmHelpDialogTest::dialogBuildsTreeAndShowsDetail()
 {

@@ -42,29 +42,47 @@ jobs:
       - name: Build
         run: |
           # Keep independent diagnostics visible even when the raw logs require sign-in.
-          $reported = 0
-          cmake --build build --parallel 2 -- -k 5 2>&1 | ForEach-Object {
+          $errors = [ordered]@{}
+          $failed = [ordered]@{}
+          cmake --build build --parallel 2 -- -k 10 2>&1 | ForEach-Object {
             $line = $_.ToString()
             Write-Host $line
-            if ($reported -lt 10) {
+            if ($errors.Count -lt 10) {
               $message = $line.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')
               if ($line -match '^(?<path>.+?):(?<row>\d+):(?:\d+:)?\s*(?:fatal )?error:') {
                 $path = $Matches.path.Replace('\','/').Replace("$($pwd.Path.Replace('\','/'))/",'')
                 $path = $path.Replace('%','%25').Replace(':','%3A').Replace(',','%2C')
-                Write-Host "::error file=$path,line=$($Matches.row)::$message"
-                $reported++
-              } elseif ($line -match 'undefined reference|multiple definition|fatal error:|AutoMoc .*error|^FAILED:') {
-                Write-Host "::error::$message"
-                $reported++
+                if (!$errors.Contains($path)) {
+                  $errors[$path] = "::error file=$path,line=$($Matches.row)::$message"
+                }
+              } elseif ($line -match 'undefined reference|multiple definition|fatal error:|AutoMoc .*error') {
+                $errors[$message] = "::error::$message"
+              } elseif ($line -match '^FAILED:') {
+                $failed[$message] = "::error::$message"
               }
             }
           }
-          exit $LASTEXITCODE
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            # Prioritize one root error per file before generic target names.
+            (@($errors.Values) + @($failed.Values)) | Select-Object -First 10 | ForEach-Object { Write-Host $_ }
+          }
+          exit $code
       - name: Layering check
         run: ./tools/check_layering.ps1
       - name: Test
         env:
           QT_QPA_PLATFORM: offscreen
-        run: ctest --test-dir build --no-tests=error --output-on-failure --timeout 300 --output-junit results.xml
+        run: |
+          $details = 0
+          ctest --test-dir build --no-tests=error --output-on-failure --timeout 300 --output-junit results.xml 2>&1 | ForEach-Object {
+            $line = $_.ToString()
+            Write-Host $line
+            if ($details -lt 10 -and $line -match '^\s*(?:FAIL!|QFATAL)\s*:\s*(?<test>[A-Za-z0-9_:]+)') {
+              Write-Host "::error::QtTest $($Matches.test)"
+              $details++
+            }
+          }
+          exit $LASTEXITCODE
       - name: Verify portable Release package
         run: cmake --build build --target package_dist
