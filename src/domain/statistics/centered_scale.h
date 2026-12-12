@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 #include <vector>
 
 namespace datalab::domain::statistics::detail {
@@ -75,6 +76,14 @@ public:
     long double deviation(double value) const { return (value * factor_ - origin_) - mean_offset_; }
     int exponent() const { return exponent_; }
     double mean() const { return restore(origin_ + mean_offset_) + static_cast<double>(residual_mean_); }
+    // Return the rounded main part and its correction in measurement units.
+    // A tiny term retained outside the scaled sum must be added exactly once.
+    std::pair<double, long double> mean_parts() const
+    {
+        const double main = restore(origin_ + mean_offset_);
+        return {main, std::ldexp(-deviation(main), exponent_) + residual_mean_};
+    }
+
     double sum() const { return restore(sum_) + static_cast<double>(residual_); }
     double restore(long double value) const
     {

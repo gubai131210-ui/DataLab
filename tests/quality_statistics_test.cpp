@@ -100,6 +100,7 @@ private slots:
     void buildsDescriptiveBoxAndIndividualPlots();
     void buildsNormalityOutputContract();
     void buildsOneWayAnovaIntervalAndResidualPlots();
+    void buildsWelchAndGamesHowellWithSourceRows();
     void preservesAnovaResidualsInWorksheetOrder();
     void skipsTablesWhenRegressionCannotBeEstimated();
     void showsUnavailableGageStatistics();
@@ -1020,6 +1021,68 @@ void QualityStatisticsTest::buildsOneWayAnovaIntervalAndResidualPlots()
     QVERIFY(std::abs(interval->values.front() - 1.5) < 1.0e-12);
     QVERIFY(std::abs(interval->interval_lower.front() - (1.5 - half)) < 1.0e-9);
     QVERIFY(std::abs(interval->interval_upper.front() - (1.5 + half)) < 1.0e-9);
+}
+
+void QualityStatisticsTest::buildsWelchAndGamesHowellWithSourceRows()
+{
+    datalab::domain::DataTable table;
+    table.columns = {"Y", "Machine"};
+    table.rows = {{"1", "Cpk"}, {"6", "P"}, {"", "Cpk"}, {"4", "Power"}, {"3", "P"},
+                  {"1", "Power"}, {"2", "Cpk"}, {"4", "Power"}, {"7", "P"}, {"3", "Cpk"},
+                  {"99", "P"}};
+    datalab::domain::AnalysisConfiguration config;
+    config.variable_columns = {0};
+    config.by_column = 1;
+    config.excluded_rows = {10};
+    config.chart_type = "one_way_anova";
+    config.inference.one_way_method = "welch_games_howell";
+    const auto page = datalab::application::AnalysisService::one_way_anova(table, config);
+    QVERIFY(page.facts.anova && page.facts.anova->estimable);
+    QVERIFY(!page.facts.capability && !page.facts.msa && !page.facts.power);
+    const auto& facts = *page.facts.anova;
+    QVERIFY(facts.welch_denominator_df.has_value());
+    QVERIFY(std::abs(facts.p_value.value_or(-1) - 0.19293201060529322) < 1e-12);
+    QCOMPARE(facts.games_howell_significant_pairs.value_or(99), std::size_t{0});
+    QVERIFY(facts.tukey_method.empty());
+    QCOMPARE(page.tables.size(), std::size_t{3});
+    QCOMPARE(page.tables.back().rows.size(), std::size_t{3});
+    QCOMPARE(page.plots.size(), std::size_t{2});
+    QCOMPARE(page.plots[0].member_source_rows.at(0), std::vector<std::size_t>({0, 6, 9}));
+    QCOMPARE(page.plots[1].member_source_rows.at(0), std::vector<std::size_t>({0, 1, 4, 6, 8, 9}));
+    QCOMPARE(page.method_metadata.source_rows.size(), std::size_t{9});
+    QVERIFY(!page.computation_traces.empty());
+    QVERIFY(!page.plots[0].target.has_value());
+    QVERIFY(page.plots[1].target && *page.plots[1].target == 0.0);
+    const auto& trace = page.computation_traces.front();
+    QCOMPARE(trace.formula_id, std::string{"welch_one_way_f"});
+    QCOMPARE(trace.result_symbol, std::string{"F"});
+    QCOMPARE(trace.bindings.size(), std::size_t{4});
+    QCOMPARE(trace.bindings[0].value, std::string{"9"});
+    QVERIFY(std::abs(std::stod(trace.bindings[1].value) - 3.6134984219470745) < 1e-8);
+    QCOMPARE(trace.bindings[2].value, trace.result_value);
+    QVERIFY(std::abs(std::stod(trace.result_value) - 2.6849688031764041) < 1e-8);
+    auto renamed = table;
+    for (auto& row : renamed.rows) {
+        if (row[1] == "Cpk") row[1] = "F";
+        if (row[1] == "P") row[1] = "N";
+    }
+    const auto named = datalab::application::AnalysisService::one_way_anova(renamed, config);
+    QVERIFY(!named.computation_traces.empty());
+    QCOMPARE(named.computation_traces.front().bindings.at(0).value, std::string{"9"});
+    QCOMPARE(named.computation_traces.front().result_value, trace.result_value);
+    config.inference.one_way_method = "welch";
+    const auto summary = datalab::application::AnalysisService::one_way_anova(table, config);
+    QCOMPARE(summary.tables.size(), std::size_t{2});
+    QCOMPARE(summary.plots.size(), std::size_t{1});
+    QVERIFY(summary.facts.anova && !summary.facts.anova->games_howell_significant_pairs);
+    table.rows[1][0] = "3";
+    table.rows[8][0] = "3";
+    const auto bad = datalab::application::AnalysisService::one_way_anova(table, config);
+    QVERIFY(bad.facts.anova && !bad.facts.anova->estimable);
+    QVERIFY(bad.tables.empty() && bad.plots.empty());
+    QVERIFY(std::any_of(bad.diagnostics.begin(), bad.diagnostics.end(), [](const auto& d) {
+        return d.code == "zero_welch_variance" && d.message.find("P") != std::string::npos;
+    }));
 }
 
 void QualityStatisticsTest::preservesAnovaResidualsInWorksheetOrder()

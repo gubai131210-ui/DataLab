@@ -10,6 +10,7 @@
 #include "reporting/chart_plot_context.h"
 #include "reporting/chart_series_contract.h"
 
+#include <QFontMetricsF>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
@@ -1269,6 +1270,19 @@ void render_interval(QPainter& painter, const QRectF& area, const ChartModel& mo
     painter.setPen(QPen(theme_colors(model).axis, 1.2));
     painter.drawLine(plot.bottomLeft(), plot.topLeft());
     painter.drawLine(plot.bottomLeft(), plot.bottomRight());
+    if (model.target && std::isfinite(*model.target)) {
+        const double y = mapper.to_pixel(0.0, *model.target).y();
+        if (y >= plot.top() && y <= plot.bottom()) {
+            painter.setPen(QPen(theme_colors(model).axis, 1.5, Qt::DashLine));
+            painter.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y));
+        }
+    }
+    // Only thin labels. Keep every visible marker and its complete tooltip.
+    const QFontMetricsF metrics(painter.font());
+    const double spacing = std::abs(mapper.to_pixel(1.0, minimum).x()
+                                    - mapper.to_pixel(0.0, minimum).x());
+    const double label_width = std::min(160.0, std::max(54.0, spacing - 4.0));
+    double next_label = area.left();
     painter.setBrush(QColor("#1565c0"));
     for (std::size_t index = 0; index < count; ++index) {
         const QPointF point = mapper.to_pixel(static_cast<double>(index), model.values[index]);
@@ -1296,10 +1310,17 @@ void render_interval(QPainter& painter, const QRectF& area, const ChartModel& mo
             painter.drawEllipse(point, 9.0, 9.0);
         }
         painter.restore();
-        if (index < static_cast<std::size_t>(model.categories.size())) {
-            painter.setPen(QColor("#455a64"));
-            painter.drawText(QRectF(point.x() - 45.0, plot.bottom() + 4.0, 90.0, 18.0),
-                             Qt::AlignCenter, model.categories[index]);
+        if (index < static_cast<std::size_t>(model.categories.size())
+            && point.x() >= plot.left() && point.x() <= plot.right()) {
+            const auto& label = model.categories[index];
+            const double width = std::min(label_width, static_cast<double>(metrics.horizontalAdvance(label)) + 2.0);
+            const double left = point.x() - width * 0.5;
+            if (left >= next_label && left + width <= area.right()) {
+                painter.setPen(theme_colors(model).text);
+                painter.drawText(QRectF(left, plot.bottom() + 4.0, width, 18.0),
+                                 Qt::AlignCenter, metrics.elidedText(label, Qt::ElideMiddle, width));
+                next_label = left + width + 4.0;
+            }
         }
     }
     draw_title_and_axes(painter, area, plot, model);

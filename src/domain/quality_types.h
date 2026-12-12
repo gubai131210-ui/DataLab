@@ -135,6 +135,9 @@ struct InferenceConfiguration {
     std::string logistic_stepwise_method = "stepwise";
     double logistic_stepwise_alpha_enter = 0.15;
     double logistic_stepwise_alpha_remove = 0.15;
+    // Kept separate from the two-sample variance option. Older reports
+    // without this field keep their original equal-variance analysis.
+    std::string one_way_method = "classic";
 };
 
 struct ControlConfiguration {
@@ -1146,6 +1149,9 @@ struct AnovaFacts {
     std::string assumption_status = "not_verified";
     std::vector<AssumptionCheck> assumptions;
     std::vector<RuleEvidence> rules;
+    std::optional<double> welch_f_statistic;
+    std::optional<double> welch_denominator_df;
+    std::optional<std::size_t> games_howell_significant_pairs;
 };
 
 struct SpcFacts {

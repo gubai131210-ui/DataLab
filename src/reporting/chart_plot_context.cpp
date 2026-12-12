@@ -401,6 +401,10 @@ ChartPlotContext build_interval_plot_context(const ChartModel& model, const QRec
         model.interval_lower.cbegin(), model.interval_lower.cbegin() + count);
     double maximum = *std::max_element(
         model.interval_upper.cbegin(), model.interval_upper.cbegin() + count);
+    if (model.target && std::isfinite(*model.target)) {
+        minimum = std::min(minimum, *model.target);
+        maximum = std::max(maximum, *model.target);
+    }
     if (qFuzzyCompare(minimum, maximum)) {
         minimum -= 1.0;
         maximum += 1.0;

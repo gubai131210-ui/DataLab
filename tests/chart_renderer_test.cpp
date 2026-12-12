@@ -1,5 +1,6 @@
 #include "reporting/chart_adapter.h"
 #include "reporting/chart_renderer.h"
+#include "reporting/chart_plot_context.h"
 
 #include "domain/report_text_catalog.h"
 
@@ -19,6 +20,7 @@ private slots:
     void emptyChartUsesReportLocaleForNoDataText();
     void customYRangeAndDataRegionFillRender();
     void histogramCurveLegendRoundTrips();
+    void singleDifferenceIntervalShowsZeroReference();
 };
 
 ChartModel sample_control_model()
@@ -111,6 +113,37 @@ void ChartRendererTest::customYRangeAndDataRegionFillRender()
     missing.values = {1.0, 2.0};
     const QPixmap auto_scale = ChartRenderer::render_to_pixmap(missing, QSize(320, 160), 1.0);
     QVERIFY(!auto_scale.isNull());
+}
+
+void ChartRendererTest::singleDifferenceIntervalShowsZeroReference()
+{
+    datalab::domain::PlotSpec plot;
+    plot.kind = datalab::domain::PlotKind::interval;
+    plot.values = {-4.0};
+    plot.interval_lower = {-5.0};
+    plot.interval_upper = {-3.0};
+    plot.target = 0.0;
+    auto model = chart_model_from_plot(plot);
+    model.show_grid = false;
+    const QSize size(480, 240);
+    const auto context = build_interval_plot_context(model, QRectF(0, 0, size.width(), size.height()));
+    QVERIFY(context.valid && context.mapper.y_min() < -5.0 && context.mapper.y_max() > 0.0);
+    const auto with_line = ChartRenderer::render_to_pixmap(model, size, 1.0).toImage();
+    model.y_min = context.mapper.y_min();
+    model.y_max = context.mapper.y_max();
+    model.target.reset();
+    const auto without_line = ChartRenderer::render_to_pixmap(model, size, 1.0).toImage();
+    const int y = qRound(context.mapper.to_pixel(0.0, 0.0).y());
+    int changed = 0;
+    for (int x = qRound(context.plot.left()) + 3; x < context.plot.right() - 3; ++x) {
+        for (int row = y - 1; row <= y + 1; ++row) {
+            if (with_line.pixel(x, row) != without_line.pixel(x, row)) {
+                ++changed;
+                break;
+            }
+        }
+    }
+    QVERIFY(changed > context.plot.width() / 3.0);
 }
 
 void ChartRendererTest::histogramCurveLegendRoundTrips()

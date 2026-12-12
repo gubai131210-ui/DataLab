@@ -811,6 +811,40 @@ bool try_attach_two_proportion_equivalence(OutputPage& page)
 
 bool try_attach_one_way_anova(OutputPage& page)
 {
+    const auto& method = page.configuration.inference.one_way_method;
+    if (method == "welch" || method == "welch_games_howell") {
+        const auto& facts = page.facts.anova;
+        if (!facts || !facts->welch_denominator_df || !facts->welch_f_statistic || !facts->p_value) {
+            return false;
+        }
+        // A machine name can itself be "N", "F" or "P". Bind the numerical
+        // facts directly instead of interpreting arbitrary table cells as keys.
+        const auto n = std::to_string(page.method_metadata.valid_count);
+        const auto df = opt_fmt(facts->welch_denominator_df);
+        const auto f = opt_fmt(facts->welch_f_statistic);
+        const auto p = opt_fmt(facts->p_value);
+        ComputationTrace tr;
+        tr.command_id = "one_way_anova";
+        tr.formula_id = "welch_one_way_f";
+        tr.title = "Welch 单因素检验";
+        tr.evidence_type = "formula_reference";
+        tr.primary_url = "https://pingouin-stats.org/generated/pingouin.welch_anova.html";
+        tr.plain_formula = "wᵢ = nᵢ/sᵢ², μw = Σwᵢȳᵢ/Σwᵢ, "
+            "F = Σwᵢ(ȳᵢ−μw)² / [(k−1)(1+2(k−2)/(3ν))]";
+        tr.result_symbol = "F";
+        tr.result_value = f;
+        tr.bindings.push_back(bind("N", "有效样本量", n, "input"));
+        tr.bindings.push_back(bind("ν", "分母自由度", df, "intermediate"));
+        tr.bindings.push_back(bind("F", "检验统计量", f, "result"));
+        tr.bindings.push_back(bind("P", "P 值", p, "result"));
+        push_step(tr.steps, make_step(1, "计算分母自由度",
+            "ν = (k²−1) / [3Σ(1−wᵢ/Σwᵢ)²/(nᵢ−1)]", "ν = " + df, df));
+        push_step(tr.steps, make_step(2, "计算校正 F", tr.plain_formula, "F = " + f, f));
+        push_step(tr.steps, make_step(3, "F 分布右尾概率",
+            "P = Pr(F(k−1, ν) ≥ F观测)", "P = " + p, p));
+        tr.substituted_text = "N = " + n + ", ν = " + df + ", F = " + f + ", P = " + p;
+        return finish_l3(page, std::move(tr));
+    }
     return attach_generic_l3(page, "one_way_anova", "one_way_anova_f", "单因子 ANOVA", "F = MSB/MSW = [SSB/(k−1)] / [SSW/(N−k)]", "F");
 }
 

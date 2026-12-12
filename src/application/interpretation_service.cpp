@@ -867,6 +867,29 @@ void add_anova_rules(const domain::OutputPage& page,
         return;
     }
     const auto& anova = *page.facts.anova;
+    if (page.configuration.inference.one_way_method == "welch"
+        || page.configuration.inference.one_way_method == "welch_games_howell") {
+        if (!anova.estimable) {
+            limitations.bullets.push_back(
+                "Welch 检验无法估计。请检查各组有效样本数、组内波动和置信水平。");
+            raise_severity(limitations.severity, Severity::warning);
+            return;
+        }
+        conclusion.bullets.push_back(anova.significant_terms.empty()
+            ? "Welch 检验尚未发现各组均值有显著差异，不能据此认定各组相同。"
+            : "Welch 检验显示至少有一组均值不同。");
+        if (anova.games_howell_significant_pairs.has_value()) {
+            conclusion.bullets.push_back("Games–Howell 检出 "
+                + std::to_string(*anova.games_howell_significant_pairs) + " 对显著差异。");
+            advice.bullets.push_back(
+                "在差值图中查看不含零的区间。正值表示组 A 均值较高，请结合工程容差判断差异大小。");
+        } else {
+            advice.bullets.push_back("要定位差异组对，可在分析方法中选择 Welch + Games–Howell。");
+        }
+        limitations.bullets.push_back(
+            "各组观测应相互独立，组内分布应近似正态。均值图使用各组自己的标准误，区间重叠不能替代成对检验。");
+        return;
+    }
     if (!anova.estimable || anova.not_estimable_term_count > 0) {
         limitations.bullets.push_back(
             "存在不可估计项或误差自由度不足，这些项不输出伪造 F/P。");

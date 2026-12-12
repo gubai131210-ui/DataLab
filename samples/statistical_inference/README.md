@@ -27,6 +27,18 @@ Minitab 对照路径：`Stat > ANOVA > One-Way`。
 重点对照 Mean、StDev、SE、DF、P-Value、置信区间以及 ANOVA 表中的
 SS、MS、F、P-Value。
 
+## welch_machines.csv
+
+这份模拟数据包含三台机的 18 条读数。机台 B 的波动较大，各机台样本量也不同。
+
+在 **统计 → ANOVA → 单因素 ANOVA** 中选择响应变量 `Measurement`、因子 `Machine`，
+分析方法选 **不等方差 · Welch + Games–Howell**，置信水平保留 95%。
+
+- 总体检验应得到 F ≈ 49.66614，分母自由度 ≈ 7.82887，P < 0.001。
+- 只有 A 与 C 的差值区间不含 0。A − C 约为 −0.62143，95% 同时区间约为 [−0.78381, −0.45904]。
+- A 与 B、B 与 C 均未检出显著差异。不能据此认定三台机均值相同。
+- 如只需总体判断，可选 **不等方差 · Welch 总体检验**，不计算两两比较。
+
 ## regression.csv
 
 DataLab 菜单：**统计 → 线性回归**。第一列 `Response` 为响应变量，

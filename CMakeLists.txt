@@ -130,6 +130,10 @@ add_library(datalab_domain STATIC
     src/domain/statistics/correlation.h
     src/domain/statistics/hypothesis_tests.cpp
     src/domain/statistics/hypothesis_tests.h
+    src/domain/statistics/welch_anova.cpp
+    src/domain/statistics/welch_anova.h
+    src/domain/statistics/welch_range.cpp
+    src/domain/statistics/welch_range.h
     src/domain/statistics/inference_extensions.cpp
     src/domain/statistics/inference_extensions.h
     src/domain/statistics/analysis_rules.cpp
@@ -346,6 +350,8 @@ add_library(datalab_application STATIC
     src/application/analysis_intent.cpp
     src/application/analysis_intent.h
     src/application/analysis_service.cpp
+    src/application/welch_page.cpp
+    src/application/welch_page.h
     src/application/analysis_service.h
     src/application/interpretation_service.cpp
     src/application/interpretation_service.h

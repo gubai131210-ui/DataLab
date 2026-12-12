@@ -11,12 +11,33 @@ class OutputSerializationTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void roundTripsWelchWithoutRoundingDf();
     void preservesAnalysisConfiguration();
     void preservesMultiSeriesPlot();
     void preservesUnavailableMatrixCells();
     void preservesLegacySpecialCausePolicy();
     void preservesStructuredAnalysisFacts();
 };
+
+void OutputSerializationTest::roundTripsWelchWithoutRoundingDf()
+{
+    datalab::domain::OutputPage page;
+    page.configuration.inference.one_way_method = "welch_games_howell";
+    auto& facts = page.facts.anova.emplace();
+    facts.welch_f_statistic = 49.666135572861045;
+    facts.welch_denominator_df = 7.828869803738504;
+    facts.games_howell_significant_pairs = 0;
+    auto object = datalab::infrastructure::output_page_to_json(page);
+    const auto restored = datalab::infrastructure::output_page_from_json(object);
+    QCOMPARE(restored.configuration.inference.one_way_method, std::string{"welch_games_howell"});
+    QVERIFY(restored.facts.anova.has_value());
+    QCOMPARE(restored.facts.anova->welch_f_statistic, facts.welch_f_statistic);
+    QCOMPARE(restored.facts.anova->welch_denominator_df, facts.welch_denominator_df);
+    QCOMPARE(restored.facts.anova->games_howell_significant_pairs, facts.games_howell_significant_pairs);
+    object.remove(QStringLiteral("one_way_method"));
+    const auto legacy = datalab::infrastructure::output_page_from_json(object);
+    QCOMPARE(legacy.configuration.inference.one_way_method, std::string{"classic"});
+}
 
 void OutputSerializationTest::preservesAnalysisConfiguration()
 {

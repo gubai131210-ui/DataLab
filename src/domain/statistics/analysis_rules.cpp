@@ -227,7 +227,7 @@ AnovaFacts one_way_anova_facts_from(
     facts.assumption_status = result.evidence.assumption_status;
     facts.assumptions = result.assumptions;
     facts.rules = result.rules;
-    if (result.p_value.has_value() && *result.p_value < 0.05) {
+    if (result.p_value.has_value() && *result.p_value < 1.0 - tukey.family_confidence_level) {
         facts.significant_terms.push_back("组间");
     }
     facts.family_confidence_level = tukey.family_confidence_level;

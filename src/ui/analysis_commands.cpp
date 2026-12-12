@@ -113,6 +113,20 @@ void apply_special_cause_selection(
         datalab::domain::statistics::parse_special_cause_tests(text);
 }
 
+InputSpec one_way_method_input()
+{
+    InputSpec spec{QStringLiteral("one_way_method"), QStringLiteral("分析方法"),
+                   QStringLiteral("classic")};
+    spec.kind = InputKind::choice;
+    spec.choices = {
+        {QStringLiteral("classic"), QStringLiteral("等方差 · 单因素 ANOVA")},
+        {QStringLiteral("welch_games_howell"), QStringLiteral("不等方差 · Welch + Games–Howell")},
+        {QStringLiteral("welch"), QStringLiteral("不等方差 · Welch 总体检验")}};
+    spec.help = QStringLiteral("比较独立组。各组波动不同时可选 Welch，需定位具体组对时加选 Games–Howell。"
+                               "每组至少两个有效观测，且组内方差须大于零。");
+    return spec;
+}
+
 InputSpec special_cause_tests_input(const QString& chart_kind)
 {
     return {
@@ -1077,7 +1091,8 @@ const std::vector<AnalysisCommand>& all()
             false, true,
             {{QStringLiteral("response"), QStringLiteral("响应变量"), false, false},
              {QStringLiteral("factor"), QStringLiteral("因子/分组列"), false, false}},
-            {},
+            {one_way_method_input(),
+             {QStringLiteral("confidence"), QStringLiteral("置信水平 (%)"), QStringLiteral("95")}},
             [](AnalysisConfiguration& c, const datalab::application::AnalysisIntent& d) -> AnalysisApplyResult {
                 const int response = d.first_role_index("response");
                 const int factor = d.first_role_index("factor");
@@ -1085,6 +1100,27 @@ const std::vector<AnalysisCommand>& all()
                     return apply_error(QStringLiteral("参数不足"),
                                        QStringLiteral("请选择响应变量和因子/分组列。"));
                 }
+                if (response == factor) {
+                    return apply_error(QStringLiteral("分组列无效"),
+                                       QStringLiteral("响应变量和分组列必须不同。"),
+                                       QStringLiteral("factor"));
+                }
+                const auto method = normalize(d.line_text("one_way_method"));
+                if (!method.empty() && method != "classic" && method != "welch"
+                    && method != "welch_games_howell") {
+                    return apply_error(QStringLiteral("分析方法无效"),
+                                       QStringLiteral("请重新选择单因素分析方法。"),
+                                       QStringLiteral("one_way_method"));
+                }
+                c.inference.one_way_method = method.empty() ? "classic" : method;
+                const auto percent = d.line_text("confidence").empty()
+                    ? std::optional<double>(95.0) : d.line_number("confidence");
+                if (!percent || !(*percent > 0.0 && *percent < 100.0)) {
+                    return apply_error(QStringLiteral("置信水平无效"),
+                                       QStringLiteral("请输入大于 0 且小于 100 的百分数。"),
+                                       QStringLiteral("confidence"));
+                }
+                c.inference.confidence_level = *percent / 100.0;
                 c.analysis_name = "单因素 ANOVA";
                 c.chart_type = "one_way_anova";
                 c.variable_columns.push_back(static_cast<std::size_t>(response));

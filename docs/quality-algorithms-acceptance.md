@@ -6,6 +6,9 @@
 
 ## 自动化证据
 
+- [x] [Welch 和 Games–Howell 离线对照](research/welch-numeric-checks-2026-12-12.md)覆盖 109 组输入，3,293 项检查通过。脚本为 `scripts/verify_welch_numeric.py`。
+- [x] 独立 C++ 结果页检查覆盖缺失行、组对回溯、N/F 绑定和百万行模拟数据。此处仅检查数据装配与计算过程。
+
 - [x] 公式、假设、边界和容差记录在 `docs/research/quality-algorithms-next-stage.md` 与
       `docs/statistical-methodology.md`。
 - [x] P0 研究文档补齐：控制图规则、TOST、GOF 有效性提示（Minitab 来源 + 公式）。
@@ -217,6 +220,11 @@
 - [x] Track B4–B5：I-MR 历史/阶段参数表；`special_cause_rules` 交叉 Run Chart/ANOM/Zone。
 
 ## 中文路径 Qt Creator 手工验收
+
+- [ ] 运行 `analysis_intent_test`、`quality_statistics_test`、`output_serialization_test`、`chart_renderer_test`，检查新增方法、无效置信水平、分数自由度、零对显著与差值零线。
+- [ ] 导入 [三机台读数](../samples/statistical_inference/welch_machines.csv)，选单因素 ANOVA，`Measurement` 为响应，`Machine` 为因子。95% Welch + Games–Howell 应仅 A−C 显著。单击组对检查源行，悬停检查完整标签。
+- [ ] 只保留 A、C 两组时，单个差值区间位于零线下方。切换到仅 Welch 时保留均值图，移除组对表与差值图。改成某一组读数全部相等后应提示具体组名。
+- [ ] 保存并重开，核对方法、置信水平、计算过程及图表。缺少 `one_way_method` 的旧配置应沿用经典等方差方法。
 
 在中文目录下用 Qt Creator 打开项目并运行 Debug 构建：
 

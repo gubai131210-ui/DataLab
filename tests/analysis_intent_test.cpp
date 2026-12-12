@@ -9,6 +9,7 @@ class AnalysisIntentTest final : public QObject {
 
 private slots:
     void collectsRoleAndTextValues();
+    void selectsWelchAndValidatesConfidence();
     void commandBuilderDoesNotRequireDialog();
     void appliesIndependentResponseObjectives();
     void fallsBackToSharedObjectiveForSingleResponse();
@@ -33,6 +34,30 @@ void AnalysisIntentTest::collectsRoleAndTextValues()
     QCOMPARE(indices.size(), std::size_t{2});
     QCOMPARE(indices[1], 5);
     QCOMPARE(intent.line_number("confidence"), std::optional<double>(95.0));
+}
+
+void AnalysisIntentTest::selectsWelchAndValidatesConfidence()
+{
+    const auto* command = analysis_commands::find(QStringLiteral("one_way_anova"));
+    QVERIFY(command != nullptr);
+    datalab::application::AnalysisIntent intent;
+    intent.roles["response"] = {0};
+    intent.roles["factor"] = {1};
+    datalab::domain::AnalysisConfiguration classic;
+    QVERIFY(command->apply(classic, intent).valid);
+    QCOMPARE(classic.inference.one_way_method, std::string{"classic"});
+    QCOMPARE(classic.inference.confidence_level, 0.95);
+    intent.inputs["one_way_method"] = "welch_games_howell";
+    intent.inputs["confidence"] = "99";
+    datalab::domain::AnalysisConfiguration configured;
+    QVERIFY(command->apply(configured, intent).valid);
+    QCOMPARE(configured.inference.one_way_method, std::string{"welch_games_howell"});
+    QCOMPARE(configured.inference.confidence_level, 0.99);
+    intent.inputs["confidence"] = "100";
+    QVERIFY(!command->apply(configured, intent).valid);
+    intent.inputs["confidence"] = "95";
+    intent.roles["factor"] = {0};
+    QVERIFY(!command->apply(configured, intent).valid);
 }
 
 void AnalysisIntentTest::commandBuilderDoesNotRequireDialog()

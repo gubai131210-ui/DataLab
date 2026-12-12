@@ -89,6 +89,7 @@
 | one_poisson_rate / two_poisson_rate | one_poisson_rate / two_poisson_rate | poisson_rate | poisson_rate_test |
 | one_sample_equivalence / two_sample_equivalence / two_sample_equivalence_ratio / paired_equivalence | 同名 | equivalence（比值 kind=two_sample_ratio；可选 log） | equivalence_test |
 | one_way_anova / two_factor_anova | one_way_anova / two_factor_anova | anova（含 tukey_grouping_*） | quality_statistics_test / two_factor_anova_output_test |
+| one_way_anova（one_way_method 选 welch 或 welch_games_howell，默认 classic） | one_way_anova → append_welch_analysis | anova（welch_f_statistic、welch_denominator_df、games_howell_significant_pairs） | verify_welch_numeric.py / quality_statistics_test / analysis_intent_test / output_serialization_test / chart_renderer_test |
 | regression | regression | regression | regression_output_test |
 | mann_whitney / wilcoxon_signed_rank / sign_test / mood_median / kruskal_wallis / friedman | 同名 | nonparametric（含 dunn/steel_dwass/nemenyi/sign_test/friedman/mood/wilcoxon_one_sample） | quality_statistics_test |
 | mcnemar / cochran_q | mcnemar / cochran_q | mcnemar / cochran_q | quality_statistics_test |

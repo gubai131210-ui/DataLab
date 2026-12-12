@@ -464,6 +464,16 @@ void write_interpretation_facts(
                      string_array(facts.anova->significant_terms));
         anova.insert(QStringLiteral("family_confidence_level"),
                      optional_number(facts.anova->family_confidence_level));
+        if (facts.anova->welch_f_statistic.has_value()) {
+            anova.insert(QStringLiteral("welch_f_statistic"), optional_number(facts.anova->welch_f_statistic));
+        }
+        if (facts.anova->welch_denominator_df.has_value()) {
+            anova.insert(QStringLiteral("welch_denominator_df"), *facts.anova->welch_denominator_df);
+        }
+        if (facts.anova->games_howell_significant_pairs.has_value()) {
+            anova.insert(QStringLiteral("games_howell_significant_pairs"),
+                         static_cast<int>(*facts.anova->games_howell_significant_pairs));
+        }
         anova.insert(QStringLiteral("tukey_significant_pairs"),
                      static_cast<int>(facts.anova->tukey_significant_pairs));
         anova.insert(QStringLiteral("tukey_method"),
@@ -2903,6 +2913,12 @@ void read_interpretation_facts(
             anova.value(QStringLiteral("significant_terms")).toArray());
         value.family_confidence_level =
             read_optional(anova.value(QStringLiteral("family_confidence_level")));
+        value.welch_f_statistic = read_optional(anova.value(QStringLiteral("welch_f_statistic")));
+        value.welch_denominator_df = read_optional(anova.value(QStringLiteral("welch_denominator_df")));
+        const int pair_count = anova.value(QStringLiteral("games_howell_significant_pairs")).toInt(-1);
+        if (pair_count >= 0) {
+            value.games_howell_significant_pairs = static_cast<std::size_t>(pair_count);
+        }
         value.tukey_significant_pairs = static_cast<std::size_t>(
             anova.value(QStringLiteral("tukey_significant_pairs")).toInt(0));
         value.tukey_method = anova.value(QStringLiteral("tukey_method")).toString().toStdString();
@@ -5573,6 +5589,8 @@ QJsonObject output_page_to_json(const domain::OutputPage& page)
                   optional_size(page.configuration.inference.anova_factor_a_column));
     object.insert(QStringLiteral("anova_factor_b_column"),
                   optional_size(page.configuration.inference.anova_factor_b_column));
+    object.insert(QStringLiteral("one_way_method"),
+                  QString::fromStdString(page.configuration.inference.one_way_method));
     object.insert(QStringLiteral("anova_factor_encoding"),
                   QString::fromStdString(page.configuration.inference.anova_factor_encoding));
     object.insert(QStringLiteral("logistic_response_column"),
@@ -6370,6 +6388,8 @@ domain::OutputPage output_page_from_json(const QJsonObject& object)
         read_optional_size(object.value(QStringLiteral("anova_factor_a_column")));
     page.configuration.inference.anova_factor_b_column =
         read_optional_size(object.value(QStringLiteral("anova_factor_b_column")));
+    page.configuration.inference.one_way_method =
+        object.value(QStringLiteral("one_way_method")).toString("classic").toStdString();
     page.configuration.inference.anova_factor_encoding =
         object.value(QStringLiteral("anova_factor_encoding")).toString("reference").toStdString();
     page.configuration.inference.logistic_response_column =

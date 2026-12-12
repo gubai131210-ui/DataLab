@@ -4,6 +4,7 @@
 #include "application/computation_trace_attach.h"
 #include "application/doe_pages.h"
 #include "application/output_builder.h"
+#include "application/welch_page.h"
 
 #include "domain/column_extract.h"
 #include "domain/graph_assembly.h"
@@ -1547,6 +1548,11 @@ OutputPage finalize_page(OutputPage page)
     }
 
     for (const StatisticTable& table : page.tables) {
+        // ANOVA owns structured facts. User-defined levels such as "P",
+        // "Cpk" or "Power" are never labels of unrelated facts.
+        if (page.facts.anova.has_value()) {
+            break;
+        }
         for (const std::vector<std::string>& row : table.rows) {
             for (std::size_t index = 0; index + 1 < row.size(); ++index) {
                 const std::optional<double> value = parse_numeric_cell(row[index + 1]);
@@ -2945,7 +2951,6 @@ OutputPage AnalysisService::one_way_anova(
         group_labels.push_back(label);
         groups.push_back(values);
     }
-    const auto result = datalab::domain::statistics::one_way_anova(groups, group_labels);
     OutputPage page;
     page.id = new_id("anova");
     page.title = "单因素 ANOVA";
@@ -2953,14 +2958,26 @@ OutputPage AnalysisService::one_way_anova(
     page.configuration = configuration;
     page.parameter_summary = "响应 = " + response.name
         + "    因子 = " + column_label(table, *configuration.by_column);
-    page.diagnostics = result.diagnostics;
-    if (response.missing_count > 0) {
+    const auto skipped = response.missing_count + response.invalid_count;
+    if (skipped > 0) {
         page.diagnostics.push_back({
             DiagnosticMessage::Severity::warning,
             "missing_values",
-            "ANOVA 跳过 " + std::to_string(response.missing_count)
-                + " 个缺失或非法响应值。"});
+            "ANOVA 跳过 " + std::to_string(skipped) + " 个缺失或非法响应值。"});
     }
+    const auto& method = configuration.inference.one_way_method;
+    if (method == "welch" || method == "welch_games_howell") {
+        append_welch_analysis(page, groups, group_labels, response, labels,
+                              column_label(table, *configuration.by_column));
+        auto output = finalize_page(std::move(page));
+        output.method_metadata.source_rows.assign(response.source_rows.begin(), response.source_rows.end());
+        return output;
+    }
+    if (method != "classic") {
+        return error_page("单因素 ANOVA", "One-Way ANOVA", "无法识别分析方法，请重新选择。");
+    }
+    const auto result = datalab::domain::statistics::one_way_anova(groups, group_labels);
+    append_diagnostics(page.diagnostics, result.diagnostics, "");
     StatisticTable means;
     means.title = "组均值";
     const double interval_confidence =
@@ -3019,7 +3036,7 @@ OutputPage AnalysisService::one_way_anova(
          format_number(result.total_sum_of_squares), "", "", ""}};
     page.tables.push_back(anova);
     const auto tukey = datalab::domain::statistics::tukey_multiple_comparisons(
-        groups, group_labels, configuration.inference.confidence_level);
+        groups, group_labels, interval_confidence);
     append_diagnostics(page.diagnostics, tukey.diagnostics, "Tukey: ");
     bool tukey_grouping_available = false;
     std::size_t grouping_letter_count = 0;

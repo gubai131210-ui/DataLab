@@ -1765,18 +1765,20 @@
       "menu_path": "统计 > ANOVA",
       "aliases": [
         "one_way_anova",
-        "单因素 ANOVA"
+        "单因素 ANOVA",
+        "Welch ANOVA",
+        "Games-Howell",
+        "方差不齐"
       ],
       "implemented_status": "implemented",
       "purpose": "检验多个组的均值是否全部相等。",
-      "method_overview": "分解组间/组内平方和得到 F。组均值个体区间用 pooled MSE。Tukey 同时区间是 conservative Šidák–t / studentized-range 近似，不是精确 Studentized Range。表形拆成下限/上限两列，并输出差值同时区间图与 Grouping Information 字母。",
-      "input_description": "一个数值测量列和一个分组列。 默认 complete-case：同一分析用到的各列在同一行都必须有效，才进入计算。错位缺失不会拿上一行的值去填补。",
+      "method_overview": "等方差方法使用合并误差均方与 Bonferroni 校正的 t 近似。各组波动不同时可选 Welch。需要确定哪些组的均值不同，可加选 Games–Howell 两两比较。",
+      "input_description": "选择数值响应列与独立分组列，如尺寸与机台。响应无效时跳过该行，有效响应缺少分组时提示原表行号。",
       "missing_value_policy": "空单元格、*、NA、N/A、NaN 视为缺失。N 为有效数值个数，N* 为缺失个数。分析跳过缺失单元格，不从工作表删除行。图上保留原始行号 source_row。重导入另一份数据后，旧排除行、旧输出页与旧撤销记录全部失效。",
       "calculation_steps": [
-        "按组 complete-case。",
-        "算 SS_Between、SS_Error、MS 与 F。",
-        "组均值区间用 MSE。",
-        "输出 Tukey 同时区间（下限/上限列）、差值区间图与 CLD 字母表。"
+        "按因子分组，核对每组有效样本量和标准差。",
+        "等方差方法按组内均方估计误差。Welch 按各组均值方差的倒数加权。",
+        "先判断总体均值差异。选择 Games–Howell 后，按组对计算自由度、调整 P 值与同时区间。"
       ],
       "symbol_definitions": [
         {
@@ -1801,14 +1803,26 @@
         "F 显著不等于已经指出哪两组不同。",
         "同字母不能写成已证明相同。"
       ],
-      "invalid_input_conditions": "组数<2、某组无有效观测或误差 DF≤0 时诊断。",
-      "output_description": "组均值表、ANOVA 表、Tukey 下限/上限表、Grouping Information、组均值区间图、Tukey 差值区间图、残差四图。",
-      "output_interpretation": "先看总体 F，再用 Tukey 下限/上限与字母看哪对不同。",
-      "assumptions_and_boundaries": "残差图用于检查，不自动证明正态或等方差。",
+      "invalid_input_conditions": "至少需要两个独立组。Welch 要求每组至少两个有效读数，且组内方差大于零。",
+      "output_description": "等方差模式保留原有残差图和分组字母。Welch 提供总体检验和组均值区间，Games–Howell 另列出全部组对和差值图。",
+      "output_interpretation": "查看差值同时区间是否含零。组 A 减组 B 为正表示 A 的均值更高。大表的差值图优先展示调整 P 值较小的组对。",
+      "assumptions_and_boundaries": "观测应独立，各组分布应近似正态。Welch 允许各组方差不同。不能用个体均值区间是否重叠代替成对检验。",
       "interpretation_limits": "解释层只陈述统计证据、假设状态和不可计算原因，不写过程合格、量具通过、分布已证明、规格已满足或必须删点。",
       "formula_blocks": [
         {
-          "title": "ANOVA 分解",
+          "title": "Welch 单因素检验与 Games–Howell 比较",
+          "plain_text": "vᵢ = sᵢ²/nᵢ，wᵢ = 1/vᵢ，μw = Σ(wᵢȳᵢ)/Σwᵢ。令 L = Σ[(1−wᵢ/Σwᵢ)²/(nᵢ−1)]/(k²−1)，则 F = Σ[wᵢ(ȳᵢ−μw)²]/[(k−1)(1+2(k−2)L)]，分母 DF = 1/(3L)。",
+          "explanation": "两两比较使用各组自己的标准误和逐对计算的小数自由度。",
+          "conditions": "仅适用于不等方差选项。各组至少两个有效观测，组内方差为正。",
+          "note": "两组时与双侧 Welch t 检验等价。",
+          "lines": [
+            "SE = √(vᵢ + vⱼ)，q = √2 |ȳᵢ − ȳⱼ| / SE。",
+            "DF = (vᵢ + vⱼ)² / [vᵢ²/(nᵢ−1) + vⱼ²/(nⱼ−1)]。",
+            "同时区间 = 均值差 ± 学生化极差临界值 × SE / √2。"
+          ]
+        },
+        {
+          "title": "等方差 ANOVA 分解",
           "plain_text": "SS_Between=Σ n_j(ȳ_j−ȳ)²，SS_Error=ΣΣ(y_ij−ȳ_j)²，F=MS_Between/MS_Error，DF_Between=k−1，DF_Error=N−k。",
           "explanation": "",
           "conditions": "",
@@ -1836,11 +1850,12 @@
           ]
         },
         {
-          "title": "Tukey 同时区间",
-          "plain_text": "复用总体 MSE 与误差 DF。输出下限与上限两列；区间含 0 不得标为显著差异。不改近似算法。",
-          "explanation": "",
-          "conditions": "",
-          "note": ""
+          "title": "等方差成对比较",
+          "plain_text": "d = ȳᵢ − ȳⱼ，SE = √[MSE (1/nᵢ + 1/nⱼ)]。",
+          "explanation": "对 m 个组对采用 Bonferroni 校正的 t 近似。",
+          "conditions": "组内误差均方和自由度为正。",
+          "note": "与不等方差的 Games–Howell 算法分开计算。",
+          "lines": ["同时区间 = d ± t(1−α/(2m), N−k) × SE。"]
         },
         {
           "title": "Grouping Information",
@@ -1851,6 +1866,12 @@
         }
       ],
       "reference_links": [
+        {
+          "label": "Minitab · Welch 与 Games–Howell",
+          "url": "https://support.minitab.com/en-us/minitab/help-and-how-to/statistical-modeling/anova/how-to/one-way-anova/methods-and-formulas/multiple-comparisons/",
+          "accessed": "2026-12-12",
+          "kind": "minitab"
+        },
         {
           "label": "官方单因素 ANOVA",
           "url": "https://support.minitab.com/en-us/minitab/help-and-how-to/statistical-modeling/anova/how-to/one-way-anova/methods-and-formulas/methods-and-formulas/",
