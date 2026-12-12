@@ -1,5 +1,6 @@
 #include "domain/statistics/control_charts.h"
 
+#include "domain/statistics/measurement_moments.h"
 #include "domain/statistics/reliability.h"
 #include "domain/statistics/special_cause_rule_catalog.h"
 #include "domain/statistics/spc_constants.h"
@@ -40,7 +41,7 @@ void add_info(
 
 double mean(const std::vector<double>& values)
 {
-    return std::accumulate(values.begin(), values.end(), 0.0) / static_cast<double>(values.size());
+    return detail::measurement_mean(values);
 }
 
 double median_of(std::vector<double> values)
@@ -50,7 +51,7 @@ double median_of(std::vector<double> values)
     if (count % 2 == 1) {
         return values[count / 2];
     }
-    return 0.5 * (values[count / 2 - 1] + values[count / 2]);
+    return values[count / 2 - 1] + 0.5 * (values[count / 2] - values[count / 2 - 1]);
 }
 
 double c4(std::size_t subgroup_size)
@@ -58,9 +59,73 @@ double c4(std::size_t subgroup_size)
     if (subgroup_size < 2) {
         return 0.0;
     }
-    const double n = static_cast<double>(subgroup_size);
-    return std::sqrt(2.0 / (n - 1.0))
-        * std::tgamma(n / 2.0) / std::tgamma((n - 1.0) / 2.0);
+    const double df = static_cast<double>(subgroup_size - 1);
+    // Asymptotic expansion of the gamma ratio. Avoid subtracting two
+    // nearly equal log-gammas at high pooled degrees of freedom.
+    if (df >= 512.0) {
+        const double t = 1.0 / df;
+        return 1.0 + t * (-0.25 + t * (1.0 / 32.0
+            + t * (5.0 / 128.0 - t * 21.0 / 2048.0)));
+    }
+    return std::sqrt(2.0 / df)
+        * std::exp(std::lgamma((df + 1.0) / 2.0) - std::lgamma(df / 2.0));
+}
+
+// Minitab I-MR, Methods and formulas for Individuals Chart, c4'(N).
+// N is the number of readings, not the number of successive differences.
+constexpr double kMssdCorrection[] = {
+    0.797850, 0.871530, 0.905763, 0.925222, 0.937892, 0.946837, 0.953503, 0.958669,
+    0.962793, 0.966163, 0.968968, 0.971341, 0.973375, 0.975137, 0.976679, 0.978039,
+    0.979249, 0.980331, 0.981305, 0.982187, 0.982988, 0.983720, 0.984391, 0.985009,
+    0.985579, 0.986107, 0.986597, 0.987054, 0.987480, 0.987878, 0.988252, 0.988603,
+    0.988934, 0.989246, 0.989540, 0.989819, 0.990083, 0.990333, 0.990571, 0.990797,
+    0.991013, 0.991218, 0.991415, 0.991602, 0.991782, 0.991953, 0.992118, 0.992276,
+    0.992427, 0.992573, 0.992713, 0.992848, 0.992978, 0.993103, 0.993224, 0.993340,
+    0.993452, 0.993561, 0.993666, 0.993767, 0.993866, 0.993961, 0.994053, 0.994142,
+    0.994229, 0.994313, 0.994395, 0.994474, 0.994551, 0.994626, 0.994699, 0.994769,
+    0.994838, 0.994905, 0.994970, 0.995034, 0.995096, 0.995156, 0.995215, 0.995272,
+    0.995328, 0.995383, 0.995436, 0.995489, 0.995539, 0.995589, 0.995638, 0.995685,
+    0.995732, 0.995777, 0.995822, 0.995865, 0.995908, 0.995949, 0.995990, 0.996030,
+    0.996069, 0.996108, 0.996145
+};
+
+double mssd_correction(std::size_t pairs, std::size_t overlaps, bool& approximate)
+{
+    // An interruption removes the correlation between adjacent differences.
+    // Disjoint pairs yield an ordinary chi variate with "pairs" degrees of freedom.
+    if (pairs > 1 && overlaps == 0) {
+        approximate = false;
+        return c4(pairs + 1);
+    }
+    approximate = overlaps + 1 != pairs
+        || pairs > sizeof(kMssdCorrection) / sizeof(kMssdCorrection[0]);
+    if (!approximate) {
+        return kMssdCorrection[pairs - 1];
+    }
+    // On longer uninterrupted runs the tabulated correction is nearly
+    // linear in 1/N. Use 20-reading knots and flag interpolated values.
+    constexpr double knots[] = {
+        0.996145, 0.996765, 0.997209, 0.997541, 0.997800, 0.998007, 0.998176,
+        0.998317, 0.998436, 0.998539, 0.998627, 0.998705, 0.998774, 0.998835,
+        0.998889, 0.998938, 0.998982, 0.999023, 0.999060, 0.999093, 0.999124
+    };
+    if (overlaps + 1 == pairs && pairs < 500) {
+        const auto n = pairs + 1;
+        const auto index = (n - 100) / 20;
+        if (n % 20 == 0) {
+            approximate = false;
+            return knots[index];
+        }
+        const double left = 100.0 + 20.0 * index;
+        const double right = left + 20.0;
+        const double weight = (1.0 / n - 1.0 / left) / (1.0 / right - 1.0 / left);
+        return knots[index] + weight * (knots[index + 1] - knots[index]);
+    }
+    // Each overlapping pair of differences contributes one extra unit
+    // to Var(MSSD / sigma²) * m², in addition to the independent term 2m.
+    // First-order bias of the square root is minus one eighth of that variance.
+    const double m = static_cast<double>(pairs);
+    return 1.0 - (2.0 + overlaps / m) / (8.0 * m);
 }
 
 bool omitted(const std::vector<std::size_t>& omit, std::size_t index)
@@ -526,7 +591,10 @@ DualControlChartResult ControlCharts::individuals_moving_range_dual(
     // MSSD path: sigma from successive differences; MR chart still uses ranges for display.
     if (options.method == SigmaEstimateMethod::mssd) {
         result.sigma_method_label = "mssd";
-        std::vector<double> successive;
+        detail::ScaledSquares successive;
+        std::size_t pairs = 0;
+        std::size_t overlaps = 0;
+        std::size_t last_index = 0;
         for (std::size_t index = 1; index < observations.size(); ++index) {
             if (omitted(options.omit_from_estimate, index)
                 || omitted(options.omit_from_estimate, index - 1)) {
@@ -537,28 +605,27 @@ DualControlChartResult ControlCharts::individuals_moving_range_dual(
                 && options.phase_labels[index] != options.phase_labels[index - 1]) {
                 continue;
             }
-            const double diff = observations[index] - observations[index - 1];
-            successive.push_back(diff * diff);
+            successive.add(static_cast<long double>(observations[index]) - observations[index - 1]);
+            if (pairs > 0 && last_index + 1 == index) {
+                ++overlaps;
+            }
+            last_index = index;
+            ++pairs;
         }
-        if (successive.size() < 1) {
+        if (pairs == 0) {
             add_error(result.diagnostics, "insufficient_mssd", "MSSD 需要至少一对相继差分。");
             result.primary.diagnostics = result.diagnostics;
             return result;
         }
-        double sum_sq = 0.0;
-        for (const double value : successive) {
-            sum_sq += value;
-        }
-        const double n_obs = static_cast<double>(successive.size() + 1);
-        const double srmssd = std::sqrt(sum_sq / (2.0 * static_cast<double>(successive.size())));
-        // c4'(N) ≈ 1 - 3/(4*(N-1)) for N>=2 (large-N approx; disclosed).
-        const double c4_prime = n_obs <= 2.0
-            ? 0.797850
-            : std::max(0.5, 1.0 - 3.0 / (4.0 * (n_obs - 1.0)));
-        result.sigma = options.historical_sigma.value_or(srmssd / c4_prime);
+        bool approximate = false;
+        const double correction = mssd_correction(pairs, overlaps, approximate);
+        result.sigma = options.historical_sigma.value_or(
+            successive.root_mean(2.0L * pairs) / correction);
         result.average_moving_range = mean(moving_ranges);
-        add_warning(result.diagnostics, "mssd_c4_prime_approx",
-                    "MSSD 无偏常数 c4' 使用近似式，不是完整 Minitab 表查表。");
+        if (approximate && !options.historical_sigma.has_value()) {
+            add_warning(result.diagnostics, "mssd_c4_prime_approx",
+                        "MSSD 无偏常数 c4' 使用近似式，不是完整 Minitab 表查表。");
+        }
         if (options.use_nelson_estimate) {
             add_warning(result.diagnostics, "nelson_estimate_ignored",
                         "Nelson estimate 仅适用于平均移动极差法；当前 MSSD 方法已忽略该选项。");
@@ -750,18 +817,19 @@ DualControlChartResult ControlCharts::xbar_s_dual(
             result.primary.diagnostics = result.diagnostics;
             return result;
         }
-        const double subgroup_mean = mean(subgroup);
-        long double sum = 0.0L;
-        for (const double value : subgroup) {
-            const long double difference = static_cast<long double>(value) - subgroup_mean;
-            sum += difference * difference;
+        if (!std::all_of(subgroup.begin(), subgroup.end(),
+                         [](double value) { return std::isfinite(value); })) {
+            add_error(result.diagnostics, "non_finite_input", "子组不允许 NaN 或无穷观测。");
+            result.primary = {};
+            result.primary.diagnostics = result.diagnostics;
+            return result;
         }
-        result.primary.plotted_values.push_back(subgroup_mean);
-        standard_deviations.push_back(
-            std::sqrt(static_cast<double>(sum / static_cast<long double>(subgroup_size - 1))));
+        const auto center = detail::measurement_center(subgroup);
+        result.primary.plotted_values.push_back(center.mean());
+        standard_deviations.push_back(detail::sample_sigma(subgroup, center));
     }
 
-    const double xbar = mean(result.primary.plotted_values);
+    const double xbar = detail::grand_mean(subgroups);
     const double average_s = mean(standard_deviations);
     const double sigma = average_s / c4_value;
     const double a3 = 3.0 / (c4_value * std::sqrt(static_cast<double>(subgroup_size)));
@@ -820,19 +888,22 @@ ImrRsChartResult ControlCharts::imr_rs_triple(
         }
     }
 
-    std::vector<double> subgroup_means;
-    subgroup_means.reserve(subgroups.size());
-    for (const auto& subgroup : subgroups) {
-        subgroup_means.push_back(mean(subgroup));
-    }
-
+    const auto locations = detail::group_locations(subgroups);
     IndividualsMovingRangeOptions options;
     options.special_causes = special_causes;
     const DualControlChartResult imr =
-        individuals_moving_range_dual(subgroup_means, options);
+        individuals_moving_range_dual(locations.offsets, options);
     result.diagnostics.insert(
         result.diagnostics.end(), imr.diagnostics.cbegin(), imr.diagnostics.cend());
     result.individuals = imr.primary;
+    // Restore only the location chart. MR and sigma are already differences.
+    auto& chart = result.individuals;
+    for (auto* series : {&chart.plotted_values, &chart.center_line,
+                         &chart.lower_control_limit, &chart.upper_control_limit}) {
+        for (double& value : *series) {
+            value += locations.origin;
+        }
+    }
     result.moving_range = imr.secondary;
     result.sigma_xbar = imr.sigma;
 
@@ -853,16 +924,11 @@ ImrRsChartResult ControlCharts::imr_rs_triple(
     result.within_chart = within_sigma.chart;
     result.sigma_within = within_sigma.sigma;
 
-    const double n = static_cast<double>(subgroup_size);
-    const double raw_between_variance =
-        result.sigma_xbar * result.sigma_xbar
-        - result.sigma_within * result.sigma_within / n;
-    result.between_variance_truncated = raw_between_variance < 0.0;
-    const double between_variance =
-        result.between_variance_truncated ? 0.0 : raw_between_variance;
-    result.sigma_between = std::sqrt(between_variance);
-    result.sigma_between_within = std::sqrt(
-        between_variance + result.sigma_within * result.sigma_within);
+    const auto components = detail::separate_variation(
+        result.sigma_xbar, result.sigma_within, subgroup_size);
+    result.between_variance_truncated = components.truncated;
+    result.sigma_between = components.between;
+    result.sigma_between_within = components.combined;
     result.method = within_sigma.method;
     if (result.between_variance_truncated) {
         add_warning(result.diagnostics, "between_variance_truncated",
@@ -1740,12 +1806,13 @@ WithinSubgroupSigmaEstimate estimate_within_subgroup_sigma(
             estimate.error_message = "子组大小超出无偏常数表范围。";
             return estimate;
         }
-        double range_sum = 0.0;
+        detail::CompensatedSum range_mean;
         for (const auto& subgroup : subgroups) {
             const auto minmax = std::minmax_element(subgroup.begin(), subgroup.end());
-            range_sum += *minmax.second - *minmax.first;
+            const long double range = static_cast<long double>(*minmax.second) - *minmax.first;
+            range_mean.add(range / subgroups.size());
         }
-        estimate.sigma = (range_sum / static_cast<double>(subgroups.size())) / *d2;
+        estimate.sigma = static_cast<double>(range_mean.value() / *d2);
         estimate.method = "R̄ / d2(n)";
         estimate.chart = "range";
         estimate.ok = true;
@@ -1757,18 +1824,11 @@ WithinSubgroupSigmaEstimate estimate_within_subgroup_sigma(
         estimate.error_message = "无法计算该子组大小的 c4。";
         return estimate;
     }
-    double s_sum = 0.0;
+    detail::CompensatedSum s_mean;
     for (const auto& subgroup : subgroups) {
-        const double subgroup_mean = mean(subgroup);
-        long double sum = 0.0L;
-        for (const double value : subgroup) {
-            const long double difference = static_cast<long double>(value) - subgroup_mean;
-            sum += difference * difference;
-        }
-        s_sum += std::sqrt(static_cast<double>(
-            sum / static_cast<long double>(subgroup_size - 1)));
+        s_mean.add(detail::subgroup_sigma(subgroup) / static_cast<long double>(subgroups.size()));
     }
-    estimate.sigma = (s_sum / static_cast<double>(subgroups.size())) / c4_value;
+    estimate.sigma = static_cast<double>(s_mean.value() / c4_value);
     estimate.method = "S̄ / c4";
     estimate.chart = "stdev";
     estimate.ok = true;

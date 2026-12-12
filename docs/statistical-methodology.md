@@ -153,6 +153,10 @@ F          = MS_Between / MS_Error
 - MR 图中心线：`MR̄`；UCL = `D4(w) * MR̄`；LCL = `D3(w) * MR̄`
 - Test 1：点落在控制限外
 
+### MSSD 估计
+
+设参与估计的相邻差分有 m 对，平方和为 S，组内 σ 为 √(S/(2m)) 除以修正常数。跨阶段和涉及剔除行的差分不参与估计。连续样本 N = m+1，N ≤ 100 采用公开 c4′ 表值，101 到 500 按 1/N 在相邻节点间插值。多对差分互不共享观测时采用 c4(m+1)。超过 500 点或中断后仍有部分重叠时，用共享一个观测的相邻差分对数 k 计算一阶近似 1−(2m+k)/(8m²)。插值和近似结果带提示，指定历史 σ 时沿用历史值。
+
 ## Xbar-R
 
 子组大小 `n` 使用 ASTM/AIAG 常数表（2–25）：
@@ -314,6 +318,9 @@ Laney 输出包含：`p̄/ū`、`Sigma Z`、`MR̄(Z)`、逐子组 `p_i/u_i`、`Z
 - Within/Overall sigma 必须有限且 `> 0`，禁止输出无限 Cp/Cpk/Pp/Ppk。
 - 观测先筛选有限值；观测 PPM 分母为有效 N；恰好等于规格限的值不计入超规。
 - Target 缺失不计算 Cpm；Target 非有限返回 `invalid_target`，不能静默跳过。
+- 有原始观测时，Cpm 分母使用 3 倍目标均方根偏差，均方使用有效 N 作分母，分子是目标到最近有效规格限的距离。只有汇总量时，均方根偏差按总体 σ 与均值偏差平方和的平方根估算。
+- 正态 Z.Bench 使用两侧总超规概率反算，单侧直接使用该侧 Z。原始观测参与计算时，规格距离保留中心化均值偏移。能力指数或置信限超出可表示范围时留空。
+- 组间和组内合并能力的 Cp 与 Cpk 区间使用组间、组内均方及各自自由度估算有效自由度。实测数据、公式来源、误差与适用边界见[数值对比报告](research/quality-numeric-checks-2026-12-12.md)。
 - 领域层不假设过程已经稳定或正态，结果带 `assumption_status = not_verified`。
 - 诊断码包括 `invalid_specification`、`invalid_target`、`invalid_within_sigma`、
   `invalid_overall_sigma`、`assumption_not_verified`。

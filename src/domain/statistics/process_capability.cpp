@@ -6,6 +6,7 @@
 #include "domain/statistics/hartigan_dip.h"
 #include "domain/statistics/gaussian_mixture_2.h"
 #include "domain/statistics/johnson_transform.h"
+#include "domain/statistics/measurement_moments.h"
 #include "domain/statistics/normal_distribution.h"
 #include "domain/statistics/reliability.h"
 #include "domain/statistics/spc_constants.h"
@@ -19,12 +20,198 @@
 namespace datalab::domain::statistics {
 namespace {
 
-std::optional<double> one_sided(double numerator, double sigma)
+// Keep the smaller tail in log units for the benchmark inversion. Direct
+// probabilities lose the upper tail near 1 and underflow around 38 sigma.
+double log_normal_tail(double z)
 {
-    if (!(sigma > 0.0) || !std::isfinite(sigma) || !std::isfinite(numerator)) {
+    if (z < 26.0) {
+        return std::log(standard_normal_cdf(-z));
+    }
+    const double t = 1.0 / (z * z);
+    const double correction = t * (-1.0 + t * (3.0 + t * (-15.0 + t * (105.0
+        + t * (-945.0 + t * 10395.0)))));
+    return -0.5 * z * z - std::log(z) - 0.91893853320467274 + std::log1p(correction);
+}
+
+double tail_ppm(double z)
+{
+    return z < 26.0 ? 1.0e6 * standard_normal_cdf(-z)
+                    : std::exp(log_normal_tail(z) + std::log(1.0e6));
+}
+
+double score_from_log_tail(double log_p)
+{
+    double low = 0.0;
+    double high = std::sqrt(-log_p) * std::sqrt(2.0) + 1.0;
+    for (int i = 0; i < 60; ++i) {
+        const double mid = (low + high) * 0.5;
+        if (log_normal_tail(mid) > log_p) {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    return (low + high) * 0.5;
+}
+
+std::optional<double> finite_index(double value)
+{
+    return std::isfinite(value) ? std::optional<double>(value) : std::nullopt;
+}
+
+std::optional<double> normal_benchmark(
+    const std::optional<double>& lower_z, const std::optional<double>& upper_z)
+{
+    if (!lower_z || !upper_z) {
+        return lower_z ? lower_z : upper_z;
+    }
+    const double a = std::min(*lower_z, *upper_z);
+    const double b = std::max(*lower_z, *upper_z);
+    if (!std::isfinite(a) || !std::isfinite(b)) {
         return std::nullopt;
     }
-    return numerator / (3.0 * sigma);
+    if (a > 1.0e8) {
+        // At this scale the two-tail adjustment is below one ULP.
+        return a;
+    }
+    const double la = log_normal_tail(std::abs(a));
+    const double lb = log_normal_tail(b);
+    double log_p = 0.0;
+    bool negative = false;
+    if (a < 0.0) {
+        // Mean outside the specification interval. In-spec probability
+        // is the difference of two upper tails on the same side.
+        negative = true;
+        log_p = la + std::log(-std::expm1(lb - la));
+    } else {
+        log_p = la + std::log1p(std::exp(lb - la));
+        if (log_p > std::log(0.5)) {
+            negative = true;
+            log_p = std::log(0.5 * (std::erf(a / std::sqrt(2.0))
+                                     + std::erf(b / std::sqrt(2.0))));
+        }
+    }
+    if (!std::isfinite(log_p)) {
+        return std::nullopt;
+    }
+    const double magnitude = score_from_log_tail(log_p);
+    return negative ? -magnitude : magnitude;
+}
+
+double distance_in_sigmas(double high, double low, double sigma, double factor = 1.0)
+{
+    const double distance = high - low;
+    const double z = distance / sigma;
+    if (std::isfinite(z)) {
+        return z / factor;
+    }
+    // The width or its z-score can overflow even if the final index fits.
+    return std::isfinite(distance) ? (distance / factor) / sigma
+                                   : (high / factor) / sigma - (low / factor) / sigma;
+}
+
+struct NormalSample {
+    const std::vector<double>& values;
+    detail::CenteredScale center;
+
+    explicit NormalSample(const std::vector<double>& data)
+        : values(data), center(detail::measurement_center(data))
+    {
+    }
+
+    double sigma() const
+    {
+        return values.size() > 1 ? detail::sample_sigma(values, center) : 0.0;
+    }
+};
+
+std::optional<double> target_index(
+    const SpecificationLimits& limits, double mean, double sigma, const NormalSample* sample)
+{
+    if (!limits.target) {
+        return std::nullopt;
+    }
+    const double target = *limits.target;
+    // Raw samples use RMS about the target, with divisor N. Summary input
+    // has no N and uses the supplied population-scale standard deviation.
+    double rms = 0.0;
+    if (sample) {
+        detail::ScaledSquares squares;
+        for (double value : sample->values) {
+            squares.add(static_cast<long double>(value) - target);
+        }
+        rms = squares.root_mean(sample->values.size());
+    } else {
+        rms = std::hypot(sigma, mean - target);
+    }
+    if (!(rms > 0.0) || !std::isfinite(rms)) {
+        return std::nullopt;
+    }
+    const double left = limits.lower ? distance_in_sigmas(target, *limits.lower, rms, 3.0)
+                                     : std::numeric_limits<double>::infinity();
+    const double right = limits.upper ? distance_in_sigmas(*limits.upper, target, rms, 3.0)
+                                      : std::numeric_limits<double>::infinity();
+    return finite_index(std::min(left, right));
+}
+
+struct NormalPerformance {
+    std::optional<double> spread;
+    std::optional<double> lower;
+    std::optional<double> upper;
+    std::optional<double> nearest;
+    std::optional<double> lower_z;
+    std::optional<double> upper_z;
+    std::optional<double> below;
+    std::optional<double> above;
+    double total = 0.0;
+};
+
+NormalPerformance normal_performance(
+    const SpecificationLimits& limits, double mean, double sigma, const NormalSample* sample)
+{
+    NormalPerformance r;
+    const auto z = [&](double limit) {
+        // Preserve fractions of an ULP in the sample mean, e.g. measurements
+        // close to 2^53. A very remote limit can exceed the sample scale.
+        if (sample) {
+            const auto& center = sample->center;
+            const long double delta = std::ldexp(center.deviation(limit), center.exponent());
+            if (std::isfinite(delta)) {
+                return static_cast<double>(delta / sigma);
+            }
+        }
+        return distance_in_sigmas(limit, mean, sigma);
+    };
+    if (limits.lower && limits.upper) {
+        r.spread = finite_index(distance_in_sigmas(*limits.upper, *limits.lower, sigma, 6.0));
+    }
+    if (limits.lower) {
+        r.lower_z = -z(*limits.lower);
+        r.lower = std::isfinite(*r.lower_z) ? *r.lower_z / 3.0
+                                            : distance_in_sigmas(mean, *limits.lower, sigma, 3.0);
+        r.below = tail_ppm(*r.lower_z);
+    }
+    if (limits.upper) {
+        r.upper_z = z(*limits.upper);
+        r.upper = std::isfinite(*r.upper_z) ? *r.upper_z / 3.0
+                                            : distance_in_sigmas(*limits.upper, mean, sigma, 3.0);
+        r.above = tail_ppm(*r.upper_z);
+    }
+    if (r.lower && r.upper) {
+        r.nearest = finite_index(std::min(*r.lower, *r.upper));
+    } else {
+        r.nearest = finite_index(r.lower ? *r.lower : *r.upper);
+    }
+    if (r.lower_z && !std::isfinite(*r.lower_z)) {
+        r.lower = finite_index(*r.lower);
+        r.lower_z.reset();
+    }
+    if (r.upper_z && !std::isfinite(*r.upper_z)) {
+        r.upper = finite_index(*r.upper);
+        r.upper_z.reset();
+    }
+    r.total = r.below.value_or(0.0) + r.above.value_or(0.0);
+    return r;
 }
 
 bool finite_limit(const std::optional<double>& value)
@@ -32,13 +219,38 @@ bool finite_limit(const std::optional<double>& value)
     return value.has_value() && std::isfinite(*value);
 }
 
-}  // namespace
+void fill_observed_ppm(
+    ProcessCapabilityResult& result,
+    const std::vector<double>& valid,
+    const SpecificationLimits& specifications)
+{
+    if (valid.empty()) {
+        return;
+    }
+    std::size_t below = 0;
+    std::size_t above = 0;
+    for (const double value : valid) {
+        if (specifications.lower.has_value() && std::isfinite(*specifications.lower)
+            && value < *specifications.lower) {
+            ++below;
+        }
+        if (specifications.upper.has_value() && std::isfinite(*specifications.upper)
+            && value > *specifications.upper) {
+            ++above;
+        }
+    }
+    const double n = static_cast<double>(valid.size());
+    result.observed_ppm_below = 1.0e6 * static_cast<double>(below) / n;
+    result.observed_ppm_above = 1.0e6 * static_cast<double>(above) / n;
+    result.observed_ppm_total = *result.observed_ppm_below + *result.observed_ppm_above;
+}
 
-ProcessCapabilityResult ProcessCapability::calculate(
+ProcessCapabilityResult normal_capability(
     double mean,
     double within_standard_deviation,
     double overall_standard_deviation,
-    const SpecificationLimits& specifications)
+    const SpecificationLimits& specifications,
+    const NormalSample* sample)
 {
     ProcessCapabilityResult result;
     result.mean = mean;
@@ -89,84 +301,37 @@ ProcessCapabilityResult ProcessCapability::calculate(
         : (specifications.lower.has_value() ? "lower_only" : "upper_only");
 
     if (within_standard_deviation > 0.0 && std::isfinite(within_standard_deviation)) {
-        if (has_both) {
-            result.cp = (*specifications.upper - *specifications.lower)
-                / (6.0 * within_standard_deviation);
-        }
-        if (specifications.lower.has_value()) {
-            result.cpl = one_sided(mean - *specifications.lower, within_standard_deviation);
-        }
-        if (specifications.upper.has_value()) {
-            result.cpu = one_sided(*specifications.upper - mean, within_standard_deviation);
-        }
-        if (result.cpl.has_value() && result.cpu.has_value()) {
-            result.cpk = std::min(*result.cpl, *result.cpu);
-        } else {
-            result.cpk = result.cpl.has_value() ? result.cpl : result.cpu;
-        }
-        if (specifications.lower.has_value()) {
-            result.expected_ppm_within_below =
-                expected_ppm_below(mean, within_standard_deviation, *specifications.lower);
-        }
-        if (specifications.upper.has_value()) {
-            result.expected_ppm_within_above =
-                expected_ppm_above(mean, within_standard_deviation, *specifications.upper);
-        }
-        result.expected_ppm_within_total =
-            result.expected_ppm_within_below.value_or(0.0)
-            + result.expected_ppm_within_above.value_or(0.0);
+        const auto within = normal_performance(
+            specifications, mean, within_standard_deviation, sample);
+        result.cp = within.spread;
+        result.cpl = within.lower;
+        result.cpu = within.upper;
+        result.cpk = within.nearest;
+        result.expected_ppm_within_below = within.below;
+        result.expected_ppm_within_above = within.above;
+        result.expected_ppm_within_total = within.total;
     } else {
         add_error(result.diagnostics, "invalid_within_sigma", "Within sigma must be positive.");
         result.evidence.not_computed_reason = "invalid_within_sigma";
     }
 
     if (overall_standard_deviation > 0.0 && std::isfinite(overall_standard_deviation)) {
-        if (has_both) {
-            result.pp = (*specifications.upper - *specifications.lower)
-                / (6.0 * overall_standard_deviation);
+        const auto overall = normal_performance(
+            specifications, mean, overall_standard_deviation, sample);
+        result.pp = overall.spread;
+        result.ppl = overall.lower;
+        result.ppu = overall.upper;
+        result.ppk = overall.nearest;
+        result.z_lsl = overall.lower_z;
+        result.z_usl = overall.upper_z;
+        if (overall.lower_z.has_value() == specifications.lower.has_value()
+            && overall.upper_z.has_value() == specifications.upper.has_value()) {
+            result.z_bench = normal_benchmark(overall.lower_z, overall.upper_z);
         }
-        if (specifications.lower.has_value()) {
-            result.ppl = one_sided(mean - *specifications.lower, overall_standard_deviation);
-        }
-        if (specifications.upper.has_value()) {
-            result.ppu = one_sided(*specifications.upper - mean, overall_standard_deviation);
-        }
-        if (result.ppl.has_value() && result.ppu.has_value()) {
-            result.ppk = std::min(*result.ppl, *result.ppu);
-        } else {
-            result.ppk = result.ppl.has_value() ? result.ppl : result.ppu;
-        }
-        if (specifications.lower.has_value()) {
-            result.expected_ppm_overall_below =
-                expected_ppm_below(mean, overall_standard_deviation, *specifications.lower);
-        }
-        if (specifications.upper.has_value()) {
-            result.expected_ppm_overall_above =
-                expected_ppm_above(mean, overall_standard_deviation, *specifications.upper);
-        }
-        if (specifications.lower.has_value()) {
-            result.z_lsl = (mean - *specifications.lower) / overall_standard_deviation;
-        }
-        if (specifications.upper.has_value()) {
-            result.z_usl = (*specifications.upper - mean) / overall_standard_deviation;
-        }
-        if (result.z_lsl.has_value() && result.z_usl.has_value()) {
-            result.z_bench = std::min(*result.z_lsl, *result.z_usl);
-        } else {
-            result.z_bench = result.z_lsl.has_value() ? result.z_lsl : result.z_usl;
-        }
-        if (specifications.target.has_value() && has_both) {
-            const double centered_variance =
-                overall_standard_deviation * overall_standard_deviation
-                + (mean - *specifications.target) * (mean - *specifications.target);
-            if (centered_variance > 0.0) {
-                result.cpm = (*specifications.upper - *specifications.lower)
-                    / (6.0 * std::sqrt(centered_variance));
-            }
-        }
-        result.expected_ppm_overall_total =
-            result.expected_ppm_overall_below.value_or(0.0)
-            + result.expected_ppm_overall_above.value_or(0.0);
+        result.cpm = target_index(specifications, mean, overall_standard_deviation, sample);
+        result.expected_ppm_overall_below = overall.below;
+        result.expected_ppm_overall_above = overall.above;
+        result.expected_ppm_overall_total = overall.total;
     } else {
         add_error(result.diagnostics, "invalid_overall_sigma", "Overall sigma must be positive.");
         if (result.evidence.not_computed_reason.empty()) {
@@ -175,6 +340,18 @@ ProcessCapabilityResult ProcessCapability::calculate(
     }
 
     return result;
+}
+
+}  // namespace
+
+ProcessCapabilityResult ProcessCapability::calculate(
+    double mean,
+    double within_standard_deviation,
+    double overall_standard_deviation,
+    const SpecificationLimits& specifications)
+{
+    return normal_capability(mean, within_standard_deviation, overall_standard_deviation,
+                             specifications, nullptr);
 }
 
 ProcessCapabilityResult ProcessCapability::calculate(
@@ -192,8 +369,7 @@ ProcessCapabilityResult ProcessCapability::calculate(
             ++missing;
         }
     }
-    const auto descriptive = DescriptiveStatistics::calculate(valid, missing, observations.size());
-    if (!descriptive.has_value()) {
+    if (valid.empty()) {
         ProcessCapabilityResult result;
         result.evidence.method_version = "2";
         result.evidence.missing_count = missing;
@@ -201,35 +377,18 @@ ProcessCapabilityResult ProcessCapability::calculate(
         add_error(result.diagnostics, "empty_data", "Capability analysis requires numeric observations.");
         return result;
     }
-    ProcessCapabilityResult result = calculate(
-        descriptive->mean,
-        within_standard_deviation,
-        descriptive->sample_standard_deviation.value_or(descriptive->population_standard_deviation),
-        specifications);
-    result.sample_size = descriptive->count;
-    result.evidence.valid_count = descriptive->count;
+    const NormalSample sample(valid);
+    ProcessCapabilityResult result = normal_capability(
+        sample.center.mean(), within_standard_deviation, sample.sigma(), specifications, &sample);
+    result.sample_size = valid.size();
+    result.evidence.valid_count = valid.size();
     result.evidence.missing_count = missing;
     result.overall_sigma_method = "sample_standard_deviation";
 
-    if (valid.empty()) {
+    if (result.specification_mode.empty()) {
         return result;
     }
-    std::size_t below = 0;
-    std::size_t above = 0;
-    for (const double value : valid) {
-        if (specifications.lower.has_value() && std::isfinite(*specifications.lower)
-            && value < *specifications.lower) {
-            ++below;
-        }
-        if (specifications.upper.has_value() && std::isfinite(*specifications.upper)
-            && value > *specifications.upper) {
-            ++above;
-        }
-    }
-    const double n = static_cast<double>(valid.size());
-    result.observed_ppm_below = 1.0e6 * static_cast<double>(below) / n;
-    result.observed_ppm_above = 1.0e6 * static_cast<double>(above) / n;
-    result.observed_ppm_total = *result.observed_ppm_below + *result.observed_ppm_above;
+    fill_observed_ppm(result, valid, specifications);
     result.overall_degrees_of_freedom =
         result.sample_size > 1 ? static_cast<double>(result.sample_size - 1) : 0.0;
     result.within_degrees_of_freedom = result.overall_degrees_of_freedom;
@@ -238,32 +397,6 @@ ProcessCapabilityResult ProcessCapability::calculate(
 }
 
 namespace {
-
-void fill_observed_ppm(
-    ProcessCapabilityResult& result,
-    const std::vector<double>& valid,
-    const SpecificationLimits& specifications)
-{
-    if (valid.empty()) {
-        return;
-    }
-    std::size_t below = 0;
-    std::size_t above = 0;
-    for (const double value : valid) {
-        if (specifications.lower.has_value() && std::isfinite(*specifications.lower)
-            && value < *specifications.lower) {
-            ++below;
-        }
-        if (specifications.upper.has_value() && std::isfinite(*specifications.upper)
-            && value > *specifications.upper) {
-            ++above;
-        }
-    }
-    const double n = static_cast<double>(valid.size());
-    result.observed_ppm_below = 1.0e6 * static_cast<double>(below) / n;
-    result.observed_ppm_above = 1.0e6 * static_cast<double>(above) / n;
-    result.observed_ppm_total = *result.observed_ppm_below + *result.observed_ppm_above;
-}
 
 void clear_within_indices(ProcessCapabilityResult& result)
 {
@@ -528,6 +661,69 @@ ProcessCapabilityResult ProcessCapability::calculate_nonnormal(
     return result;
 }
 
+namespace {
+
+// Satterthwaite degrees of freedom for the combined within/between variance.
+// Both mean squares may be divided by the same scale² without changing nu.
+double combined_degrees_of_freedom(
+    const std::vector<std::vector<double>>& groups, const detail::GroupLocations& locations)
+{
+    const auto& offsets = locations.offsets;
+    if (offsets.size() < 2) {
+        return 0.0;
+    }
+    double scale = 0.0;
+    std::vector<double> deviations;
+    deviations.reserve(offsets.size());
+    for (const auto& group : groups) {
+        if (group.empty()) {
+            continue;
+        }
+        const double sd = group.size() > 1 ? detail::subgroup_sigma(group) : 0.0;
+        scale = std::max({scale, std::abs(offsets[deviations.size()]), sd});
+        deviations.push_back(sd);
+    }
+    if (!(scale > 0.0) || !std::isfinite(scale)) {
+        return 0.0;
+    }
+    double total = 0.0;
+    double sum_n2 = 0.0;
+    detail::CompensatedSum weighted;
+    detail::CompensatedSum errors;
+    std::size_t i = 0;
+    for (const auto& group : groups) {
+        if (!group.empty()) {
+            const double n = static_cast<double>(group.size());
+            total += n;
+            sum_n2 += n * n;
+            weighted.add(n * (offsets[i] / scale));
+            const double sd = deviations[i++] / scale;
+            errors.add((n - 1.0) * sd * sd);
+        }
+    }
+    const double df_between = static_cast<double>(offsets.size() - 1);
+    const double df_error = total - static_cast<double>(offsets.size());
+    if (!(df_error > 0.0)) {
+        return 0.0;
+    }
+    const long double grand = weighted.value() / total;
+    detail::CompensatedSum between;
+    i = 0;
+    for (const auto& group : groups) {
+        if (!group.empty()) {
+            const long double d = offsets[i++] / scale - grand;
+            between.add(group.size() * d * d);
+        }
+    }
+    const double m = (total - sum_n2 / total) / df_between;
+    const long double a = between.value() / df_between;
+    const long double b = (m - 1.0) * errors.value() / df_error;
+    const long double denominator = a * a / df_between + b * b / df_error;
+    return denominator > 0.0L ? static_cast<double>((a + b) * (a + b) / denominator) : 0.0;
+}
+
+}  // namespace
+
 ProcessCapabilityResult ProcessCapability::calculate_between_within(
     const std::vector<double>& observations,
     const std::vector<std::vector<double>>& subgroups,
@@ -573,28 +769,20 @@ ProcessCapabilityResult ProcessCapability::calculate_between_within(
         return failure;
     }
 
-    std::vector<double> subgroup_means;
-    subgroup_means.reserve(subgroups.size());
-    for (const auto& subgroup : subgroups) {
-        subgroup_means.push_back(
-            std::accumulate(subgroup.begin(), subgroup.end(), 0.0)
-            / static_cast<double>(subgroup.size()));
-    }
+    const auto locations = detail::group_locations(subgroups);
+    const auto& subgroup_means = locations.offsets;
     const double within_sigma = within.sigma;
-
-    double moving_range_sum = 0.0;
+    detail::CompensatedSum average_range;
     for (std::size_t index = 1; index < subgroup_means.size(); ++index) {
-        moving_range_sum += std::abs(subgroup_means[index] - subgroup_means[index - 1]);
+        const long double difference = static_cast<long double>(subgroup_means[index])
+            - subgroup_means[index - 1];
+        average_range.add(std::abs(difference) / (subgroup_means.size() - 1));
     }
-    const double sigma_xbar = (moving_range_sum
-        / static_cast<double>(subgroup_means.size() - 1)) / *d2_pair;
-    const double within_variance = within_sigma * within_sigma;
-    const double raw_between_variance =
-        sigma_xbar * sigma_xbar - within_variance / static_cast<double>(subgroup_size);
-    const bool truncated = raw_between_variance < 0.0;
-    const double between_variance = truncated ? 0.0 : raw_between_variance;
-    const double between_sigma = std::sqrt(between_variance);
-    const double between_within_sigma = std::sqrt(between_variance + within_variance);
+    const double sigma_xbar = static_cast<double>(average_range.value() / *d2_pair);
+    const auto components = detail::separate_variation(sigma_xbar, within_sigma, subgroup_size);
+    const bool truncated = components.truncated;
+    const double between_sigma = components.between;
+    const double between_within_sigma = components.combined;
 
     std::vector<double> valid;
     valid.reserve(observations.size());
@@ -606,22 +794,22 @@ ProcessCapabilityResult ProcessCapability::calculate_between_within(
             ++missing;
         }
     }
-    const auto descriptive = DescriptiveStatistics::calculate(valid, missing, observations.size());
-    if (!descriptive.has_value() || !descriptive->sample_standard_deviation.has_value()) {
+    if (valid.size() < 2) {
         add_error(failure.diagnostics, "empty_data", "组间/组内能力需要有效数值观测。");
         failure.evidence.not_computed_reason = "empty_data";
         return failure;
     }
 
-    ProcessCapabilityResult result = calculate(
-        descriptive->mean,
-        between_within_sigma,
-        *descriptive->sample_standard_deviation,
-        specifications);
-    result.sample_size = descriptive->count;
-    result.evidence.valid_count = descriptive->count;
+    const NormalSample sample(valid);
+    ProcessCapabilityResult result = normal_capability(
+        sample.center.mean(), between_within_sigma, sample.sigma(), specifications, &sample);
+    result.sample_size = valid.size();
+    result.evidence.valid_count = valid.size();
     result.evidence.missing_count = missing;
     result.capability_method = "between_within";
+    if (result.specification_mode.empty()) {
+        return result;
+    }
     result.subgroup_within_standard_deviation = within_sigma;
     result.between_standard_deviation = between_sigma;
     result.between_within_standard_deviation = between_within_sigma;
@@ -633,84 +821,100 @@ ProcessCapabilityResult ProcessCapability::calculate_between_within(
         add_warning(result.diagnostics, "between_variance_truncated",
                     "估计的组间方差为负，已截断为 0；σ_B 可能低估。");
     }
-    add_warning(result.diagnostics, "assumption_not_verified",
-                "能力指标未验证过程稳定性和正态性；数值仅供调查，不能单独作为过程合格结论。");
     fill_observed_ppm(result, valid, specifications);
     result.overall_degrees_of_freedom =
         result.sample_size > 1 ? static_cast<double>(result.sample_size - 1) : 0.0;
-    result.within_degrees_of_freedom = result.overall_degrees_of_freedom;
-    if (result.within_sigma_method.find("R") != std::string::npos) {
-        add_warning(result.diagnostics, "ci_df_used_sample_n",
-                    "组间/组内能力区间自由度使用 N−1，不是 Minitab Rbar/Sbar 调整 ν。");
-    }
+    result.within_degrees_of_freedom = combined_degrees_of_freedom(subgroups, locations);
     fill_capability_index_intervals(result);
     return result;
 }
 
 namespace {
 
-double chi_square_left_tail_local(double value, double degrees_of_freedom)
+// Lower series and upper continued fraction (DLMF 8.9). Evaluate the
+// requested small tail directly rather than subtracting it from one.
+double chi_square_tail(double value, double df, bool upper)
 {
-    if (!(degrees_of_freedom > 0.0) || value < 0.0 || !std::isfinite(value)) {
-        return std::numeric_limits<double>::quiet_NaN();
+    const double a = df / 2.0;
+    const double x = value / 2.0;
+    if (x == 0.0) {
+        return upper ? 1.0 : 0.0;
     }
-    const double shape = degrees_of_freedom / 2.0;
-    const double scaled = value / 2.0;
-    if (scaled == 0.0) {
-        return 0.0;
-    }
-    constexpr int kMaxIterations = 200;
-    constexpr double kEpsilon = 1.0e-14;
-    if (scaled < shape + 1.0) {
-        double term = 1.0 / shape;
-        double sum = term;
-        for (int index = 1; index <= kMaxIterations; ++index) {
-            term *= scaled / (shape + static_cast<double>(index));
-            sum += term;
-            if (std::abs(term) < std::abs(sum) * kEpsilon) {
-                break;
+    const double scale = std::exp(a * std::log(x) - x - std::lgamma(a));
+    constexpr int limit = 20000;
+    constexpr double tolerance = 2.0e-15;
+    if (x < a + 1.0) {
+        double term = 1.0 / a;
+        double total = term;
+        for (int k = 1; k <= limit; ++k) {
+            term *= x / (a + k);
+            total += term;
+            if (term <= tolerance * total) {
+                const double p = std::clamp(scale * total, 0.0, 1.0);
+                return upper ? 1.0 - p : p;
             }
         }
-        return std::clamp(
-            sum * std::exp(-scaled + shape * std::log(scaled) - std::lgamma(shape)),
-            0.0, 1.0);
-    }
-    double factor = 1.0;
-    double sum = 1.0;
-    for (int index = 1; index <= kMaxIterations; ++index) {
-        factor *= (shape - static_cast<double>(index)) / scaled;
-        sum += factor;
-        if (std::abs(factor) < std::abs(sum) * kEpsilon) {
-            break;
+    } else {
+        const auto nonzero = [](double v) {
+            return std::abs(v) < 1.0e-300 ? std::copysign(1.0e-300, v) : v;
+        };
+        double b = x - a + 1.0;
+        double c = 1.0e300;
+        double d = 1.0 / b;
+        double fraction = d;
+        for (int k = 1; k <= limit; ++k) {
+            const double coefficient = k * (a - k);
+            b += 2.0;
+            d = 1.0 / nonzero(b + coefficient * d);
+            c = nonzero(b + coefficient / c);
+            const double multiplier = c * d;
+            fraction *= multiplier;
+            if (std::abs(multiplier - 1.0) <= tolerance) {
+                const double q = std::clamp(scale * fraction, 0.0, 1.0);
+                return upper ? q : 1.0 - q;
+            }
         }
     }
-    return std::clamp(
-        1.0 - std::exp(-scaled + shape * std::log(scaled) - std::lgamma(shape)) * sum,
-        0.0, 1.0);
+    return std::numeric_limits<double>::quiet_NaN();
 }
 
-double chi_square_quantile_local(double probability, double degrees_of_freedom)
+
+double chi_square_quantile_local(double tail, double df, bool upper)
 {
-    if (!(probability > 0.0 && probability < 1.0) || !(degrees_of_freedom > 0.0)) {
-        return std::numeric_limits<double>::quiet_NaN();
+    const double missing = std::numeric_limits<double>::quiet_NaN();
+    if (!(tail > 0.0 && tail < 1.0) || !(df > 0.0) || !std::isfinite(df)) {
+        return missing;
     }
-    double lower = 0.0;
-    double upper = std::max(1.0, degrees_of_freedom);
-    while (chi_square_left_tail_local(upper, degrees_of_freedom) < probability) {
-        upper *= 2.0;
-        if (!std::isfinite(upper)) {
-            return std::numeric_limits<double>::quiet_NaN();
+    double lo = 0.0;
+    double hi = std::max(1.0, df);
+    const auto below = [upper, tail](double p) { return upper ? p > tail : p < tail; };
+    double p = chi_square_tail(hi, df, upper);
+    while (std::isfinite(p) && below(p)) {
+        hi *= 2.0;
+        if (!std::isfinite(hi)) {
+            return missing;
         }
+        p = chi_square_tail(hi, df, upper);
     }
-    for (int index = 0; index < 160; ++index) {
-        const double middle = (lower + upper) / 2.0;
-        if (chi_square_left_tail_local(middle, degrees_of_freedom) < probability) {
-            lower = middle;
+    if (!std::isfinite(p)) {
+        return missing;
+    }
+    for (int i = 0; i < 180; ++i) {
+        const double mid = lo + (hi - lo) / 2.0;
+        if (mid == lo || mid == hi) {
+            break;
+        }
+        p = chi_square_tail(mid, df, upper);
+        if (!std::isfinite(p)) {
+            return missing;
+        }
+        if (below(p)) {
+            lo = mid;
         } else {
-            upper = middle;
+            hi = mid;
         }
     }
-    return (lower + upper) / 2.0;
+    return lo + (hi - lo) / 2.0;
 }
 
 void assign_chi_square_interval(
@@ -726,13 +930,13 @@ void assign_chi_square_interval(
         || !(alpha > 0.0 && alpha < 1.0)) {
         return;
     }
-    const double chi_low = chi_square_quantile_local(alpha / 2.0, nu);
-    const double chi_high = chi_square_quantile_local(1.0 - alpha / 2.0, nu);
+    const double chi_low = chi_square_quantile_local(alpha / 2.0, nu, false);
+    const double chi_high = chi_square_quantile_local(alpha / 2.0, nu, true);
     if (!(chi_low > 0.0) || !(chi_high > 0.0)) {
         return;
     }
-    lower = *estimate * std::sqrt(chi_low / nu);
-    upper = *estimate * std::sqrt(chi_high / nu);
+    lower = finite_index(*estimate * std::sqrt(chi_low / nu));
+    upper = finite_index(*estimate * std::sqrt(chi_high / nu));
 }
 
 void assign_bissell_interval(
@@ -749,13 +953,10 @@ void assign_bissell_interval(
         || !std::isfinite(z)) {
         return;
     }
-    const double variance = 1.0 / (9.0 * n) + (*estimate) * (*estimate) / (2.0 * nu);
-    if (!(variance > 0.0)) {
-        return;
-    }
-    const double half = z * std::sqrt(variance);
-    lower = *estimate - half;
-    upper = *estimate + half;
+    const double half = z * std::hypot(1.0 / (3.0 * std::sqrt(n)),
+                                       *estimate / std::sqrt(2.0 * nu));
+    lower = finite_index(*estimate - half);
+    upper = finite_index(*estimate + half);
 }
 
 }  // namespace
@@ -765,6 +966,15 @@ void fill_capability_index_intervals(
 {
     result.capability_ci_method.clear();
     if (!(confidence_level > 0.0 && confidence_level < 1.0) || result.sample_size < 2) {
+        // A repeat calculation with invalid inputs must not show old bounds.
+        for (auto* endpoint : {&result.cp_lower, &result.cp_upper, &result.cpk_lower,
+                               &result.cpk_upper, &result.cpl_lower, &result.cpl_upper,
+                               &result.cpu_lower, &result.cpu_upper, &result.pp_lower,
+                               &result.pp_upper, &result.ppk_lower, &result.ppk_upper,
+                               &result.ppl_lower, &result.ppl_upper, &result.ppu_lower,
+                               &result.ppu_upper}) {
+            endpoint->reset();
+        }
         add_warning(result.diagnostics, "capability_ci_not_computed",
                     "样本量不足或置信水平非法，未计算能力指数区间。");
         return;
@@ -779,7 +989,7 @@ void fill_capability_index_intervals(
         && result.capability_method != "non_normal") {
         result.within_degrees_of_freedom = n - 1.0;
     }
-    const double z = standard_normal_quantile(1.0 - alpha / 2.0);
+    const double z = score_from_log_tail(std::log(alpha / 2.0));
     assign_chi_square_interval(
         result.cp, result.within_degrees_of_freedom, alpha,
         result.cp_lower, result.cp_upper);
