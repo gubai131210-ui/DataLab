@@ -100,6 +100,9 @@ private slots:
     void buildsDescriptiveBoxAndIndividualPlots();
     void buildsNormalityOutputContract();
     void buildsOneWayAnovaIntervalAndResidualPlots();
+    void preservesAnovaResidualsInWorksheetOrder();
+    void skipsTablesWhenRegressionCannotBeEstimated();
+    void showsUnavailableGageStatistics();
     void calculatesInferenceExtensions();
     void buildsChiSquareServiceOutputContract();
     void buildsNonparametricServiceOutputContract();
@@ -1017,6 +1020,71 @@ void QualityStatisticsTest::buildsOneWayAnovaIntervalAndResidualPlots()
     QVERIFY(std::abs(interval->values.front() - 1.5) < 1.0e-12);
     QVERIFY(std::abs(interval->interval_lower.front() - (1.5 - half)) < 1.0e-9);
     QVERIFY(std::abs(interval->interval_upper.front() - (1.5 + half)) < 1.0e-9);
+}
+
+void QualityStatisticsTest::preservesAnovaResidualsInWorksheetOrder()
+{
+    datalab::domain::DataTable table;
+    table.columns = {"Y", "Group"};
+    table.rows = {{"1000000000000005", "B"}, {"1000000000000000", "A"},
+                  {"", "B"}, {"1000000000000007", "B"},
+                  {"1000000000000001", "A"}, {"1000000000000002", "A"},
+                  {"1000000000000007", "B"}};
+    datalab::domain::AnalysisConfiguration configuration;
+    configuration.variable_columns = {0};
+    configuration.by_column = 1;
+    const auto page = datalab::application::AnalysisService::one_way_anova(table, configuration);
+    const auto order = std::find_if(page.plots.begin(), page.plots.end(), [](const auto& plot) {
+        return plot.title == "残差与观测顺序";
+    });
+    QVERIFY(order != page.plots.end());
+    QCOMPARE(order->source_rows, std::vector<std::size_t>({0, 1, 3, 4, 5, 6}));
+    const std::vector<double> expected{-4.0 / 3, -1, 2.0 / 3, 0, 1, 2.0 / 3};
+    QCOMPARE(order->values.size(), expected.size());
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        QVERIFY(std::abs(order->values[i] - expected[i]) < 1.0e-12);
+    }
+}
+
+void QualityStatisticsTest::skipsTablesWhenRegressionCannotBeEstimated()
+{
+    datalab::domain::DataTable table;
+    table.columns = {"Y", "X1", "X2"};
+    table.rows = {{"1", "1", "3"}, {"3", "2", "7"}};
+    datalab::domain::AnalysisConfiguration configuration;
+    configuration.variable_columns = {0, 1, 2};
+    const auto page = datalab::application::AnalysisService::regression(table, configuration);
+    QVERIFY(std::any_of(page.diagnostics.begin(), page.diagnostics.end(), [](const auto& d) {
+        return d.code == "insufficient_data";
+    }));
+    QVERIFY(page.plots.empty());
+    QVERIFY(!page.facts.regression.has_value());
+    QVERIFY(std::none_of(page.tables.begin(), page.tables.end(), [](const auto& t) {
+        return t.title == "模型摘要" || t.title == "回归方差分析";
+    }));
+}
+
+void QualityStatisticsTest::showsUnavailableGageStatistics()
+{
+    datalab::domain::DataTable table;
+    table.columns = {"Reading", "Part", "Operator"};
+    table.rows = {{"5", "P1", "A"}, {"5", "P1", "A"}, {"5", "P1", "B"}, {"5", "P1", "B"},
+                  {"5", "P2", "A"}, {"5", "P2", "A"}, {"5", "P2", "B"}, {"5", "P2", "B"}};
+    datalab::domain::AnalysisConfiguration configuration;
+    configuration.msa.gage_measurement_column = 0;
+    configuration.msa.gage_part_column = 1;
+    configuration.msa.gage_operator_column = 2;
+    const auto page = datalab::application::AnalysisService::gage_rr(table, configuration);
+    const auto summary = std::find_if(page.tables.begin(), page.tables.end(), [](const auto& t) {
+        return t.title == "Gage R&R 摘要";
+    });
+    QVERIFY(summary != page.tables.end());
+    QCOMPARE(summary->rows.size(), std::size_t{1});
+    QCOMPARE(summary->rows.front().size(), std::size_t{6});
+    QCOMPARE(summary->rows.front()[3], std::string{"*"});
+    QCOMPARE(summary->rows.front()[4], std::string{"*"});
+    QVERIFY(!page.tables.front().rows.empty());
+    QCOMPARE(page.tables.front().rows.front().at(4), std::string{"*"});
 }
 
 void QualityStatisticsTest::calculatesInferenceExtensions()

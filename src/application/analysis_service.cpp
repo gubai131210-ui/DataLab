@@ -2968,7 +2968,8 @@ OutputPage AnalysisService::one_way_anova(
             && configuration.inference.confidence_level < 1.0
             ? configuration.inference.confidence_level : 0.95;
     const bool interval_available = result.error_degrees_of_freedom > 0
-        && result.error_mean_square > 0.0;
+        && result.residual_standard_deviation > 0.0
+        && std::isfinite(result.residual_standard_deviation);
     const double interval_critical = interval_available
         ? datalab::domain::statistics::student_t_quantile(
             0.5 + interval_confidence / 2.0,
@@ -2988,8 +2989,8 @@ OutputPage AnalysisService::one_way_anova(
             group.label, std::to_string(group.count), format_number(group.mean),
             format_number(group.sample_standard_deviation)};
         if (interval_available && group.count > 0 && std::isfinite(interval_critical)) {
-            const double half_width = interval_critical
-                * std::sqrt(result.error_mean_square / static_cast<double>(group.count));
+            const double half_width = result.residual_standard_deviation
+                * (interval_critical / std::sqrt(static_cast<double>(group.count)));
             const double lower = group.mean - half_width;
             const double upper = group.mean + half_width;
             row.push_back("[" + format_number(lower) + ", " + format_number(upper) + "]");
@@ -3008,7 +3009,8 @@ OutputPage AnalysisService::one_way_anova(
     anova.rows = {
         {"组间", std::to_string(result.between_degrees_of_freedom),
          format_number(result.between_sum_of_squares), format_number(result.between_mean_square),
-         format_number(result.f_statistic), result.p_value.has_value()
+         result.p_value.has_value() ? format_number(result.f_statistic) : "*",
+         result.p_value.has_value()
              ? format_number(*result.p_value) : "*"},
         {"误差", std::to_string(result.error_degrees_of_freedom),
          format_number(result.error_sum_of_squares), format_number(result.error_mean_square),
@@ -3122,25 +3124,28 @@ OutputPage AnalysisService::one_way_anova(
             "anova_interval_unavailable",
             "误差自由度或 MSE 不可用，未输出组均值区间。"});
     }
-    std::map<std::string, double> group_means;
+    // The kernel emits groups in label order and observations in input order
+    // within each group. Map those values back to the original worksheet rows.
+    std::map<std::string, std::size_t> next_in_group;
+    std::size_t offset = 0;
     for (const auto& group : result.groups) {
-        group_means[group.label] = group.mean;
+        next_in_group.emplace(group.label, offset);
+        offset += group.count;
     }
     std::vector<double> ordered_fitted;
     std::vector<double> ordered_residuals;
     std::vector<std::size_t> ordered_rows;
-    for (std::size_t index = 0; index < response.values.size(); ++index) {
-        const std::size_t row = response.source_rows[index];
-        if (row >= labels.size()) {
+    for (const auto row : response.source_rows) {
+        const auto group = next_in_group.find(labels[row]);
+        if (group == next_in_group.end()) {
             continue;
         }
-        const auto mean = group_means.find(labels[row]);
-        if (mean == group_means.end()) {
-            continue;
+        const auto index = group->second++;
+        if (index < result.residuals.size() && index < result.fitted.size()) {
+            ordered_fitted.push_back(result.fitted[index]);
+            ordered_residuals.push_back(result.residuals[index]);
+            ordered_rows.push_back(row);
         }
-        ordered_fitted.push_back(mean->second);
-        ordered_residuals.push_back(response.values[index] - mean->second);
-        ordered_rows.push_back(row);
     }
     if (!ordered_residuals.empty()) {
         PlotSpec residual_plot;
@@ -3354,6 +3359,13 @@ OutputPage AnalysisService::regression(
             DiagnosticMessage::Severity::warning, "missing_values",
             "回归使用 complete-case，跳过响应缺失、预测变量缺失或无效的行。"});
     }
+    if (result.coefficients.empty()) {
+        // The failure diagnostic is authoritative. No fitted statistics or
+        // unsigned differences of row and parameter counts are defined.
+        append_rule_table(page, result.diagnostics_summary.rules);
+        domain::apply_evidence(page.method_metadata, result.evidence);
+        return finalize_page(std::move(page));
+    }
     StatisticTable summary_table;
     summary_table.title = "模型摘要";
     summary_table.headers = {"S", "R-sq", "R-sq(adj)", "R-sq(pred)", "PRESS", "F",
@@ -3362,7 +3374,7 @@ OutputPage AnalysisService::regression(
         format_number(result.residual_standard_deviation),
         format_number(result.r_squared), format_number(result.adjusted_r_squared),
         format_number(result.predicted_r_squared), format_number(result.press),
-        format_number(result.f_statistic),
+        result.model_p_value.has_value() ? format_number(result.f_statistic) : "*",
         result.model_p_value.has_value() ? format_number(*result.model_p_value) : "*",
         format_number(result.diagnostics_summary.durbin_watson),
         std::to_string(result.diagnostics_summary.outlier_count),
@@ -3385,7 +3397,8 @@ OutputPage AnalysisService::regression(
     for (const auto& coefficient : result.coefficients) {
         coefficient_table.rows.push_back({
             coefficient.term, format_number(coefficient.coefficient),
-            format_number(coefficient.standard_error), format_number(coefficient.t_statistic),
+            coefficient.confidence_lower.has_value() ? format_number(coefficient.standard_error) : "*",
+            coefficient.p_value.has_value() ? format_number(coefficient.t_statistic) : "*",
             coefficient.p_value.has_value() ? format_number(*coefficient.p_value) : "*",
             coefficient.confidence_lower.has_value() && coefficient.confidence_upper.has_value()
                 ? "[" + format_number(*coefficient.confidence_lower) + ", "
@@ -3413,7 +3426,8 @@ OutputPage AnalysisService::regression(
         anova_table.rows.push_back({
             "回归", "*", format_number(result.regression_sum_of_squares),
             std::to_string(result.predictor_count),
-            format_number(result.regression_mean_square), format_number(result.f_statistic),
+            format_number(result.regression_mean_square),
+            result.model_p_value.has_value() ? format_number(result.f_statistic) : "*",
             result.model_p_value.has_value() ? format_number(*result.model_p_value) : "*"});
     }
     anova_table.rows.push_back({
@@ -4840,7 +4854,7 @@ OutputPage AnalysisService::gage_rr(
         anova.rows.push_back({
             row.source, std::to_string(row.degrees_of_freedom),
             format_number(row.sum_of_squares), format_number(row.mean_square),
-            format_number(row.f_statistic),
+            row.p_value.has_value() ? format_number(row.f_statistic) : "*",
             row.p_value.has_value() ? format_number(*row.p_value) : "*"});
     }
     page.tables.push_back(anova);
@@ -4863,10 +4877,15 @@ OutputPage AnalysisService::gage_rr(
     page.tables.push_back(components);
     StatisticTable summary;
     summary.title = "Gage R&R 摘要";
-    summary.headers = {"零件数", "操作员数", "重复次数", "ndc"};
+    summary.headers = {"零件数", "操作员数", "重复次数", "ndc", "交互项 P 值", "方差分量模型"};
     summary.rows.push_back({
         std::to_string(result.part_count), std::to_string(result.operator_count),
-        std::to_string(result.replicate_count), format_number(result.ndc)});
+        std::to_string(result.replicate_count),
+        result.ndc_available ? format_number(result.ndc) : "*",
+        result.interaction_p_value.has_value()
+            ? format_number(*result.interaction_p_value) : "*",
+        result.variance_components.empty() ? "*"
+            : result.interaction_retained ? "保留交互项" : "交互项并入重复性"});
     page.tables.push_back(summary);
     append_gage_contribution_pareto(page, result.variance_components);
     append_gage_study_var_pareto(page, result.variance_components);

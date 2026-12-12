@@ -1,5 +1,6 @@
 #include "domain/statistics/variance_tests.h"
 
+#include "domain/statistics/model_scale.h"
 #include "domain/statistics/normal_distribution.h"
 #include "domain/statistics/normality_test.h"
 
@@ -219,6 +220,30 @@ double group_center(const std::vector<double>& group, VarianceRobustMethod metho
         : ordered[middle];
 }
 
+// An individual origin per group preserves half-step medians and means.
+// All absolute deviations must then share one unit for the F ratio.
+int absolute_deviations(std::vector<double>& values, VarianceRobustMethod method)
+{
+    const detail::ModelScale scale(values);
+    for (auto& x : values) {
+        x = scale(x);
+    }
+    const double center = group_center(values, method);
+    for (auto& x : values) {
+        x = std::abs(x - center);
+    }
+    return *std::max_element(values.begin(), values.end()) > 0.0
+        ? scale.exponent : std::numeric_limits<double>::min_exponent
+            - std::numeric_limits<double>::digits;
+}
+
+void align_deviations(std::vector<double>& values, int exponent, int common)
+{
+    for (auto& x : values) {
+        x = std::ldexp(x, exponent - common);
+    }
+}
+
 LeveneTestResult robust_test(
     const std::vector<double>& first,
     const std::vector<double>& second,
@@ -250,16 +275,13 @@ LeveneTestResult robust_test(
     add_normality_risk(second_values, result.diagnostics,
                        "第二组正态性风险较高，Levene 类检验结果应结合图形诊断解释。");
 
-    const double first_center = group_center(first_values, method);
-    const double second_center = group_center(second_values, method);
-    std::vector<double> first_deviations;
-    std::vector<double> second_deviations;
-    for (const double value : first_values) {
-        first_deviations.push_back(std::abs(value - first_center));
-    }
-    for (const double value : second_values) {
-        second_deviations.push_back(std::abs(value - second_center));
-    }
+    auto& first_deviations = first_values;
+    auto& second_deviations = second_values;
+    const int e1 = absolute_deviations(first_deviations, method);
+    const int e2 = absolute_deviations(second_deviations, method);
+    const int common = std::max(e1, e2);
+    align_deviations(first_deviations, e1, common);
+    align_deviations(second_deviations, e2, common);
     const double first_mean = std::accumulate(
         first_deviations.cbegin(), first_deviations.cend(), 0.0)
         / static_cast<double>(first_deviations.size());
@@ -281,12 +303,15 @@ LeveneTestResult robust_test(
     }
     result.numerator_degrees_of_freedom = 1.0;
     result.denominator_degrees_of_freedom = static_cast<double>(result.total_count - 2);
+    if (alternative != TestAlternative::two_sided) {
+        add_warning(result.diagnostics, "levene_two_sided_only",
+                    "Levene 和 Brown-Forsythe 只检验离散程度是否不同，已按双侧备择计算。");
+    }
     if (within == 0.0) {
         if (between == 0.0) {
             result.f_statistic = 0.0;
-            fill_alternative_p_values(1.0, 1.0, result.p_value,
-                                      result.p_value_less, result.p_value_greater,
-                                      result.p_value_two_sided, alternative);
+            result.p_value = 1.0;
+            result.p_value_two_sided = 1.0;
         } else {
             add_error(result.diagnostics, "zero_within_variance",
                       "绝对偏差的组内平方和为 0，无法计算有限 F 统计量。");
@@ -298,15 +323,20 @@ LeveneTestResult robust_test(
     const double right_tail = f_right_tail(
         result.f_statistic, result.numerator_degrees_of_freedom,
         result.denominator_degrees_of_freedom);
-    fill_alternative_p_values(
-        1.0 - right_tail, right_tail, result.p_value,
-        result.p_value_less, result.p_value_greater,
-        result.p_value_two_sided, alternative);
+    // Levene already tests differences in both directions via a nonnegative
+    // F statistic. Applying a two-tail variance ratio adjustment doubles P.
+    result.p_value = std::clamp(right_tail, 0.0, 1.0);
+    result.p_value_two_sided = result.p_value;
 
     // A ratio interval is a stable supplemental interval; it is not the
     // confidence interval for the transformed Levene location parameters.
-    const double first_variance = sample_variance(first_values);
-    const double second_variance = sample_variance(second_values);
+    const double first_sigma = detail::subgroup_sigma(first);
+    const double second_sigma = detail::subgroup_sigma(second);
+    const double common_sigma = std::max(first_sigma, second_sigma);
+    const double first_variance = common_sigma > 0.0
+        ? std::pow(first_sigma / common_sigma, 2) : 0.0;
+    const double second_variance = common_sigma > 0.0
+        ? std::pow(second_sigma / common_sigma, 2) : 0.0;
     if (first_variance > 0.0 && second_variance > 0.0) {
         fill_ratio_confidence_interval(
             first_variance, second_variance, confidence_level,
@@ -488,6 +518,8 @@ LeveneTestResult levene_k_groups(
     }
     std::vector<std::vector<double>> deviations;
     deviations.reserve(groups.size());
+    std::vector<int> exponents;
+    exponents.reserve(groups.size());
     std::size_t total = 0;
     for (const auto& group : groups) {
         std::vector<double> values;
@@ -496,14 +528,13 @@ LeveneTestResult levene_k_groups(
                       "Levene 检验要求每组至少有两个有效观测。");
             return result;
         }
-        const double center = group_center(values, method);
-        std::vector<double> group_deviations;
-        group_deviations.reserve(values.size());
-        for (const double value : values) {
-            group_deviations.push_back(std::abs(value - center));
-        }
-        total += group_deviations.size();
-        deviations.push_back(std::move(group_deviations));
+        exponents.push_back(absolute_deviations(values, method));
+        total += values.size();
+        deviations.push_back(std::move(values));
+    }
+    const int common = *std::max_element(exponents.begin(), exponents.end());
+    for (std::size_t i = 0; i < deviations.size(); ++i) {
+        align_deviations(deviations[i], exponents[i], common);
     }
     result.total_count = total;
     std::vector<double> group_means;

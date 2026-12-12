@@ -3,6 +3,8 @@
 #include "domain/statistics/hypothesis_tests.h"
 #include "domain/statistics/normal_distribution.h"
 
+#include "domain/statistics/model_scale.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -249,10 +251,7 @@ TukeyResult tukey_multiple_comparisons(
                   "置信水平必须大于 0 且小于 1。");
         return result;
     }
-    double grand_total = 0.0;
     std::size_t total_count = 0;
-    std::vector<double> means;
-    means.reserve(groups.size());
     for (const auto& group : groups) {
         if (group.empty()) {
             add_error(result.diagnostics, "empty_group",
@@ -265,21 +264,7 @@ TukeyResult tukey_multiple_comparisons(
                       "Tukey 比较不允许无穷或非数值观测。");
             return result;
         }
-        const double mean = std::accumulate(group.cbegin(), group.cend(), 0.0)
-            / static_cast<double>(group.size());
-        means.push_back(mean);
-        grand_total += std::accumulate(group.cbegin(), group.cend(), 0.0);
         total_count += group.size();
-    }
-    const double grand_mean = grand_total / static_cast<double>(total_count);
-    double between = 0.0;
-    double error = 0.0;
-    for (std::size_t index = 0; index < groups.size(); ++index) {
-        between += static_cast<double>(groups[index].size())
-            * (means[index] - grand_mean) * (means[index] - grand_mean);
-        for (const double value : groups[index]) {
-            error += (value - means[index]) * (value - means[index]);
-        }
     }
     const std::size_t error_df = total_count - groups.size();
     if (error_df == 0) {
@@ -287,10 +272,18 @@ TukeyResult tukey_multiple_comparisons(
                   "Tukey 比较需要正的组内误差自由度。");
         return result;
     }
-    result.error_mean_square = error / static_cast<double>(error_df);
+    const detail::OneWayMoments moments(groups);
+    const auto mse = moments.within / error_df;
+    if (!(mse > 0.0L)) {
+        add_error(result.diagnostics, "zero_error_variance",
+                  "组内误差均方为零，无法估计成对比较的标准误和显著性。");
+        return result;
+    }
+    result.error_mean_square = moments.scale.square(mse);
     result.error_degrees_of_freedom = static_cast<double>(error_df);
     const std::size_t comparison_count = groups.size() * (groups.size() - 1) / 2;
     const double alpha = 1.0 - confidence_level;
+    result.method = "bonferroni_t_approximation";
     result.individual_confidence_level =
         1.0 - alpha / static_cast<double>(comparison_count);
     const double critical = std::sqrt(2.0) * student_t_quantile(
@@ -302,45 +295,30 @@ TukeyResult tukey_multiple_comparisons(
                 ? std::to_string(first + 1) : labels[first];
             comparison.second_label = labels.empty()
                 ? std::to_string(second + 1) : labels[second];
-            comparison.mean_difference = means[first] - means[second];
-            comparison.standard_error = std::sqrt(result.error_mean_square / 2.0
-                * (1.0 / static_cast<double>(groups[first].size())
-                    + 1.0 / static_cast<double>(groups[second].size())));
-            if (!(comparison.standard_error > 0.0)
-                || !std::isfinite(comparison.standard_error)) {
-                comparison.standardized_difference = 0.0;
-                comparison.q_statistic =
-                    std::abs(comparison.mean_difference) > 0.0
-                    ? std::numeric_limits<double>::infinity() : 0.0;
-                comparison.adjusted_p_value =
-                    std::abs(comparison.mean_difference) > 0.0 ? 0.0 : 1.0;
-                comparison.confidence_lower = comparison.mean_difference;
-                comparison.confidence_upper = comparison.mean_difference;
-                result.comparisons.push_back(comparison);
-                continue;
-            } else {
-                comparison.standardized_difference =
-                    comparison.mean_difference / std::sqrt(result.error_mean_square);
-            }
-            comparison.q_statistic = std::abs(comparison.mean_difference)
-                / comparison.standard_error * std::sqrt(2.0);
-            comparison.confidence_lower = comparison.mean_difference - critical
-                * comparison.standard_error / std::sqrt(2.0);
-            comparison.confidence_upper = comparison.mean_difference + critical
-                * comparison.standard_error / std::sqrt(2.0);
-            const double t = std::abs(comparison.mean_difference)
-                / comparison.standard_error;
+            const auto difference = moments.means[first] - moments.means[second];
+            const auto se = std::sqrt(mse * (1.0L / groups[first].size()
+                                             + 1.0L / groups[second].size()));
+            comparison.mean_difference = moments.scale.distance(difference);
+            comparison.standard_error = moments.scale.distance(se);
+            // The input-unit SE may overflow while the studentized range
+            // and the decision remain finite and independent of the units.
+            const double t = static_cast<double>(std::abs(difference) / se);
+            comparison.standardized_difference =
+                static_cast<double>(difference / std::sqrt(mse));
+            comparison.q_statistic = t * std::sqrt(2.0);
+            const auto half_width = critical * se / std::sqrt(2.0L);
+            comparison.confidence_lower = moments.scale.distance(difference - half_width);
+            comparison.confidence_upper = moments.scale.distance(difference + half_width);
             comparison.adjusted_p_value = std::clamp(
                 static_cast<double>(comparison_count) * 2.0
-                    * (1.0 - student_t_cdf(t, result.error_degrees_of_freedom)),
+                    * student_t_cdf(-t, result.error_degrees_of_freedom),
                 0.0, 1.0);
-            comparison.significant = comparison.confidence_lower > 0.0
-                || comparison.confidence_upper < 0.0;
+            comparison.significant = std::abs(difference) > half_width;
             result.comparisons.push_back(comparison);
         }
     }
     add_warning(result.diagnostics, "tukey_studentized_range_approximation",
-                "当前 Tukey 调整使用 Studentized range 的保守 t 分布近似。");
+                "成对比较采用 Bonferroni 校正的 t 分布近似。");
     result.rules.push_back({
         "family_error_rate", "not_triggered",
         "Tukey 同时置信水平 = "

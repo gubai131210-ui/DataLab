@@ -80,6 +80,7 @@ struct AnovaResult {
     std::optional<double> levene_p_value;
     std::optional<double> residual_normality_p;
     std::vector<DiagnosticMessage> diagnostics;
+    double residual_standard_deviation = 0.0;
 };
 
 TTestResult one_sample_t_test(

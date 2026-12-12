@@ -5,6 +5,8 @@
 #include "domain/statistics/normality_test.h"
 #include "domain/statistics/variance_tests.h"
 
+#include "domain/statistics/model_scale.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -205,8 +207,20 @@ double f_right_tail(double value, double numerator_df, double denominator_df)
     if (!(value >= 0.0) || !(numerator_df > 0.0) || !(denominator_df > 0.0)) {
         return std::numeric_limits<double>::quiet_NaN();
     }
-    const double x = denominator_df / (denominator_df + numerator_df * value);
-    return regularized_beta(x, denominator_df / 2.0, numerator_df / 2.0);
+    if (!std::isfinite(numerator_df) || !std::isfinite(denominator_df)) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    // Form the small argument directly. Near zero, 1/(1+r) can round to
+    // exactly one, even when the lower tail is still easily representable.
+    const double boundary = denominator_df / numerator_df;
+    if (value < std::min(1.0, boundary)) {
+        const double ratio = value / boundary;
+        return 1.0 - regularized_beta(
+            ratio / (1.0 + ratio), numerator_df / 2.0, denominator_df / 2.0);
+    }
+    const double ratio = boundary / value;
+    return regularized_beta(
+        ratio / (1.0 + ratio), denominator_df / 2.0, numerator_df / 2.0);
 }
 
 TTestResult one_sample_t_test(
@@ -415,43 +429,43 @@ AnovaResult one_way_anova(
                       "ANOVA 不允许存在没有有效观测的组。");
             return result;
         }
+        if (!std::all_of(groups[index].begin(), groups[index].end(),
+                         [](double x) { return std::isfinite(x); })) {
+            add_error(result.diagnostics, "non_finite_group",
+                      "单因素 ANOVA 要求各组观测均为有限数值。");
+            return result;
+        }
+    }
+    const detail::OneWayMoments moments(groups);
+    for (std::size_t index = 0; index < groups.size(); ++index) {
         AnovaGroupSummary summary;
         summary.label = labels.empty() ? std::to_string(index + 1) : labels[index];
         summary.count = groups[index].size();
-        summary.mean = std::accumulate(groups[index].cbegin(), groups[index].cend(), 0.0)
-            / static_cast<double>(summary.count);
+        summary.mean = moments.centers[index].mean();
         if (summary.count > 1) {
-            double sum_squared = 0.0;
-            for (const double value : groups[index]) {
-                sum_squared += (value - summary.mean) * (value - summary.mean);
-            }
-            summary.sample_standard_deviation = std::sqrt(
-                sum_squared / static_cast<double>(summary.count - 1));
+            summary.sample_standard_deviation =
+                detail::sample_sigma(groups[index], moments.centers[index]);
         }
         result.groups.push_back(summary);
         result.total_count += summary.count;
     }
-    result.grand_mean = 0.0;
-    for (const auto& group : result.groups) {
-        result.grand_mean += static_cast<double>(group.count) * group.mean;
-    }
-    result.grand_mean /= static_cast<double>(result.total_count);
-    for (const auto& group : result.groups) {
-        result.between_sum_of_squares += static_cast<double>(group.count)
-            * (group.mean - result.grand_mean) * (group.mean - result.grand_mean);
-    }
-    for (std::size_t index = 0; index < groups.size(); ++index) {
-        for (const double value : groups[index]) {
-            result.total_sum_of_squares += (value - result.grand_mean)
-                * (value - result.grand_mean);
-            result.error_sum_of_squares += (value - result.groups[index].mean)
-                * (value - result.groups[index].mean);
-        }
-    }
+    result.grand_mean = detail::grand_mean(groups);
+    result.between_sum_of_squares = moments.scale.square(moments.between);
+    result.error_sum_of_squares = moments.scale.square(moments.within);
+    result.total_sum_of_squares = moments.scale.square(moments.between + moments.within);
     result.between_degrees_of_freedom = result.groups.size() - 1;
     result.error_degrees_of_freedom = result.total_count - result.groups.size();
     result.total_degrees_of_freedom = result.total_count - 1;
-    if (result.error_degrees_of_freedom == 0 || result.error_sum_of_squares == 0.0) {
+    result.residuals.reserve(result.total_count);
+    result.fitted.reserve(result.total_count);
+    for (std::size_t index = 0; index < groups.size(); ++index) {
+        for (const double value : groups[index]) {
+            result.fitted.push_back(result.groups[index].mean);
+            const auto& center = moments.centers[index];
+            result.residuals.push_back(center.restore(center.deviation(value)));
+        }
+    }
+    if (result.error_degrees_of_freedom == 0 || moments.within == 0.0L) {
         add_error(result.diagnostics, "zero_error_variance",
                   "组内误差平方和为 0，无法计算有限 F 统计量。");
         result.rules.push_back({
@@ -460,11 +474,12 @@ AnovaResult one_way_anova(
             "增加组内重复或检查是否所有观测完全相同。"});
         return result;
     }
-    result.between_mean_square = result.between_sum_of_squares
-        / static_cast<double>(result.between_degrees_of_freedom);
-    result.error_mean_square = result.error_sum_of_squares
-        / static_cast<double>(result.error_degrees_of_freedom);
-    result.f_statistic = result.between_mean_square / result.error_mean_square;
+    const auto ms_between = moments.between / result.between_degrees_of_freedom;
+    const auto ms_within = moments.within / result.error_degrees_of_freedom;
+    result.between_mean_square = moments.scale.square(ms_between);
+    result.error_mean_square = moments.scale.square(ms_within);
+    result.residual_standard_deviation = moments.scale.distance(std::sqrt(ms_within));
+    result.f_statistic = static_cast<double>(ms_between / ms_within);
     result.p_value = f_right_tail(
         result.f_statistic,
         static_cast<double>(result.between_degrees_of_freedom),
@@ -474,14 +489,6 @@ AnovaResult one_way_anova(
     result.evidence.degrees_of_freedom =
         static_cast<double>(result.error_degrees_of_freedom);
     result.evidence.assumption_status = "not_verified";
-    result.residuals.reserve(result.total_count);
-    result.fitted.reserve(result.total_count);
-    for (std::size_t index = 0; index < groups.size(); ++index) {
-        for (const double value : groups[index]) {
-            result.fitted.push_back(result.groups[index].mean);
-            result.residuals.push_back(value - result.groups[index].mean);
-        }
-    }
     const auto residual_normality = normality_test(result.residuals);
     result.residual_normality_p = residual_normality.p_value;
     result.assumptions.push_back({

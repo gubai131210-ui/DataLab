@@ -40,16 +40,19 @@ for kind in ("cap", "observed", "between", "ring"):
                      "within overall between df cp_lo cp_hi")
 
 
-def make_probe(folder):
+QUALITY_UNITS = ("descriptive_statistics", "normal_distribution", "correlation",
+                 "hypothesis_tests", "process_capability", "control_charts",
+                 "special_cause_rule_catalog", "spc_constants", "special_functions")
+
+
+def make_probe(folder, adapter="quality_numeric_probe.cpp", units=QUALITY_UNITS):
     """Use a private copy of the domain layer, including any local edits."""
     if os.name == "nt" and not str(folder).isascii():
         raise SystemExit("Use --temp-root with an ASCII path for MinGW LTO.")
     shutil.copytree(ROOT / "src/domain", folder / "src/domain")
-    shutil.copyfile(ROOT / "tests/numeric/quality_numeric_probe.cpp", folder / "probe.cpp")
+    shutil.copyfile(ROOT / "tests/numeric" / adapter, folder / "probe.cpp")
     sources = ["probe.cpp", "src/domain/quality_diagnostics.cpp"]
-    for unit in ("descriptive_statistics", "normal_distribution", "correlation",
-                 "hypothesis_tests", "process_capability", "control_charts",
-                 "special_cause_rule_catalog", "spc_constants", "special_functions"):
+    for unit in units:
         path = "src/domain/statistics/" + unit + ".cpp"
         if (folder / path).is_file():
             sources.append(path)

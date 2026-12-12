@@ -2,6 +2,7 @@
 
 #include "domain/quality_diagnostics.h"
 #include "domain/statistics/hypothesis_tests.h"
+#include "domain/statistics/model_scale.h"
 #include "domain/statistics/normal_distribution.h"
 
 #include <algorithm>
@@ -199,12 +200,95 @@ double two_sided_p(double statistic, double degrees_of_freedom)
         -std::abs(statistic), degrees_of_freedom), 0.0, 1.0);
 }
 
+// x_j = origin_j + 2^e_j z_j, y = origin_y + 2^e_y w.
+// Fit in z,w, but return coefficients, (X'X)^-1 and residuals in input units.
+struct RegressionUnits {
+    detail::ModelScale y;
+    std::vector<detail::ModelScale> columns{{0.0, 0.0}}; // intercept
+    std::vector<double> scaled_y;
+
+    RegressionUnits(Matrix& design, const std::vector<double>& response)
+        : y(response)
+    {
+        scaled_y.reserve(response.size());
+        for (double value : response) {
+            scaled_y.push_back(y(value));
+        }
+        for (std::size_t j = 1; j < design.front().size(); ++j) {
+            double low = design.front()[j];
+            double high = low;
+            for (const auto& row : design) {
+                low = std::min(low, row[j]);
+                high = std::max(high, row[j]);
+            }
+            columns.emplace_back(low, high);
+            for (auto& row : design) {
+                row[j] = columns.back()(row[j]);
+            }
+        }
+    }
+
+    double intercept_weight(std::size_t j) const
+    {
+        return j == 0 ? 1.0 : columns[j](0.0);
+    }
+
+    double intercept(const std::vector<double>& coefficients) const
+    {
+        detail::CompensatedSum sum;
+        for (std::size_t j = 0; j < columns.size(); ++j) {
+            sum.add(static_cast<long double>(intercept_weight(j)) * coefficients[j]);
+        }
+        return static_cast<double>(y.origin + std::ldexp(sum.value(), y.exponent));
+    }
+
+    Matrix original_inverse(const Matrix& inverse) const
+    {
+        // In B inverse B', only the intercept row of B is non-diagonal.
+        Matrix out = inverse;
+        detail::CompensatedSum diagonal;
+        for (std::size_t j = 0; j < columns.size(); ++j) {
+            detail::CompensatedSum row;
+            for (std::size_t i = 0; i < columns.size(); ++i) {
+                row.add(static_cast<long double>(intercept_weight(i)) * inverse[i][j]);
+                if (i != 0 && j != 0) {
+                    out[i][j] = detail::restore_moment(
+                        inverse[i][j], -columns[i].exponent - columns[j].exponent);
+                }
+            }
+            diagonal.add(row.value() * intercept_weight(j));
+            out[0][j] = out[j][0] = detail::restore_moment(row.value(), -columns[j].exponent);
+        }
+        out[0][0] = static_cast<double>(diagonal.value());
+        return out;
+    }
+
+    void restore_sums(RegressionResult& result) const
+    {
+        result.total_sum_of_squares = y.square(result.total_sum_of_squares);
+        result.error_sum_of_squares = y.square(result.error_sum_of_squares);
+        result.regression_sum_of_squares = y.square(result.regression_sum_of_squares);
+        result.error_mean_square = y.square(result.error_mean_square);
+        result.regression_mean_square = y.square(result.regression_mean_square);
+        result.press = y.square(result.press);
+        result.residual_standard_deviation = y.distance(result.residual_standard_deviation);
+        for (auto& effect : result.anova_effects) {
+            for (auto* value : {&effect.sequential_sum_of_squares,
+                                &effect.adjusted_sum_of_squares, &effect.mean_square}) {
+                if (value->has_value()) {
+                    *value = y.square(**value);
+                }
+            }
+        }
+    }
+};
+
 std::optional<double> regression_rss(
     const std::vector<double>& response,
-    const std::vector<std::vector<double>>& predictors,
+    const std::vector<std::vector<double>>& full_design,
     const std::vector<std::size_t>& predictor_indices)
 {
-    if (response.empty() || predictors.size() != response.size()) {
+    if (response.empty() || full_design.size() != response.size()) {
         return std::nullopt;
     }
     const std::size_t observation_count = response.size();
@@ -215,12 +299,12 @@ std::optional<double> regression_rss(
     Matrix design(observation_count, std::vector<double>(parameter_count, 1.0));
     for (std::size_t row = 0; row < observation_count; ++row) {
         for (std::size_t index = 0; index < predictor_indices.size(); ++index) {
-            const std::size_t column = predictor_indices[index];
-            if (column >= predictors[row].size() || !std::isfinite(predictors[row][column])
+            const std::size_t column = predictor_indices[index] + 1; // skip intercept
+            if (column >= full_design[row].size() || !std::isfinite(full_design[row][column])
                 || !std::isfinite(response[row])) {
                 return std::nullopt;
             }
-            design[row][index + 1] = predictors[row][column];
+            design[row][index + 1] = full_design[row][column];
         }
     }
     Matrix q(observation_count, std::vector<double>(parameter_count, 0.0));
@@ -282,7 +366,7 @@ std::optional<double> regression_rss(
 void populate_regression_anova_effects(
     RegressionResult& result,
     const std::vector<double>& response,
-    const std::vector<std::vector<double>>& predictors,
+    const std::vector<std::vector<double>>& full_design,
     const std::vector<std::string>& predictor_labels)
 {
     if (result.predictor_count == 0 || has_diagnostic_code(
@@ -302,7 +386,7 @@ void populate_regression_anova_effects(
             : predictor_labels[predictor];
         effect.degrees_of_freedom = 1;
         const std::optional<double> current_rss =
-            regression_rss(response, predictors, sequential_indices);
+            regression_rss(response, full_design, sequential_indices);
         if (!current_rss.has_value() || !previous_rss.has_value()) {
             effect.estimable = false;
             result.anova_effects.push_back(effect);
@@ -321,7 +405,7 @@ void populate_regression_anova_effects(
             }
         }
         const std::optional<double> reduced_rss =
-            regression_rss(response, predictors, reduced_indices);
+            regression_rss(response, full_design, reduced_indices);
         if (!reduced_rss.has_value()) {
             effect.estimable = false;
         } else {
@@ -418,6 +502,7 @@ RegressionResult fit_linear_regression(
         }
     }
 
+    const RegressionUnits units(design, response);
     Matrix q(result.observation_count,
              std::vector<double>(parameter_count, 0.0));
     Matrix r(parameter_count, std::vector<double>(parameter_count, 0.0));
@@ -459,7 +544,7 @@ RegressionResult fit_linear_regression(
     std::vector<double> q_transposed_y(parameter_count, 0.0);
     for (std::size_t column = 0; column < parameter_count; ++column) {
         for (std::size_t row = 0; row < result.observation_count; ++row) {
-            q_transposed_y[column] += q[row][column] * response[row];
+            q_transposed_y[column] += q[row][column] * units.scaled_y[row];
         }
     }
     std::vector<double> coefficients(parameter_count, 0.0);
@@ -469,55 +554,6 @@ RegressionResult fit_linear_regression(
             value -= r[index][next] * coefficients[next];
         }
         coefficients[index] = value / r[index][index];
-    }
-
-    double response_mean = std::accumulate(
-        response.cbegin(), response.cend(), 0.0)
-        / static_cast<double>(result.observation_count);
-    result.total_sum_of_squares = 0.0;
-    result.error_sum_of_squares = 0.0;
-    result.observations.reserve(result.observation_count);
-    std::vector<double> leverages(result.observation_count, 0.0);
-    for (std::size_t row = 0; row < result.observation_count; ++row) {
-        double fitted = 0.0;
-        for (std::size_t column = 0; column < parameter_count; ++column) {
-            fitted += design[row][column] * coefficients[column];
-            leverages[row] += q[row][column] * q[row][column];
-        }
-        const double residual = response[row] - fitted;
-        result.total_sum_of_squares += (response[row] - response_mean)
-            * (response[row] - response_mean);
-        result.error_sum_of_squares += residual * residual;
-        RegressionObservation observation;
-        observation.source_row = row < source_rows.size() ? source_rows[row] : row;
-        observation.response = response[row];
-        observation.fitted = fitted;
-        observation.residual = residual;
-        observation.leverage = leverages[row];
-        result.observations.push_back(observation);
-    }
-    result.regression_sum_of_squares = result.total_sum_of_squares
-        - result.error_sum_of_squares;
-    const double error_df = static_cast<double>(
-        result.observation_count - parameter_count);
-    result.evidence.degrees_of_freedom = error_df;
-    if (inference_available && error_df > 0.0) {
-        result.error_mean_square = result.error_sum_of_squares / error_df;
-        result.residual_standard_deviation = std::sqrt(result.error_mean_square);
-        result.regression_mean_square = result.regression_sum_of_squares
-            / static_cast<double>(predictor_count);
-        result.r_squared = result.total_sum_of_squares > 0.0
-            ? 1.0 - result.error_sum_of_squares / result.total_sum_of_squares : 0.0;
-        result.adjusted_r_squared = 1.0
-            - (1.0 - result.r_squared)
-                * static_cast<double>(result.observation_count - 1) / error_df;
-        result.f_statistic = result.error_mean_square > 0.0
-            ? result.regression_mean_square / result.error_mean_square : 0.0;
-        result.model_p_value = f_right_tail(
-            result.f_statistic, static_cast<double>(predictor_count), error_df);
-    } else {
-        result.r_squared = result.total_sum_of_squares > 0.0
-            ? 1.0 - result.error_sum_of_squares / result.total_sum_of_squares : 0.0;
     }
 
     Matrix cross_product(parameter_count,
@@ -535,8 +571,64 @@ RegressionResult fit_linear_regression(
                   "无法计算回归系数协方差矩阵。");
         return result;
     }
-    result.xtx_inverse = cross_inverse;
-    const double critical = inference_available
+    result.xtx_inverse = units.original_inverse(cross_inverse);
+
+    const double response_mean = detail::measurement_mean(units.scaled_y);
+    detail::CompensatedSum total_ss;
+    detail::CompensatedSum residual_ss;
+    result.observations.reserve(result.observation_count);
+    std::vector<double> leverages(result.observation_count, 0.0);
+    for (std::size_t row = 0; row < result.observation_count; ++row) {
+        double fitted = 0.0;
+        for (std::size_t column = 0; column < parameter_count; ++column) {
+            fitted += design[row][column] * coefficients[column];
+            leverages[row] += q[row][column] * q[row][column];
+        }
+        const double residual = units.scaled_y[row] - fitted;
+        const double difference = units.scaled_y[row] - response_mean;
+        total_ss.add(difference * difference);
+        residual_ss.add(residual * residual);
+        RegressionObservation observation;
+        observation.source_row = row < source_rows.size() ? source_rows[row] : row;
+        observation.response = response[row];
+        observation.fitted = fitted;
+        observation.residual = residual;
+        observation.leverage = leverages[row];
+        result.observations.push_back(observation);
+    }
+    result.total_sum_of_squares = static_cast<double>(total_ss.value());
+    result.error_sum_of_squares = static_cast<double>(residual_ss.value());
+    result.regression_sum_of_squares = std::max(
+        0.0, result.total_sum_of_squares - result.error_sum_of_squares);
+    const double error_df = static_cast<double>(
+        result.observation_count - parameter_count);
+    result.evidence.degrees_of_freedom = error_df;
+    if (inference_available && error_df > 0.0) {
+        result.error_mean_square = result.error_sum_of_squares / error_df;
+        result.residual_standard_deviation = std::sqrt(result.error_mean_square);
+        result.regression_mean_square = result.regression_sum_of_squares
+            / static_cast<double>(predictor_count);
+        result.r_squared = result.total_sum_of_squares > 0.0
+            ? 1.0 - result.error_sum_of_squares / result.total_sum_of_squares : 0.0;
+        result.adjusted_r_squared = 1.0
+            - (1.0 - result.r_squared)
+                * static_cast<double>(result.observation_count - 1) / error_df;
+        result.f_statistic = result.error_mean_square > 0.0
+            ? result.regression_mean_square / result.error_mean_square : 0.0;
+        if (result.error_mean_square > 0.0) {
+            result.model_p_value = f_right_tail(
+                result.f_statistic, static_cast<double>(predictor_count), error_df);
+        } else {
+            add_warning(result.diagnostics, "zero_error_variance",
+                        "残差均方为零，模型 F 和系数 t 检验不可用。");
+        }
+    } else {
+        result.r_squared = result.total_sum_of_squares > 0.0
+            ? 1.0 - result.error_sum_of_squares / result.total_sum_of_squares : 0.0;
+    }
+
+    const bool estimable = inference_available && result.error_mean_square > 0.0;
+    const double critical = estimable
         ? student_t_quantile(0.5 + confidence_level / 2.0, error_df)
         : std::numeric_limits<double>::quiet_NaN();
     for (std::size_t index = 0; index < parameter_count; ++index) {
@@ -545,13 +637,22 @@ RegressionResult fit_linear_regression(
             : predictor_labels.empty()
                 ? "X" + std::to_string(index)
                 : predictor_labels[index - 1];
-        coefficient.coefficient = coefficients[index];
-        if (inference_available) {
-            coefficient.standard_error = std::sqrt(
-                std::max(0.0, result.error_mean_square * cross_inverse[index][index]));
-            coefficient.t_statistic = coefficient.standard_error > 0.0
-                ? coefficient.coefficient / coefficient.standard_error : 0.0;
-            coefficient.p_value = two_sided_p(coefficient.t_statistic, error_df);
+        const int exponent = units.y.exponent - units.columns[index].exponent;
+        coefficient.coefficient = index == 0 ? units.intercept(coefficients)
+            : detail::restore_moment(coefficients[index], exponent);
+        if (estimable) {
+            const double diagonal = index == 0 ? result.xtx_inverse[0][0]
+                                                : cross_inverse[index][index];
+            const double se = result.residual_standard_deviation * std::sqrt(std::max(0.0, diagonal));
+            coefficient.standard_error = detail::restore_moment(se, exponent);
+            if (se > 0.0) {
+                coefficient.t_statistic = index == 0
+                    ? coefficient.coefficient / coefficient.standard_error
+                    : coefficients[index] / se;
+                if (!std::isnan(coefficient.t_statistic)) {
+                    coefficient.p_value = two_sided_p(coefficient.t_statistic, error_df);
+                }
+            }
             coefficient.confidence_lower = coefficient.coefficient
                 - critical * coefficient.standard_error;
             coefficient.confidence_upper = coefficient.coefficient
@@ -635,7 +736,10 @@ RegressionResult fit_linear_regression(
 
     std::vector<double> residuals;
     residuals.reserve(result.observations.size());
-    for (const auto& observation : result.observations) {
+    for (auto& observation : result.observations) {
+        observation.fitted = static_cast<double>(units.y.origin
+            + std::ldexp(static_cast<long double>(observation.fitted), units.y.exponent));
+        observation.residual = units.y.distance(observation.residual);
         residuals.push_back(observation.residual);
     }
     result.diagnostics_summary.residual_normality = normality_test(residuals);
@@ -714,6 +818,11 @@ RegressionResult fit_linear_regression(
             "error_df", "triggered",
             "误差自由度 N-p-1 ≤ 0，不输出 t、F 与 P。", {},
             "增加独立观测或减少模型项后再解释系数显著性。"});
+    } else if (!estimable) {
+        result.diagnostics_summary.rules.push_back({
+            "zero_error_variance", "triggered",
+            "残差均方为零，系数检验和置信区间不可用。", {},
+            "检查响应列是否为常量，或数据是否完全落在拟合面上。"});
     } else {
         result.diagnostics_summary.rules.push_back({
             "error_df", "not_triggered",
@@ -782,7 +891,8 @@ RegressionResult fit_linear_regression(
         {},
         "VIF>5 只提示共线性调查，不会自动删除变量。"});
     populate_regression_anova_effects(
-        result, response, predictors, predictor_labels);
+        result, units.scaled_y, design, predictor_labels);
+    units.restore_sums(result);
     return result;
 }
 
@@ -805,11 +915,39 @@ std::vector<RegressionBandPoint> fitted_line_bands(
     const auto [x_min_it, x_max_it] = std::minmax_element(
         result.simple_predictor_values.cbegin(),
         result.simple_predictor_values.cend());
-    double x_min = *x_min_it;
-    double x_max = *x_max_it;
+    const double x_min = *x_min_it;
+    const double x_max = *x_max_it;
     if (!(x_max > x_min)) {
-        x_min -= 1.0;
-        x_max += 1.0;
+        return bands;
+    }
+    const detail::CenteredScale x_center(result.simple_predictor_values, x_min, x_max);
+    detail::CompensatedSum sxx;
+    for (double value : result.simple_predictor_values) {
+        const auto delta = x_center.deviation(value);
+        sxx.add(delta * delta);
+    }
+    // Use the fitted line through (mean x, mean y), without subtracting
+    // three large terms from the raw inverse to recover a small leverage.
+    const bool have_data = result.observations.size() == result.simple_predictor_values.size();
+    const auto n = static_cast<long double>(result.simple_predictor_values.size());
+    double y_low = 0.0;
+    double y_high = 0.0;
+    if (have_data) {
+        y_low = y_high = result.observations.front().response;
+        for (const auto& obs : result.observations) {
+            y_low = std::min(y_low, obs.response);
+            y_high = std::max(y_high, obs.response);
+        }
+    }
+    const detail::ModelScale y_scale(y_low, y_high);
+    detail::CompensatedSum y_sum;
+    detail::CompensatedSum sxy;
+    if (have_data) {
+        for (std::size_t i = 0; i < result.observations.size(); ++i) {
+            const auto y = y_scale(result.observations[i].response);
+            y_sum.add(y);
+            sxy.add(y * x_center.deviation(result.simple_predictor_values[i]));
+        }
     }
     const double error_df = *result.evidence.degrees_of_freedom;
     const double critical = student_t_quantile(
@@ -824,14 +962,17 @@ std::vector<RegressionBandPoint> fitted_line_bands(
     for (std::size_t index = 0; index < grid_count; ++index) {
         const double fraction = static_cast<double>(index)
             / static_cast<double>(grid_count - 1);
-        const double x = x_min + fraction * (x_max - x_min);
-        const double h00 = result.xtx_inverse[0][0];
-        const double h01 = result.xtx_inverse[0][1];
-        const double h11 = result.xtx_inverse[1][1];
-        const double leverage = h00 + 2.0 * h01 * x + h11 * x * x;
+        const double x = x_min < 0.0 && x_max > 0.0
+            ? (1.0 - fraction) * x_min + fraction * x_max
+            : x_min + fraction * (x_max - x_min);
+        const auto delta = x_center.deviation(x);
+        const double leverage = static_cast<double>(1.0L / n + delta * delta / sxx.value());
         RegressionBandPoint point;
         point.x = x;
-        point.fitted = intercept + slope * x;
+        point.fitted = have_data
+            ? static_cast<double>(y_scale.origin + std::ldexp(
+                y_sum.value() / n + delta * sxy.value() / sxx.value(), y_scale.exponent))
+            : std::fma(slope, x, intercept);
         point.se_fit = s * std::sqrt(std::max(0.0, leverage));
         point.se_pred = s * std::sqrt(std::max(0.0, 1.0 + leverage));
         point.ci_lower = point.fitted - critical * point.se_fit;
