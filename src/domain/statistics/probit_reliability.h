@@ -30,11 +30,22 @@ struct ProbitReliabilityObservation {
     double pearson_residual = 0.0;
 };
 
+// probit: p = Φ(β0 + β1·stress), the model the command is named after.
+// logit:  p = 1 / (1 + exp(−(β0 + β1·stress))), kept as an explicit alternative.
+enum class ProbitReliabilityLink {
+    probit,
+    logit
+};
+
+ProbitReliabilityLink parse_probit_reliability_link(const std::string& text);
+std::string probit_reliability_link_name(ProbitReliabilityLink link);
+
 struct ProbitReliabilityResult {
     std::size_t observation_count = 0;
     std::size_t iteration_count = 0;
     bool converged = false;
-    std::string link = "logit";
+    // Name of the link that was actually fitted ("probit" or "logit").
+    std::string link = "probit";
     std::vector<ProbitReliabilityCoefficient> coefficients;
     std::vector<ProbitReliabilityObservation> observations;
     double log_likelihood = std::numeric_limits<double>::quiet_NaN();
@@ -53,6 +64,7 @@ ProbitReliabilityResult fit_probit_reliability(
     const std::vector<double>& stress,
     double confidence_level = 0.95,
     std::size_t max_iterations = 100,
-    double tolerance = 1.0e-8);
+    double tolerance = 1.0e-8,
+    ProbitReliabilityLink link = ProbitReliabilityLink::probit);
 
 }  // namespace datalab::domain::statistics

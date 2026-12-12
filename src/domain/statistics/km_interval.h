@@ -30,6 +30,9 @@ struct KmIntervalResult {
     std::size_t iteration_count = 0;
     bool converged = false;
     bool identifiable = false;
+    // Probability left beyond the largest observed time because of right
+    // censoring; the curve levels off at this value instead of reaching 0.
+    double tail_mass = 0.0;
     std::optional<double> median_life;
     std::vector<KmIntervalPoint> points;
     std::vector<DiagnosticMessage> diagnostics;

@@ -103,7 +103,8 @@ struct InferenceConfiguration {
     std::string variance_test_method = "f";
     std::string variance_alternative = "two_sided";
     std::optional<double> coverage_proportion;
-    std::string proportion_method = "exact";
+    // 单比例：exact | blaker | normal | wilson | agresti_coull。blaker 是 Minitab 双侧备择的默认方法。
+    std::string proportion_method = "blaker";
     std::string normality_method = "anderson_darling";
     std::string expected_proportions;
     std::optional<std::size_t> gof_category_column;
@@ -114,7 +115,7 @@ struct InferenceConfiguration {
     std::string rate_comparison = "difference";
     // runs_test: mean | median | value（value 时用 hypothesis_mean 作为 K）
     std::string runs_criterion = "mean";
-    // outlier_test: grubbs | dixon_r10
+    // outlier_test: grubbs | dixon_r10 | dixon_r11 | dixon_r12 | dixon_r20 | dixon_r21 | dixon_r22
     std::string outlier_method = "grubbs";
     // tolerance_intervals: normal | nonparametric（兼容旧 variance_method=nonparametric）
     std::string tolerance_method = "normal";
@@ -126,6 +127,14 @@ struct InferenceConfiguration {
     std::optional<double> acceptance_aql;
     std::optional<double> acceptance_rql;
     std::optional<std::size_t> acceptance_lot_size;
+    // n 为 0 且给了 AQL、RQL 时按这两个风险设计方案；未指定时取 0.05 / 0.10。
+    std::optional<double> acceptance_alpha;
+    std::optional<double> acceptance_beta;
+    // control_chart_oc: 控制图 OC / ARL 曲线（不读工作表）
+    std::string oc_chart_kind;  // xbar | p | c
+    std::vector<std::size_t> oc_subgroup_sizes;
+    double oc_sigma_multiplier = 3.0;
+    std::optional<double> oc_in_control_value;
     // correlation: 可选偏相关（Pearson only）
     bool compute_partial_correlation = false;
     // anom: 族误差率 α
@@ -146,11 +155,15 @@ struct ControlConfiguration {
     std::string sigma_method = "average_moving_range";
     bool use_nelson_estimate = false;
     std::vector<int> enabled_special_cause_tests;
-    std::string special_cause_rule_policy = "default_all_applicable";
+    // minitab_like：未显式勾选时只启用检验 1（Minitab 默认）；all_applicable：全部适用检验。
+    std::string special_cause_rule_policy = "minitab_like";
     std::optional<std::size_t> stage_column;
     std::optional<double> historical_center;
     std::optional<double> historical_sigma;
     std::optional<double> historical_sigma_z;
+    // 第二阶段监控（I-MR、Xbar-R、Xbar-S、P、U）：只用前 k 个点（子组）估计中心线和 σ，
+    // 其余点只监控。未指定时全部点都参与估计。
+    std::optional<std::size_t> estimation_point_count;
     double ewma_lambda = 0.2;
     double ewma_limit_sigma = 3.0;
     double cusum_target = 0.0;
@@ -240,6 +253,7 @@ struct MsaConfiguration {
     std::optional<double> reference_value;
     std::optional<double> process_variation;
     std::string mode = "type1";
+    bool gage_keep_interaction = false;
 };
 
 struct ReliabilityConfiguration {
@@ -342,6 +356,14 @@ struct BootstrapMeanConfiguration {
     std::size_t replicates = 2000;
     double confidence_level = 0.95;
     std::uint32_t seed = 1;
+    std::string method = "percentile";
+};
+
+struct TrendAnalysisConfiguration {
+    std::optional<std::size_t> time_column;
+    std::optional<std::size_t> value_column;
+    bool include_mann_kendall = false;
+    double confidence_level = 0.95;
 };
 
 struct BootstrapTwoSampleConfiguration {
@@ -350,6 +372,24 @@ struct BootstrapTwoSampleConfiguration {
     std::size_t replicates = 2000;
     double confidence_level = 0.95;
     std::uint32_t seed = 1;
+    std::string method = "percentile";
+};
+
+struct RandomizationTestConfiguration {
+    std::optional<std::size_t> first_column;
+    std::optional<std::size_t> second_column;
+    std::size_t permutations = 4999;
+    std::uint32_t seed = 1;
+    bool exact_enumeration = false;
+};
+
+struct AnomAttributeConfiguration {
+    std::string distribution = "binomial";
+    std::optional<std::size_t> response_column;
+    std::optional<std::size_t> factor_column;
+    std::optional<std::size_t> sample_size_column;
+    std::optional<std::size_t> inspected_constant;
+    double alpha = 0.05;
 };
 
 struct ProbitReliabilityConfiguration {
@@ -358,6 +398,7 @@ struct ProbitReliabilityConfiguration {
     std::optional<std::size_t> stress_column;
     std::size_t max_iterations = 100;
     double tolerance = 1.0e-8;
+    std::string link = "probit";  // probit | logit
 };
 
 struct HierarchicalClusterConfiguration {
@@ -391,6 +432,31 @@ struct CoxRegressionConfiguration {
     std::string ties_method = "breslow";
     int max_iterations = 100;
     double tolerance = 1.0e-8;
+};
+
+struct CoxCountingProcessConfiguration {
+    std::optional<std::size_t> start_column;
+    std::optional<std::size_t> end_column;
+    std::optional<std::size_t> event_column;
+    std::optional<std::size_t> case_id_column;
+    std::vector<std::size_t> covariate_columns;
+    double confidence_level = 0.95;
+    std::string ties_method = "efron";
+    bool robust_variance = true;
+    int max_iterations = 100;
+    double tolerance = 1.0e-8;
+};
+
+struct FineGrayRegressionConfiguration {
+    std::optional<std::size_t> time_column;
+    std::optional<std::size_t> event_column;
+    std::optional<std::size_t> failure_mode_column;
+    std::string target_failure_mode;
+    // binary | continuous | multi
+    std::string covariate_mode = "binary";
+    std::optional<std::size_t> group_column;
+    std::optional<std::size_t> covariate_column;
+    std::vector<std::size_t> covariate_columns;
 };
 
 struct AcceleratedLifeConfiguration {
@@ -524,6 +590,8 @@ struct MixtureAnalyzeConfiguration {
     std::vector<std::size_t> component_columns;
     std::optional<std::size_t> response_column;
     std::string model_order = "linear";  // linear | quadratic
+    std::optional<std::size_t> process_variable_column;
+    bool include_pv_interaction = false;
 };
 
 struct GlmTwoWayConfiguration {
@@ -635,6 +703,7 @@ struct GeneralManovaConfiguration {
 struct MixedEffectsRemlConfiguration {
     std::optional<std::size_t> response_column;
     std::optional<std::size_t> random_factor_column;
+    std::optional<std::size_t> random_factor_b_column;
     std::optional<std::size_t> fixed_factor_a_column;
     std::optional<std::size_t> fixed_factor_b_column;
     std::optional<std::size_t> covariate_column;
@@ -697,7 +766,67 @@ struct SplitPlotDesignConfiguration {
     std::size_t etc_fraction_p = 0;
 };
 
+struct PlsRegressionConfiguration {
+    std::optional<std::size_t> response_column;
+    std::vector<std::size_t> response_columns;  // 2–4 columns for PLS2 NIPALS
+    std::vector<std::size_t> predictor_columns;
+    std::size_t min_components = 1;
+    std::size_t max_components = 0;  // 0 → min(10, p)
+    bool use_cross_validation = true;
+};
+
+struct OrthogonalRegressionConfiguration {
+    std::optional<std::size_t> x_column;
+    std::optional<std::size_t> y_column;
+    bool fit_intercept = true;
+    double confidence_level = 0.95;
+};
+
+struct DefinitiveScreeningDesignConfiguration {
+    std::vector<std::string> factor_names;
+    std::vector<std::string> low_levels;
+    std::vector<std::string> center_levels;
+    std::vector<std::string> high_levels;
+    std::size_t center_replicates = 0;
+    bool randomize = true;
+    std::uint64_t random_seed = 1;
+};
+
+struct AnalyzeDefinitiveScreeningConfiguration {
+    std::optional<std::size_t> response_column;
+    std::vector<std::size_t> factor_columns;
+    bool strong_heredity = true;
+    std::string stage1_criterion = "aicc";
+    std::string stage2_criterion = "aicc";
+};
+
+struct MixtureExtremeVerticesDesignConfiguration {
+    std::size_t component_count = 3;
+    std::vector<std::string> component_names;
+    std::vector<double> lower_bounds;
+    std::vector<double> upper_bounds;
+    std::vector<std::vector<double>> constraint_coefficients;
+    std::vector<double> constraint_lower;
+    std::vector<double> constraint_upper;
+    std::size_t degree = 2;
+    bool randomize = false;
+    std::uint64_t random_seed = 1;
+};
+
 // Phase 4: CCD / BBD design generation (continuous factors only).
+struct DoeDOptimalConfiguration {
+    std::vector<std::string> factor_ids;
+    std::vector<std::string> factor_names;
+    std::vector<double> low_levels;
+    std::vector<double> high_levels;
+    std::size_t run_count = 0;
+    bool include_interactions = false;
+    std::size_t random_starts = 10;
+    bool randomize = true;
+    std::uint64_t random_seed = 1;
+    std::string design_source_id;
+};
+
 struct ResponseSurfaceDesignConfiguration {
     std::string design_kind = "ccd";  // ccd | bbd
     std::string ccd_variant = "ccf";  // ccc | cci | ccf
@@ -743,6 +872,47 @@ struct GraphConfiguration {
     std::string color_scale = "auto";
     int contour_levels = 8;
     int payload_version = 1;
+    std::string y_scale_mode = "percent_range";  // percent_range | standard_units | original
+    bool sort_by_variation = false;
+    std::string parallel_layout = "individual";  // individual | individual_by_group
+    std::string bubble_size_mode = "area";  // area | radius
+    std::string dotplot_layout_mode = "simple";  // simple | with_groups | stack_groups
+    bool dotplot_jitter = true;
+    std::string simplex_layout_mode = "single";  // single | matrix
+    std::string simplex_unit_mode = "proportions";
+    std::string simplex_label_mode = "none";  // none | run_order | label_column
+    std::string mosaic_measure_mode = "count";  // count | proportion
+    std::string mosaic_sort_mode = "decreasing";
+    int mosaic_max_combinations = 30;
+};
+
+// W15-4 graph_gallery: shared column roles + gallery kind switch (no drag canvas).
+struct GraphGalleryConfiguration {
+    std::string gallery_kind = "scatter";  // scatter | bar | box | histogram | dotplot
+    std::optional<std::size_t> x_column;
+    std::optional<std::size_t> y_column;
+    std::vector<std::size_t> y_columns;
+    std::optional<std::size_t> category_column;
+    std::optional<std::size_t> by_column;
+    std::optional<std::size_t> weight_column;
+    int bin_count = 0;
+    std::string dotplot_layout_mode = "simple";
+    bool dotplot_jitter = true;
+};
+
+// W16-3 chi_square_mosaic_link: chi-square adjusted residuals + mosaic same columns.
+struct ChiSquareMosaicLinkConfiguration {
+    std::optional<std::size_t> row_category_column;
+    std::optional<std::size_t> column_category_column;
+    std::optional<std::size_t> third_category_column;
+    std::string table_mode = "association";  // association | counts_only
+    bool include_percent_tables = true;
+    bool include_cell_statistics = true;
+    bool include_adjusted_residual_heatmap = true;
+    bool include_mosaic_plot = true;
+    std::string mosaic_measure_mode = "count";  // count | proportion
+    std::string mosaic_sort_mode = "decreasing";
+    int mosaic_max_combinations = 30;
 };
 
 struct AnalysisConfiguration {
@@ -750,6 +920,8 @@ struct AnalysisConfiguration {
     std::string chart_type;
     std::string capability_method = "normal";
     std::string nonnormal_distribution = "weibull";
+    // 非正态能力指数算法："iso"（百分位法，Minitab 默认）或 "z_score"。
+    std::string nonnormal_method = "iso";
     DataSelection selection;
     SpecificationLimits specifications;
     std::vector<std::size_t> excluded_rows;
@@ -773,13 +945,18 @@ struct AnalysisConfiguration {
     PoissonRegressionConfiguration poisson_regression;
     IsolationForestConfiguration isolation_forest;
     BootstrapMeanConfiguration bootstrap_mean;
+    TrendAnalysisConfiguration trend_analysis;
     BootstrapTwoSampleConfiguration bootstrap_two_sample;
+    RandomizationTestConfiguration randomization_test;
+    AnomAttributeConfiguration anom_attribute;
     ProbitReliabilityConfiguration probit_reliability;
     HierarchicalClusterConfiguration hierarchical_cluster;
     OrdinalLogisticConfiguration ordinal_logistic;
     NominalLogisticConfiguration nominal_logistic;
     NonparametricCapabilityConfiguration nonparametric_capability;
     CoxRegressionConfiguration cox_regression;
+    CoxCountingProcessConfiguration cox_counting_process;
+    FineGrayRegressionConfiguration fine_gray_regression;
     AcceleratedLifeConfiguration accelerated_life;
     DiscriminantConfiguration discriminant;
     CcfConfiguration ccf;
@@ -817,8 +994,16 @@ struct AnalysisConfiguration {
     MultipleCorrespondenceConfiguration multiple_correspondence;
     NonlinearRegressionConfiguration nonlinear_regression;
     SplitPlotDesignConfiguration split_plot_design;
+    PlsRegressionConfiguration pls_regression;
+    OrthogonalRegressionConfiguration orthogonal_regression;
+    DefinitiveScreeningDesignConfiguration definitive_screening_design;
+    AnalyzeDefinitiveScreeningConfiguration analyze_definitive_screening;
+    MixtureExtremeVerticesDesignConfiguration mixture_extreme_vertices_design;
     ResponseSurfaceDesignConfiguration response_surface_design;
+    DoeDOptimalConfiguration doe_d_optimal;
     GraphConfiguration graph;
+    GraphGalleryConfiguration graph_gallery;
+    ChiSquareMosaicLinkConfiguration chi_square_mosaic_link;
     std::vector<std::size_t> included_rows;
     bool leave_gaps_for_excluded = false;
 };
@@ -933,6 +1118,14 @@ struct StatisticTable {
     std::vector<std::string> column_kinds;  // text/number/percent/p_value/row_id/status/rule_id/timestamp
     std::vector<RowId> row_ids;
     std::vector<std::string> rule_ids;
+    // 显示在表格下方的说明：该表所用的方法、口径。
+    std::vector<std::string> footnotes;
+};
+
+// 用户写在控制图某个点上的备注（例如“换了刀具”）。
+struct PlotPointNote {
+    std::size_t point_index = 0;
+    std::string text;
 };
 
 struct PlotSpec {
@@ -973,6 +1166,8 @@ struct PlotSpec {
     // from member_source_rows.
     std::vector<std::vector<std::size_t>> member_source_rows;
     std::vector<std::vector<std::size_t>> special_cause_points;
+    // special_cause_pattern_points[t-1]：构成检验 t 模式的全部点（含触发点），只用于图上高亮。
+    std::vector<std::vector<std::size_t>> special_cause_pattern_points;
     std::vector<std::vector<int>> triggered_tests;
     std::vector<int> primary_test_by_point;
     std::vector<int> signal_direction;
@@ -1017,6 +1212,16 @@ struct PlotSpec {
     std::optional<double> x_max;
     std::string data_region_fill;
     double view_zoom_factor = 1.0;
+    // 控制图是否显示 ±1σ / ±2σ 区域线（默认不显示）。
+    bool show_sigma_zones = false;
+    // 控制图是否在阶段分界处画分隔线并标注各阶段限值（默认显示）。
+    bool show_stage_separators = true;
+    // 第二阶段监控：前 estimation_point_count 个点用于估计控制限，图上在其后画一条分隔线。
+    // 0 表示全部点都参与估计。
+    std::size_t estimation_point_count = 0;
+    // 控制图上的点备注，按 point_index 升序，每个点最多一条。随项目保存；
+    // 重新运行分析会生成新的图，备注不会带过去。
+    std::vector<PlotPointNote> point_notes;
     double view_pan_x = 0.0;
     double view_pan_y = 0.0;
     double view_reference_width = 0.0;
@@ -1175,6 +1380,11 @@ struct SpcFacts {
     std::optional<double> estimated_sigma;
     bool historical_parameters_used = false;
     std::size_t stage_count = 0;
+    // 第二阶段监控：参与估计的点数（0 = 全部点都参与估计）和监控阶段里
+    // 「单点超出 3σ 控制限」的点数（双图取两张图的并集）。
+    std::size_t estimation_point_count = 0;
+    std::size_t monitoring_out_of_control_count = 0;
+    std::size_t monitoring_special_cause_count = 0;
 };
 
 struct MultivariateSpcFacts {
@@ -1651,6 +1861,50 @@ struct CoxRegressionFacts {
     std::vector<CoxRegressionCoefficientFacts> coefficients;
 };
 
+struct CoxCountingProcessFacts {
+    std::size_t interval_count = 0;
+    std::size_t subject_count = 0;
+    std::size_t events = 0;
+    std::size_t censored = 0;
+    bool converged = false;
+    bool robust_variance = true;
+    std::optional<double> log_likelihood;
+    std::string evidence_type = "formula_reference";
+    std::string algorithm_id = "cox_counting_process";
+    std::string ties_method = "efron";
+    std::vector<CoxRegressionCoefficientFacts> coefficients;
+};
+
+struct FineGrayRegressionTermFacts {
+    std::string name;
+    std::optional<double> mean;
+    std::optional<double> beta;
+    std::optional<double> se;
+    std::optional<double> hazard_ratio;
+    std::optional<double> p_value;
+};
+
+struct FineGrayRegressionFacts {
+    std::string algorithm_id;
+    std::string evidence_type = "formula_reference";
+    std::string kind;
+    std::string target_failure_mode;
+    std::string covariate_name;
+    std::string group_level_0;
+    std::string group_level_1;
+    bool converged = false;
+    std::optional<double> covariate_mean;
+    std::optional<double> beta;
+    std::optional<double> se;
+    std::optional<double> hazard_ratio;
+    std::optional<double> p_value;
+    std::string not_computed_reason;
+    std::size_t n = 0;
+    std::size_t target_failures = 0;
+    std::size_t competing_failures = 0;
+    std::vector<FineGrayRegressionTermFacts> terms;
+};
+
 struct PcaFacts {
     std::string mode = "covariance";
     std::size_t retained_component_count = 0;
@@ -1719,7 +1973,25 @@ struct BootstrapMeanFacts {
     std::optional<double> sample_mean;
     std::optional<double> ci_lower;
     std::optional<double> ci_upper;
+    std::optional<double> bca_z0;
+    std::optional<double> bca_a;
     double confidence_level = 0.95;
+};
+
+struct TrendAnalysisFacts {
+    std::string algorithm_id = "trend_analysis_linear_ols";
+    std::size_t n = 0;
+    bool used_sequential_time_index = false;
+    bool mann_kendall_requested = false;
+    std::optional<double> intercept;
+    std::optional<double> slope;
+    std::optional<double> slope_standard_error;
+    std::optional<double> slope_t_statistic;
+    std::optional<double> slope_p_value;
+    std::optional<double> r_squared;
+    std::optional<double> mann_kendall_s;
+    std::optional<double> mann_kendall_z;
+    std::optional<double> mann_kendall_p_value;
 };
 
 struct BootstrapTwoSampleFacts {
@@ -1732,7 +2004,22 @@ struct BootstrapTwoSampleFacts {
     std::optional<double> mean_difference;
     std::optional<double> ci_lower;
     std::optional<double> ci_upper;
+    std::optional<double> bca_z0;
+    std::optional<double> bca_a;
     double confidence_level = 0.95;
+};
+
+struct RandomizationTestFacts {
+    std::size_t n_first = 0;
+    std::size_t n_second = 0;
+    std::size_t permutations = 0;
+    std::size_t extreme_count = 0;
+    bool exact_enumeration = false;
+    std::string algorithm_id = "randomization_test_two_sample_mean";
+    std::optional<double> mean_first;
+    std::optional<double> mean_second;
+    std::optional<double> mean_difference;
+    std::optional<double> p_value;
 };
 
 struct ProbitReliabilityFacts {
@@ -1990,6 +2277,8 @@ struct MixtureAnalyzeFacts {
     std::size_t observation_count = 0;
     std::string model_order = "linear";
     std::optional<double> r_squared;
+    std::size_t term_count = 0;
+    bool has_process_variable = false;
     std::string evidence_type = "formula_reference";
     std::string algorithm_id = "mixture_scheffe_ols";
 };
@@ -2130,10 +2419,12 @@ struct GeneralManovaFacts {
 struct MixedEffectsRemlFacts {
     std::size_t observation_count = 0;
     std::size_t random_level_count = 0;
+    std::size_t random_factor_count = 1;
     std::size_t fixed_term_count = 0;
     bool converged = false;
     double residual_variance = 0.0;
     double random_variance = 0.0;
+    double random_variance_b = 0.0;
     std::string reml_method = "newton";
     std::string evidence_type = "formula_reference";
     std::string algorithm_id = "mixed_effects_reml_variance";
@@ -2214,8 +2505,83 @@ struct SplitPlotDesignFacts {
     std::string algorithm_id = "split_plot_design_2level";
 };
 
+struct PlsRegressionFacts {
+    std::size_t observation_count = 0;
+    std::size_t predictor_count = 0;
+    std::size_t response_count = 1;
+    std::size_t selected_component_count = 0;
+    double r_squared = 0.0;
+    // Present only when leave-one-out cross-validation was run.
+    std::optional<double> press;
+    std::optional<double> r_squared_pred;
+    std::string evidence_type = "formula_reference";
+    std::string algorithm_id = "pls_regression_nipals";
+};
+
+struct OrthogonalRegressionFacts {
+    std::size_t observation_count = 0;
+    bool fit_intercept = true;
+    std::optional<double> slope;
+    std::optional<double> intercept;
+    std::optional<double> slope_standard_error;
+    std::optional<double> slope_ci_lower;
+    std::optional<double> slope_ci_upper;
+    double s_xx = 0.0;
+    double s_yy = 0.0;
+    double s_xy = 0.0;
+    double confidence_level = 0.95;
+    std::string evidence_type = "formula_reference";
+    std::string algorithm_id = "orthogonal_regression_mle_equal_variance";
+};
+
+struct DefinitiveScreeningDesignFacts {
+    std::size_t factor_count = 0;
+    std::size_t run_count = 0;
+    std::size_t center_replicates = 0;
+    bool randomized = false;
+    std::uint64_t random_seed = 0;
+    std::string evidence_type = "formula_reference";
+    std::string algorithm_id = "definitive_screening_design_conference";
+};
+
+struct AnalyzeDefinitiveScreeningFacts {
+    std::size_t observation_count = 0;
+    std::size_t factor_count = 0;
+    std::size_t active_main_effect_count = 0;
+    std::size_t active_second_order_count = 0;
+    std::string evidence_type = "formula_reference";
+    std::string algorithm_id = "analyze_definitive_screening_yme_y2nd";
+};
+
+struct MixtureExtremeVerticesDesignFacts {
+    std::size_t component_count = 0;
+    std::size_t vertex_count = 0;
+    std::size_t run_count = 0;
+    std::size_t degree = 2;
+    std::size_t constraint_count = 0;
+    bool randomized = false;
+    std::uint64_t random_seed = 0;
+    std::string evidence_type = "formula_reference";
+    std::string algorithm_id = "mixture_extreme_vertices_xvert";
+};
+
+struct DoeDOptimalFacts {
+    std::size_t factor_count = 0;
+    std::size_t candidate_count = 0;
+    std::size_t run_count = 0;
+    std::size_t model_term_count = 0;
+    bool include_interactions = false;
+    double log_det = 0.0;
+    std::size_t exchange_iterations = 0;
+    std::size_t random_starts_used = 0;
+    bool randomized = false;
+    std::uint64_t random_seed = 0;
+    std::string evidence_type = "formula_reference";
+    std::string algorithm_id = "doe_d_optimal_fedorov";
+};
+
 struct DesignGenerationFacts {
-    std::string design_kind;   // ccd | bbd
+    std::string design_kind;   // ccd | bbd | d_optimal
     std::string ccd_variant;   // ccc | cci | ccf | empty for BBD
     std::string design_source_id;
     std::size_t factor_count = 0;
@@ -2355,6 +2721,20 @@ struct AcceptanceSamplingFacts {
     std::optional<double> pa_at_aql;
     std::optional<double> pa_at_rql;
     std::size_t oc_point_count = 0;
+    bool designed = false;
+    std::optional<double> alpha;
+    std::optional<double> beta;
+};
+
+struct OcCurveFacts {
+    std::string kind;  // xbar | p | c
+    double sigma_multiplier = 3.0;
+    std::optional<double> in_control_value;
+    std::vector<std::size_t> subgroup_sizes;
+    // 与 subgroup_sizes 一一对应（C 图只有一项）。
+    std::vector<double> false_alarm_probabilities;
+    std::vector<double> in_control_arls;
+    std::size_t point_count = 0;
 };
 
 struct AnomFacts {
@@ -2367,6 +2747,20 @@ struct AnomFacts {
     std::size_t total_n = 0;
     std::size_t outside_count = 0;
     std::string decision_limit_method;
+};
+
+struct AnomAttributeFacts {
+    std::string distribution;
+    double center = 0.0;
+    double scale = 0.0;
+    double udl = 0.0;
+    double ldl = 0.0;
+    double alpha = 0.05;
+    std::size_t group_count = 0;
+    std::size_t equal_sample_size = 0;
+    std::size_t outside_count = 0;
+    std::string decision_limit_method;
+    bool normal_approx_valid = true;
 };
 
 struct OutlierTestFacts {
@@ -2462,6 +2856,32 @@ struct AcfPacfFacts {
     std::optional<double> ljung_box_p_value;
 };
 
+struct GraphGalleryFacts {
+    std::string gallery_kind;
+    std::string delegated_command_id;
+    std::size_t plot_count = 0;
+    std::string evidence_type = "graph_reference";
+    std::string algorithm_id = "graph_gallery";
+};
+
+struct ChiSquareMosaicLinkFacts {
+    std::string algorithm_id = "chi_square_mosaic_link";
+    std::string evidence_type = "orchestration";
+    std::string delegated_chi_command = "chi_square";
+    std::string delegated_mosaic_command = "mosaic_plot";
+    std::size_t category_column_count = 0;
+    std::size_t table_count = 0;
+    std::size_t plot_count = 0;
+    std::optional<double> chi_square_statistic;
+    std::optional<double> chi_square_p_value;
+    std::optional<double> max_abs_adjusted_residual;
+    std::size_t mosaic_combination_count = 0;
+    bool chi_square_available = false;
+    bool mosaic_available = false;
+    bool residual_heatmap_available = false;
+    std::string table_mode;
+};
+
 struct EdaPlotFacts {
     std::string kind;
     std::size_t n = 0;  // display-side plotted / aggregated N
@@ -2538,6 +2958,8 @@ struct InterpretationFacts {
     std::optional<PowerFacts> power;
     std::optional<AcfPacfFacts> acf_pacf;
     std::optional<EdaPlotFacts> eda;
+    std::optional<GraphGalleryFacts> graph_gallery;
+    std::optional<ChiSquareMosaicLinkFacts> chi_square_mosaic_link;
     std::optional<ParetoFacts> pareto;
     std::optional<RegressionFacts> regression;
     std::optional<AnovaFacts> anova;
@@ -2557,13 +2979,17 @@ struct InterpretationFacts {
     std::optional<PoissonRegressionFacts> poisson_regression;
     std::optional<IsolationForestFacts> isolation_forest;
     std::optional<BootstrapMeanFacts> bootstrap_mean;
+    std::optional<TrendAnalysisFacts> trend_analysis;
     std::optional<BootstrapTwoSampleFacts> bootstrap_two_sample;
+    std::optional<RandomizationTestFacts> randomization_test;
     std::optional<ProbitReliabilityFacts> probit_reliability;
     std::optional<HierarchicalClusterFacts> hierarchical_cluster;
     std::optional<OrdinalLogisticFacts> ordinal_logistic;
     std::optional<NominalLogisticFacts> nominal_logistic;
     std::optional<NonparametricCapabilityFacts> nonparametric_capability;
     std::optional<CoxRegressionFacts> cox_regression;
+    std::optional<CoxCountingProcessFacts> cox_counting_process;
+    std::optional<FineGrayRegressionFacts> fine_gray_regression;
     std::optional<AcceleratedLifeFacts> accelerated_life;
     std::optional<DiscriminantFacts> discriminant;
     std::optional<CcfFacts> ccf;
@@ -2600,7 +3026,13 @@ struct InterpretationFacts {
     std::optional<MultipleCorrespondenceFacts> multiple_correspondence;
     std::optional<NonlinearRegressionFacts> nonlinear_regression;
     std::optional<SplitPlotDesignFacts> split_plot_design;
+    std::optional<PlsRegressionFacts> pls_regression;
+    std::optional<OrthogonalRegressionFacts> orthogonal_regression;
+    std::optional<DefinitiveScreeningDesignFacts> definitive_screening_design;
+    std::optional<AnalyzeDefinitiveScreeningFacts> analyze_definitive_screening;
+    std::optional<MixtureExtremeVerticesDesignFacts> mixture_extreme_vertices_design;
     std::optional<DesignGenerationFacts> design_generation;
+    std::optional<DoeDOptimalFacts> doe_d_optimal;
     std::optional<VarianceFacts> variance;
     std::optional<MultiVariFacts> multi_vari;
     std::optional<VariabilityFacts> variability;
@@ -2613,7 +3045,9 @@ struct InterpretationFacts {
     std::optional<NormalityFacts> normality;
     std::optional<CorrelationFacts> correlation;
     std::optional<AcceptanceSamplingFacts> acceptance_sampling;
+    std::optional<OcCurveFacts> oc_curve;
     std::optional<AnomFacts> anom;
+    std::optional<AnomAttributeFacts> anom_attribute;
     std::optional<OutlierTestFacts> outlier_test;
     std::optional<RunChartFacts> run_chart;
     std::optional<ZoneChartFacts> zone_chart;
@@ -2652,6 +3086,15 @@ struct ComputationTrace {
     std::string command_id;
 };
 
+// 产生某个结果页时，分析设置对话框里填的内容。
+// 角色里存列名而不是列序号：删列或换工作表后序号会指到别的列上。
+struct AnalysisDialogRecord {
+    std::string command_id;
+    std::map<std::string, std::vector<std::string>> role_columns;
+    std::map<std::string, std::string> input_texts;
+    bool advanced_expanded = false;
+};
+
 struct OutputPage {
     std::string id;
     std::string title;
@@ -2672,6 +3115,8 @@ struct OutputPage {
     // Empty on legacy results. Never infer a binding from row counts alone.
     std::string source_data_fingerprint;
     std::string source_worksheet_name;
+    // 专用对话框产生的结果页若没有这项，此时不能“修改设置并重算”。
+    std::optional<AnalysisDialogRecord> dialog_record;
 };
 
 }  // namespace datalab::domain

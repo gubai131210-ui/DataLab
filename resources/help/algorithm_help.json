@@ -4718,7 +4718,7 @@
       "invalid_input_conditions": "测量值必须为有限数。子组图：缺失/非法值、固定子组尾部不完整、标签子组大小不一致时只诊断不计算。属性图：计数与分母必须是非负整数，分母不能为 0；P/NP 还要求不合格品数 ≤ 检验数。未提供历史参数且无法估计 σ 或 Sigma Z 时中止。",
       "output_description": "控制图、参数表、逐点/逐子组表（含 source_row 与失败测试集合）。",
       "output_interpretation": "出限是统计信号，需要结合工艺调查；不是自动判不合格批。",
-      "assumptions_and_boundaries": "新分析默认启用该图适用的全部测试；旧项目 JSON 若只存 [1] 则仍只跑 Test 1。",
+      "assumptions_and_boundaries": "默认启用该图适用的全部测试。重算使用已保存的测试选项。",
       "interpretation_limits": "解释层只陈述统计证据、假设状态和不可计算原因，不写过程合格、量具通过、分布已证明、规格已满足或必须删点。",
       "formula_blocks": [
         {
@@ -5354,7 +5354,7 @@
       "invalid_input_conditions": "测量值必须为有限数。子组图：缺失/非法值、固定子组尾部不完整、标签子组大小不一致时只诊断不计算。属性图：计数与分母必须是非负整数，分母不能为 0；P/NP 还要求不合格品数 ≤ 检验数。未提供历史参数且无法估计 σ 或 Sigma Z 时中止。",
       "output_description": "控制图、参数表、逐点/逐子组表（含 source_row 与失败测试集合）。",
       "output_interpretation": "出限是统计信号，需要结合工艺调查；不是自动判不合格批。",
-      "assumptions_and_boundaries": "新分析默认启用该图适用的全部测试；旧项目 JSON 若只存 [1] 则仍只跑 Test 1。",
+      "assumptions_and_boundaries": "默认启用该图适用的全部测试。重算使用已保存的测试选项。",
       "interpretation_limits": "解释层只陈述统计证据、假设状态和不可计算原因，不写过程合格、量具通过、分布已证明、规格已满足或必须删点。",
       "formula_blocks": [
         {
@@ -5921,7 +5921,7 @@
       "invalid_input_conditions": "测量值必须为有限数。子组图：缺失/非法值、固定子组尾部不完整、标签子组大小不一致时只诊断不计算。属性图：计数与分母必须是非负整数，分母不能为 0；P/NP 还要求不合格品数 ≤ 检验数。未提供历史参数且无法估计 σ 或 Sigma Z 时中止。",
       "output_description": "控制图、参数表、逐点/逐子组表（含 source_row 与失败测试集合）。",
       "output_interpretation": "出限是统计信号，需要结合工艺调查；不是自动判不合格批。",
-      "assumptions_and_boundaries": "新分析默认启用该图适用的全部测试；旧项目 JSON 若只存 [1] 则仍只跑 Test 1。",
+      "assumptions_and_boundaries": "默认启用该图适用的全部测试。重算使用已保存的测试选项。",
       "interpretation_limits": "解释层只陈述统计证据、假设状态和不可计算原因，不写过程合格、量具通过、分布已证明、规格已满足或必须删点。",
       "formula_blocks": [
         {
@@ -6558,7 +6558,7 @@
       "invalid_input_conditions": "测量值必须为有限数。子组图：缺失/非法值、固定子组尾部不完整、标签子组大小不一致时只诊断不计算。属性图：计数与分母必须是非负整数，分母不能为 0；P/NP 还要求不合格品数 ≤ 检验数。未提供历史参数且无法估计 σ 或 Sigma Z 时中止。",
       "output_description": "控制图、参数表、逐点/逐子组表（含 source_row 与失败测试集合）。",
       "output_interpretation": "出限是统计信号，需要结合工艺调查；不是自动判不合格批。",
-      "assumptions_and_boundaries": "新分析默认启用该图适用的全部测试；旧项目 JSON 若只存 [1] 则仍只跑 Test 1。",
+      "assumptions_and_boundaries": "默认启用该图适用的全部测试。重算使用已保存的测试选项。",
       "interpretation_limits": "解释层只陈述统计证据、假设状态和不可计算原因，不写过程合格、量具通过、分布已证明、规格已满足或必须删点。",
       "formula_blocks": [
         {
@@ -6774,7 +6774,7 @@
       "invalid_input_conditions": "测量值必须为有限数。子组图：缺失/非法值、固定子组尾部不完整、标签子组大小不一致时只诊断不计算。属性图：计数与分母必须是非负整数，分母不能为 0；P/NP 还要求不合格品数 ≤ 检验数。未提供历史参数且无法估计 σ 或 Sigma Z 时中止。",
       "output_description": "控制图、参数表、逐点/逐子组表（含 source_row 与失败测试集合）。",
       "output_interpretation": "出限是统计信号，需要结合工艺调查；不是自动判不合格批。",
-      "assumptions_and_boundaries": "新分析默认启用该图适用的全部测试；旧项目 JSON 若只存 [1] 则仍只跑 Test 1。",
+      "assumptions_and_boundaries": "默认启用该图适用的全部测试。重算使用已保存的测试选项。",
       "interpretation_limits": "解释层只陈述统计证据、假设状态和不可计算原因，不写过程合格、量具通过、分布已证明、规格已满足或必须删点。",
       "formula_blocks": [
         {
@@ -7123,7 +7123,7 @@
       "invalid_input_conditions": "测量值必须为有限数。子组图：缺失/非法值、固定子组尾部不完整、标签子组大小不一致时只诊断不计算。属性图：计数与分母必须是非负整数，分母不能为 0；P/NP 还要求不合格品数 ≤ 检验数。未提供历史参数且无法估计 σ 或 Sigma Z 时中止。",
       "output_description": "控制图、参数表、逐点/逐子组表（含 source_row 与失败测试集合）。",
       "output_interpretation": "出限是统计信号，需要结合工艺调查；不是自动判不合格批。",
-      "assumptions_and_boundaries": "新分析默认启用该图适用的全部测试；旧项目 JSON 若只存 [1] 则仍只跑 Test 1。",
+      "assumptions_and_boundaries": "默认启用该图适用的全部测试。重算使用已保存的测试选项。",
       "interpretation_limits": "解释层只陈述统计证据、假设状态和不可计算原因，不写过程合格、量具通过、分布已证明、规格已满足或必须删点。",
       "formula_blocks": [
         {
@@ -7373,7 +7373,7 @@
       "invalid_input_conditions": "测量值必须为有限数。子组图：缺失/非法值、固定子组尾部不完整、标签子组大小不一致时只诊断不计算。属性图：计数与分母必须是非负整数，分母不能为 0；P/NP 还要求不合格品数 ≤ 检验数。未提供历史参数且无法估计 σ 或 Sigma Z 时中止。",
       "output_description": "控制图、参数表、逐点/逐子组表（含 source_row 与失败测试集合）。",
       "output_interpretation": "出限是统计信号，需要结合工艺调查；不是自动判不合格批。",
-      "assumptions_and_boundaries": "新分析默认启用该图适用的全部测试；旧项目 JSON 若只存 [1] 则仍只跑 Test 1。",
+      "assumptions_and_boundaries": "默认启用该图适用的全部测试。重算使用已保存的测试选项。",
       "interpretation_limits": "解释层只陈述统计证据、假设状态和不可计算原因，不写过程合格、量具通过、分布已证明、规格已满足或必须删点。",
       "formula_blocks": [
         {
@@ -7567,7 +7567,7 @@
       "invalid_input_conditions": "测量值必须为有限数。子组图：缺失/非法值、固定子组尾部不完整、标签子组大小不一致时只诊断不计算。属性图：计数与分母必须是非负整数，分母不能为 0；P/NP 还要求不合格品数 ≤ 检验数。未提供历史参数且无法估计 σ 或 Sigma Z 时中止。",
       "output_description": "控制图、参数表、逐点/逐子组表（含 source_row 与失败测试集合）。",
       "output_interpretation": "出限是统计信号，需要结合工艺调查；不是自动判不合格批。",
-      "assumptions_and_boundaries": "新分析默认启用该图适用的全部测试；旧项目 JSON 若只存 [1] 则仍只跑 Test 1。",
+      "assumptions_and_boundaries": "默认启用该图适用的全部测试。重算使用已保存的测试选项。",
       "interpretation_limits": "解释层只陈述统计证据、假设状态和不可计算原因，不写过程合格、量具通过、分布已证明、规格已满足或必须删点。",
       "formula_blocks": [
         {
@@ -7878,7 +7878,7 @@
       "invalid_input_conditions": "测量值必须为有限数。子组图：缺失/非法值、固定子组尾部不完整、标签子组大小不一致时只诊断不计算。属性图：计数与分母必须是非负整数，分母不能为 0；P/NP 还要求不合格品数 ≤ 检验数。未提供历史参数且无法估计 σ 或 Sigma Z 时中止。",
       "output_description": "控制图、参数表、逐点/逐子组表（含 source_row 与失败测试集合）。",
       "output_interpretation": "出限是统计信号，需要结合工艺调查；不是自动判不合格批。",
-      "assumptions_and_boundaries": "新分析默认启用该图适用的全部测试；旧项目 JSON 若只存 [1] 则仍只跑 Test 1。",
+      "assumptions_and_boundaries": "默认启用该图适用的全部测试。重算使用已保存的测试选项。",
       "interpretation_limits": "解释层只陈述统计证据、假设状态和不可计算原因，不写过程合格、量具通过、分布已证明、规格已满足或必须删点。",
       "formula_blocks": [
         {
@@ -8294,7 +8294,7 @@
       "invalid_input_conditions": "测量值必须为有限数。子组图：缺失/非法值、固定子组尾部不完整、标签子组大小不一致时只诊断不计算。属性图：计数与分母必须是非负整数，分母不能为 0；P/NP 还要求不合格品数 ≤ 检验数。未提供历史参数且无法估计 σ 或 Sigma Z 时中止。",
       "output_description": "控制图、参数表、逐点/逐子组表（含 source_row 与失败测试集合）。",
       "output_interpretation": "出限是统计信号，需要结合工艺调查；不是自动判不合格批。",
-      "assumptions_and_boundaries": "新分析默认启用该图适用的全部测试；旧项目 JSON 若只存 [1] 则仍只跑 Test 1。",
+      "assumptions_and_boundaries": "默认启用该图适用的全部测试。重算使用已保存的测试选项。",
       "interpretation_limits": "解释层只陈述统计证据、假设状态和不可计算原因，不写过程合格、量具通过、分布已证明、规格已满足或必须删点。",
       "formula_blocks": [
         {
@@ -8655,7 +8655,7 @@
       "invalid_input_conditions": "测量值必须为有限数。子组图：缺失/非法值、固定子组尾部不完整、标签子组大小不一致时只诊断不计算。属性图：计数与分母必须是非负整数，分母不能为 0；P/NP 还要求不合格品数 ≤ 检验数。未提供历史参数且无法估计 σ 或 Sigma Z 时中止。",
       "output_description": "控制图、参数表、逐点/逐子组表（含 source_row 与失败测试集合）。",
       "output_interpretation": "出限是统计信号，需要结合工艺调查；不是自动判不合格批。",
-      "assumptions_and_boundaries": "新分析默认启用该图适用的全部测试；旧项目 JSON 若只存 [1] 则仍只跑 Test 1。",
+      "assumptions_and_boundaries": "默认启用该图适用的全部测试。重算使用已保存的测试选项。",
       "interpretation_limits": "解释层只陈述统计证据、假设状态和不可计算原因，不写过程合格、量具通过、分布已证明、规格已满足或必须删点。",
       "formula_blocks": [
         {
@@ -8866,7 +8866,7 @@
       "invalid_input_conditions": "测量值必须为有限数。子组图：缺失/非法值、固定子组尾部不完整、标签子组大小不一致时只诊断不计算。属性图：计数与分母必须是非负整数，分母不能为 0；P/NP 还要求不合格品数 ≤ 检验数。未提供历史参数且无法估计 σ 或 Sigma Z 时中止。",
       "output_description": "控制图、参数表、逐点/逐子组表（含 source_row 与失败测试集合）。",
       "output_interpretation": "出限是统计信号，需要结合工艺调查；不是自动判不合格批。",
-      "assumptions_and_boundaries": "新分析默认启用该图适用的全部测试；旧项目 JSON 若只存 [1] 则仍只跑 Test 1。",
+      "assumptions_and_boundaries": "默认启用该图适用的全部测试。重算使用已保存的测试选项。",
       "interpretation_limits": "解释层只陈述统计证据、假设状态和不可计算原因，不写过程合格、量具通过、分布已证明、规格已满足或必须删点。",
       "formula_blocks": [
         {
@@ -9121,7 +9121,7 @@
       "invalid_input_conditions": "测量值必须为有限数。子组图：缺失/非法值、固定子组尾部不完整、标签子组大小不一致时只诊断不计算。属性图：计数与分母必须是非负整数，分母不能为 0；P/NP 还要求不合格品数 ≤ 检验数。未提供历史参数且无法估计 σ 或 Sigma Z 时中止。",
       "output_description": "控制图、参数表、逐点/逐子组表（含 source_row 与失败测试集合）。",
       "output_interpretation": "出限是统计信号，需要结合工艺调查；不是自动判不合格批。",
-      "assumptions_and_boundaries": "新分析默认启用该图适用的全部测试；旧项目 JSON 若只存 [1] 则仍只跑 Test 1。",
+      "assumptions_and_boundaries": "默认启用该图适用的全部测试。重算使用已保存的测试选项。",
       "interpretation_limits": "解释层只陈述统计证据、假设状态和不可计算原因，不写过程合格、量具通过、分布已证明、规格已满足或必须删点。",
       "formula_blocks": [
         {
@@ -9267,7 +9267,7 @@
       "invalid_input_conditions": "测量值必须为有限数。子组图：缺失/非法值、固定子组尾部不完整、标签子组大小不一致时只诊断不计算。属性图：计数与分母必须是非负整数，分母不能为 0；P/NP 还要求不合格品数 ≤ 检验数。未提供历史参数且无法估计 σ 或 Sigma Z 时中止。",
       "output_description": "控制图、参数表、逐点/逐子组表（含 source_row 与失败测试集合）。",
       "output_interpretation": "出限是统计信号，需要结合工艺调查；不是自动判不合格批。",
-      "assumptions_and_boundaries": "新分析默认启用该图适用的全部测试；旧项目 JSON 若只存 [1] 则仍只跑 Test 1。",
+      "assumptions_and_boundaries": "默认启用该图适用的全部测试。重算使用已保存的测试选项。",
       "interpretation_limits": "解释层只陈述统计证据、假设状态和不可计算原因，不写过程合格、量具通过、分布已证明、规格已满足或必须删点。",
       "formula_blocks": [
         {
@@ -9534,7 +9534,7 @@
       "invalid_input_conditions": "测量值必须为有限数。子组图：缺失/非法值、固定子组尾部不完整、标签子组大小不一致时只诊断不计算。属性图：计数与分母必须是非负整数，分母不能为 0；P/NP 还要求不合格品数 ≤ 检验数。未提供历史参数且无法估计 σ 或 Sigma Z 时中止。",
       "output_description": "控制图、参数表、逐点/逐子组表（含 source_row 与失败测试集合）。",
       "output_interpretation": "出限是统计信号，需要结合工艺调查；不是自动判不合格批。",
-      "assumptions_and_boundaries": "新分析默认启用该图适用的全部测试；旧项目 JSON 若只存 [1] 则仍只跑 Test 1。",
+      "assumptions_and_boundaries": "默认启用该图适用的全部测试。重算使用已保存的测试选项。",
       "interpretation_limits": "解释层只陈述统计证据、假设状态和不可计算原因，不写过程合格、量具通过、分布已证明、规格已满足或必须删点。",
       "formula_blocks": [
         {
@@ -9742,7 +9742,7 @@
       "invalid_input_conditions": "测量值必须为有限数。子组图：缺失/非法值、固定子组尾部不完整、标签子组大小不一致时只诊断不计算。属性图：计数与分母必须是非负整数，分母不能为 0；P/NP 还要求不合格品数 ≤ 检验数。未提供历史参数且无法估计 σ 或 Sigma Z 时中止。",
       "output_description": "控制图、参数表、逐点/逐子组表（含 source_row 与失败测试集合）。",
       "output_interpretation": "出限是统计信号，需要结合工艺调查；不是自动判不合格批。",
-      "assumptions_and_boundaries": "新分析默认启用该图适用的全部测试；旧项目 JSON 若只存 [1] 则仍只跑 Test 1。",
+      "assumptions_and_boundaries": "默认启用该图适用的全部测试。重算使用已保存的测试选项。",
       "interpretation_limits": "解释层只陈述统计证据、假设状态和不可计算原因，不写过程合格、量具通过、分布已证明、规格已满足或必须删点。",
       "formula_blocks": [
         {
@@ -9884,7 +9884,7 @@
       "invalid_input_conditions": "测量值必须为有限数。子组图：缺失/非法值、固定子组尾部不完整、标签子组大小不一致时只诊断不计算。属性图：计数与分母必须是非负整数，分母不能为 0；P/NP 还要求不合格品数 ≤ 检验数。未提供历史参数且无法估计 σ 或 Sigma Z 时中止。",
       "output_description": "控制图、参数表、逐点/逐子组表（含 source_row 与失败测试集合）。",
       "output_interpretation": "出限是统计信号，需要结合工艺调查；不是自动判不合格批。",
-      "assumptions_and_boundaries": "新分析默认启用该图适用的全部测试；旧项目 JSON 若只存 [1] 则仍只跑 Test 1。",
+      "assumptions_and_boundaries": "默认启用该图适用的全部测试。重算使用已保存的测试选项。",
       "interpretation_limits": "解释层只陈述统计证据、假设状态和不可计算原因，不写过程合格、量具通过、分布已证明、规格已满足或必须删点。",
       "formula_blocks": [
         {
@@ -10909,7 +10909,7 @@
       ],
       "implemented_status": "implemented",
       "purpose": "交叉设计下把测量变异分解为重复性、再现性与零件。",
-      "method_overview": "ANOVA 方差分量。ndc=floor(1.41×Part/Gage)。图序：%Contribution → %Study Var → Run Chart → 按零件 Xbar/R → 按零件散点 → 交互。不改 OLS/ANOVA/ndc 公式。",
+      "method_overview": "交叉设计用 ANOVA 分解测量变异。交互项处理默认为 P > 0.25 时并入重复性，也可选择始终保留。完整 ANOVA 表用来检查交互项，方差分量和 ndc 按实际采用的模型计算。",
       "input_description": "测量、零件、操作者；通常每零件每操作者多次重复。 默认 complete-case：同一分析用到的各列在同一行都必须有效，才进入计算。错位缺失不会拿上一行的值去填补。",
       "missing_value_policy": "空单元格、*、NA、N/A、NaN 视为缺失。N 为有效数值个数，N* 为缺失个数。分析跳过缺失单元格，不从工作表删除行。图上保留原始行号 source_row。重导入另一份数据后，旧排除行、旧输出页与旧撤销记录全部失效。",
       "calculation_steps": [

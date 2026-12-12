@@ -197,6 +197,12 @@ AlgorithmHelpDialog::AlgorithmHelpDialog(QWidget* parent)
     }
 }
 
+void AlgorithmHelpDialog::set_navigation_buttons_visible(bool visible)
+{
+    formula_registry_button_->setVisible(visible);
+    learning_center_button_->setVisible(visible);
+}
+
 void AlgorithmHelpDialog::select_entry(const QString& id)
 {
     for (int category_index = 0; category_index < tree_->topLevelItemCount(); ++category_index) {

@@ -74,7 +74,7 @@ void anova(std::size_t count, bool compare)
     }
 }
 
-void gage(std::size_t n)
+void gage(std::size_t n, bool full)
 {
     const double tolerance = read_value();
     std::vector<std::string> parts(n), operators(n);
@@ -83,7 +83,8 @@ void gage(std::size_t n)
         std::cin >> parts[i] >> operators[i];
         values[i] = read_value();
     }
-    const auto fit = crossed_gage_rr(values, parts, operators, tolerance);
+    const auto fit = full ? crossed_gage_rr(values, parts, operators, tolerance, 1.0)
+                          : crossed_gage_rr(values, parts, operators, tolerance);
     emit("balanced", fit.design_balanced);
     emit("retained", fit.interaction_retained);
     emit("ndc", fit.ndc_available ? fit.ndc : std::numeric_limits<double>::quiet_NaN());
@@ -171,8 +172,8 @@ int main()
     while (std::cin >> method >> n) {
         if (method == "anova" || method == "tukey") {
             anova(n, method == "tukey");
-        } else if (method == "gage") {
-            gage(n);
+        } else if (method == "gage" || method == "gage_full") {
+            gage(n, method == "gage_full");
         } else if (method == "reg") {
             regression(n);
         } else if (method == "tail") {

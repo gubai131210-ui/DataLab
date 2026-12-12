@@ -18,6 +18,7 @@ using datalab::domain::statistics::format_triggered_special_cause_rules;
 using datalab::domain::statistics::kSpecialCauseStatusNotApplicable;
 using datalab::domain::statistics::kSpecialCauseStatusNotTriggered;
 using datalab::domain::statistics::kSpecialCauseStatusTriggered;
+using datalab::domain::statistics::kSpecialCauseStatusNotVerified;
 using datalab::domain::statistics::special_cause_rule_catalog;
 using datalab::domain::statistics::special_cause_rule_display_name;
 using datalab::domain::statistics::special_cause_rule_status_label;
@@ -63,7 +64,7 @@ void SpecialCauseRuleCatalogTest::displayNamesAreConcrete()
     QCOMPARE(special_cause_rule_display_name(5), std::string("3 点中至少 2 点同侧超过 2σ"));
     QCOMPARE(special_cause_rule_display_name(6), std::string("5 点中至少 4 点同侧超过 1σ"));
     QCOMPARE(special_cause_rule_display_name(7), std::string("连续 15 点全部落在 1σ 内"));
-    QCOMPARE(special_cause_rule_display_name(8), std::string("连续 8 点全部位于 1σ 外且同侧"));
+    QCOMPARE(special_cause_rule_display_name(8), std::string("连续 8 点全部位于 1σ 以外"));
 }
 
 void SpecialCauseRuleCatalogTest::formatNeverUsesBareTestNumbers()

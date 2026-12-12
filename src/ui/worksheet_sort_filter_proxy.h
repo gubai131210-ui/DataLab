@@ -3,7 +3,9 @@
 #include <QHash>
 #include <QSortFilterProxyModel>
 
+#include <cstddef>
 #include <set>
+#include <vector>
 
 namespace datalab::ui {
 
@@ -17,6 +19,7 @@ public:
     void set_sortable_columns(const std::set<int>& columns);
     void set_text_filter(const QString& text);
     bool set_column_filter(int column, const QString& text);
+    void clear_sort();
 
 protected:
     bool lessThan(const QModelIndex& left, const QModelIndex& right) const override;
@@ -27,5 +30,10 @@ private:
     QString global_filter_;
     QHash<int, QString> column_filters_;
 };
+
+// 把视图里选中的索引换算成源模型（工作表数据）的行号，去重并保持选择顺序。
+// 排序或筛选后视图行号与数据行号不再一致，凡是要把“选中行”写回数据层
+// （排除行、隐藏行等）的地方都必须经过这个换算。
+std::vector<std::size_t> source_rows_of(const QModelIndexList& view_indexes);
 
 }  // namespace datalab::ui

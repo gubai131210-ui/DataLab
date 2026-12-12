@@ -14,7 +14,11 @@ namespace datalab::application {
 
 // ---- 数字格式化（全应用统一格式策略） ----
 
+// 通用数值格式：digits 位有效数字；|x| ≥ 1e-4 时不用科学计数法，整数部分完整显示。
 std::string format_number(double value, int digits = 6);
+// P 值格式：3 位小数；小于 0.001 显示 "<0.001"；非有限值显示 "*"。
+std::string format_p_value(double value);
+std::string format_optional_p_value(const std::optional<double>& value);
 std::string format_optional(const std::optional<double>& value, int digits = 6);
 std::optional<double> parse_numeric_cell(const std::string& text);
 

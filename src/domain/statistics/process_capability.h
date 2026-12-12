@@ -80,6 +80,8 @@ struct ProcessCapabilityResult {
     std::optional<double> transform_p_value;
     std::optional<double> transform_anderson_darling;
     std::string nonnormal_distribution;
+    // 非正态能力指数的算法："iso"（百分位法）或 "z_score"。
+    std::string nonnormal_method;
     std::optional<double> fitted_shape;
     std::optional<double> fitted_scale;
     std::vector<double> transformed_values;
@@ -129,10 +131,13 @@ public:
         const SpecificationLimits& specifications,
         double p_criterion = 0.10);
 
+    // method："iso"（ISO 百分位法，Minitab 默认）或 "z_score"（Z 值法）。
+    // 非正观测不参与拟合，sample_size 只计参与拟合的观测，并给出剔除数量的警告。
     static ProcessCapabilityResult calculate_nonnormal(
         const std::vector<double>& observations,
         const SpecificationLimits& specifications,
-        const std::string& distribution);
+        const std::string& distribution,
+        const std::string& method = "iso");
 
     static ProcessCapabilityResult calculate_between_within(
         const std::vector<double>& observations,
@@ -167,5 +172,36 @@ void apply_capability_mixture_screen(
 
 void fill_capability_index_intervals(
     ProcessCapabilityResult& result, double confidence_level = 0.95);
+
+// 组间/组内能力 Cp、Cpk 置信区间的自由度 ν（Minitab 帮助文档
+// Between/Within Capability Analysis > Methods and formulas > B/W capability）：
+//   ν = [(MS_B + (m − 1)·MS_E)/m]² / [ (m − 1)²/m² · MS_E²/df_E + MS_B²/(m²·df_B) ]
+//   m = (N² − Σnᵢ²) / (N·(I − 1))，df_E = Σ(nᵢ − 1)，df_B = I − 1。
+// 不能计算时返回 0。
+double between_within_degrees_of_freedom(const std::vector<std::vector<double>>& subgroups);
+
+enum class WithinSigmaEstimator {
+    pooled_standard_deviation,
+    average_range,
+    average_standard_deviation,
+    moving_range,
+    mssd
+};
+
+// Cp/Cpk 置信区间里组内 σ 的自由度 ν，按 Minitab 帮助文档
+// （Normal Capability Analysis > Methods and formulas > Potential capability）：
+//   合并标准差：ν = Σ(nᵢ − 1)
+//   平均/中位数移动极差：ν ≈ k − Rspan + 1
+//   MSSD 平方根：ν = k − 1
+//   R̄：ν = 0.9·k·(n̄ − 1)
+//   S̄：ν = f(n̄)·k·(n̄ − 1)，f 随 n̄ 查表
+// sample_count 是 k：子组数；单值数据时是观测数。
+// observation_count 是总观测数，moving_range_length 是 Rspan。
+// 不能计算时返回 0。
+double capability_within_degrees_of_freedom(
+    WithinSigmaEstimator estimator,
+    std::size_t sample_count,
+    std::size_t observation_count,
+    int moving_range_length = 2);
 
 }  // namespace datalab::domain::statistics

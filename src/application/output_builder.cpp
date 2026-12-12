@@ -3,6 +3,7 @@
 #include "domain/statistics/special_cause_rule_catalog.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <iomanip>
 #include <limits>
@@ -132,9 +133,47 @@ std::string format_number(double value, int digits)
     if (!std::isfinite(value)) {
         return "*";
     }
+    if (value == 0.0) {
+        return "0";
+    }
+    const double magnitude = std::abs(value);
     std::ostringstream stream;
-    stream << std::setprecision(digits) << value;
+    if (magnitude < 1.0e-4 || magnitude >= 1.0e15) {
+        // 极小或极大的数才用科学计数法。
+        stream << std::setprecision(digits) << value;
+        return stream.str();
+    }
+    // 保留 digits 位有效数字，但整数部分一位都不丢：1234567.8 显示为 1234568，
+    // 而不是 1.23457e+06。
+    const int exponent = static_cast<int>(std::floor(std::log10(magnitude)));
+    const int decimals = std::max(0, digits - 1 - exponent);
+    stream << std::fixed << std::setprecision(decimals) << value;
+    std::string text = stream.str();
+    if (text.find('.') != std::string::npos) {
+        text.erase(text.find_last_not_of('0') + 1);
+        if (text.back() == '.') {
+            text.pop_back();
+        }
+    }
+    return text == "-0" ? "0" : text;
+}
+
+std::string format_p_value(double value)
+{
+    if (!std::isfinite(value)) {
+        return "*";
+    }
+    if (value < 0.001) {
+        return "<0.001";
+    }
+    std::ostringstream stream;
+    stream << std::fixed << std::setprecision(3) << std::min(value, 1.0);
     return stream.str();
+}
+
+std::string format_optional_p_value(const std::optional<double>& value)
+{
+    return value.has_value() ? format_p_value(*value) : "*";
 }
 
 std::optional<double> parse_numeric_cell(const std::string& text)
@@ -161,9 +200,9 @@ std::string format_optional(const std::optional<double>& value, int digits)
 
 std::string new_id(const std::string& prefix)
 {
-    static int counter = 0;
-    ++counter;
-    return prefix + "_" + std::to_string(counter);
+    // 分析在后台线程里运行，被取消的任务可能与下一次分析同时生成页面 id。
+    static std::atomic<int> counter{0};
+    return prefix + "_" + std::to_string(++counter);
 }
 
 domain::OutputPage error_page(
@@ -302,7 +341,7 @@ StatisticTable t_test_table(
         format_number(result.difference),
         format_number(result.t_statistic),
         format_number(result.degrees_of_freedom),
-        result.p_value.has_value() ? format_number(*result.p_value) : "*",
+        result.p_value.has_value() ? format_p_value(*result.p_value) : "*",
         interval});
     return table;
 }
@@ -756,10 +795,12 @@ domain::PlotSpec control_plot(
     plot.upper = chart.upper_control_limit;
     plot.source_rows = source_rows;
     plot.special_cause_points = chart.special_cause_points;
+    plot.special_cause_pattern_points = chart.special_cause_window_points;
     plot.triggered_tests = chart.triggered_tests;
     plot.primary_test_by_point = chart.primary_test_by_point;
     plot.signal_direction = chart.signal_direction;
     plot.sigma_z = chart.sigma_z;
+    plot.estimation_point_count = chart.estimation_point_count;
     if (!chart.phase_labels.empty()) {
         plot.point_groups = chart.phase_labels;
         plot.point_labels = chart.phase_labels;

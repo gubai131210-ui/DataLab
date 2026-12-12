@@ -28,5 +28,12 @@ void append_report_text_catalog_part19(std::vector<ReportTextEntry>& out);
 void append_report_text_catalog_part20(std::vector<ReportTextEntry>& out);
 void append_report_text_catalog_part21(std::vector<ReportTextEntry>& out);
 void append_report_text_catalog_part22(std::vector<ReportTextEntry>& out);
+void append_report_text_catalog_part23(std::vector<ReportTextEntry>& out);
+void append_report_text_catalog_part24(std::vector<ReportTextEntry>& out);
+void append_report_text_catalog_part25(std::vector<ReportTextEntry>& out);
+void append_report_text_catalog_part26(std::vector<ReportTextEntry>& out);
+void append_report_text_catalog_part27(std::vector<ReportTextEntry>& out);
+void append_report_text_catalog_part28(std::vector<ReportTextEntry>& out);
+void append_report_text_catalog_part29(std::vector<ReportTextEntry>& out);
 
 }  // namespace datalab::domain

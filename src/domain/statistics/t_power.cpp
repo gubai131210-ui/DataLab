@@ -1,5 +1,8 @@
 #include "domain/statistics/t_power.h"
 
+#include "domain/statistics/special_functions.h"
+#include "domain/statistics/tolerance_intervals.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -122,47 +125,7 @@ double regularized_gamma_q(const double shape, const double x)
     if (x <= 0.0) {
         return 1.0;
     }
-    const double log_term = shape * std::log(x) - x - std::lgamma(shape);
-    if (x < shape + 1.0) {
-        double sum = 1.0 / shape;
-        double term = sum;
-        for (int i = 1; i < 200; ++i) {
-            term *= x / (shape + static_cast<double>(i));
-            sum += term;
-            if (std::abs(term) <= std::abs(sum) * 2.0e-15) {
-                break;
-            }
-        }
-        return std::clamp(1.0 - std::exp(log_term) * sum, 0.0, 1.0);
-    }
-    constexpr double kTiny = 1.0e-300;
-    double coefficient = 1.0;
-    double denominator = x + 1.0 - shape;
-    double inverse = 1.0 / std::max(std::abs(denominator), kTiny);
-    double continued_fraction = inverse;
-    for (int i = 1; i < 200; ++i) {
-        const double an = -static_cast<double>(i)
-            * (static_cast<double>(i) - shape);
-        denominator += 2.0;
-        if (std::abs(denominator) < kTiny) {
-            denominator = kTiny;
-        }
-        inverse = an * inverse + denominator;
-        if (std::abs(inverse) < kTiny) {
-            inverse = kTiny;
-        }
-        inverse = 1.0 / inverse;
-        coefficient = denominator + an / coefficient;
-        if (std::abs(coefficient) < kTiny) {
-            coefficient = kTiny;
-        }
-        const double delta = coefficient * inverse;
-        continued_fraction *= delta;
-        if (std::abs(delta - 1.0) < 2.0e-15) {
-            break;
-        }
-    }
-    return std::clamp(std::exp(log_term) * continued_fraction, 0.0, 1.0);
+    return upper_regularized_gamma(shape, x);
 }
 
 double noncentral_chi_square_survival(const double degrees_of_freedom,
@@ -171,16 +134,35 @@ double noncentral_chi_square_survival(const double degrees_of_freedom,
     if (value <= 0.0) {
         return 1.0;
     }
+    if (!(noncentrality > 0.0)) {
+        return regularized_gamma_q(degrees_of_freedom * 0.5, value * 0.5);
+    }
     const double mean = noncentrality * 0.5;
-    double weight = std::exp(-mean);
-    double result = 0.0;
-    for (int j = 0; j < 1000; ++j) {
-        result += weight * regularized_gamma_q(
-            degrees_of_freedom * 0.5 + static_cast<double>(j), value * 0.5);
-        if (j > mean && weight < 1.0e-15) {
+    // 从 Poisson 众数 j0 = floor(mean) 双向展开，避免 mean > 700 时 exp(-mean) 下溢为 0。
+    const long long mode = static_cast<long long>(std::floor(mean));
+    const double mode_weight = std::exp(
+        -mean + static_cast<double>(mode) * std::log(mean)
+        - std::lgamma(static_cast<double>(mode) + 1.0));
+    double result = mode_weight * regularized_gamma_q(
+        degrees_of_freedom * 0.5 + static_cast<double>(mode), value * 0.5);
+    double weight = mode_weight;
+    for (long long j = mode - 1; j >= 0; --j) {
+        weight *= static_cast<double>(j + 1) / mean;
+        if (weight < 1.0e-16) {
             break;
         }
-        weight *= mean / static_cast<double>(j + 1);
+        result += weight * regularized_gamma_q(
+            degrees_of_freedom * 0.5 + static_cast<double>(j), value * 0.5);
+    }
+    weight = mode_weight;
+    for (long long step = 1; step <= 2000; ++step) {
+        const long long j = mode + step;
+        weight *= mean / static_cast<double>(j);
+        if (weight < 1.0e-16) {
+            break;
+        }
+        result += weight * regularized_gamma_q(
+            degrees_of_freedom * 0.5 + static_cast<double>(j), value * 0.5);
     }
     return std::clamp(result, 0.0, 1.0);
 }
@@ -1107,25 +1089,6 @@ PowerResult doe_factorial_sample_size(
     return doe_factorial_power(factor_count, fraction_p, low, effect_over_sigma, alpha);
 }
 
-double howe_k_factor(const std::size_t n, const double coverage, const double confidence)
-{
-    if (n < 2 || !valid_probability(coverage) || !valid_probability(confidence)) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
-    const double nn = static_cast<double>(n);
-    const double nu = nn - 1.0;
-    const double z_coverage = normal_quantile((1.0 + coverage) / 2.0);
-    // Chi-square lower quantile via Wilson–Hilferty inverse of normal.
-    const double z = normal_quantile(1.0 - confidence);
-    const double h = 2.0 / (9.0 * nu);
-    const double cube = 1.0 - h + z * std::sqrt(h);
-    const double chi_lower = nu * cube * cube * cube;
-    if (!(chi_lower > 0.0)) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
-    return z_coverage * std::sqrt(nu * (1.0 + 1.0 / nn) / chi_lower);
-}
-
 PowerResult tolerance_normal_sample_size(
     const double coverage, const double confidence_level, const double max_k_factor)
 {
@@ -1137,28 +1100,130 @@ PowerResult tolerance_normal_sample_size(
               "覆盖率、置信水平须在 (0,1)，max k 须为正。");
         return result;
     }
-    std::size_t found = 0;
-    for (std::size_t n = 2; n <= 100000; ++n) {
-        const double k = howe_k_factor(n, coverage, confidence_level);
-        if (std::isfinite(k) && k <= max_k_factor) {
-            found = n;
-            result.power = confidence_level;
-            result.sample_size = n;
-            result.total_sample_size = n;
-            result.critical_value = k;
-            result.degrees_of_freedom = static_cast<double>(n - 1);
-            break;
-        }
-    }
-    if (found == 0) {
+    // 精确容差因子 k(n) 随 n 单调下降，可以二分。
+    constexpr std::size_t kMaximumSampleSize = 100000;
+    const auto factor_of = [&](const std::size_t n) {
+        return normal_tolerance_factor_two_sided(n, coverage, confidence_level);
+    };
+    const double smallest_factor = factor_of(kMaximumSampleSize);
+    if (!std::isfinite(smallest_factor) || smallest_factor > max_k_factor) {
         error(result.diagnostics, "tolerance_sample_size_limit",
-              "在允许的最大 n 内 Howe k 仍大于目标上限。");
+              "在允许的最大 n 内容差因子 k 仍大于目标上限。");
         return result;
     }
-    result.diagnostics.push_back({
-        DiagnosticMessage::Severity::info,
-        "tolerance_sample_size_howe",
-        "容差样本量按 NIST Howe 双侧 k(n)≤max_k 求解；非 Minitab 精确积分。"});
+    std::size_t low = 2;
+    std::size_t high = kMaximumSampleSize;
+    while (low < high) {
+        const std::size_t middle = low + (high - low) / 2;
+        const double k = factor_of(middle);
+        if (std::isfinite(k) && k <= max_k_factor) {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    result.power = confidence_level;
+    result.sample_size = low;
+    result.total_sample_size = low;
+    result.critical_value = factor_of(low);
+    result.degrees_of_freedom = static_cast<double>(low - 1);
+    return result;
+}
+
+namespace {
+
+double tolerance_factor(
+    const std::size_t n, const double coverage, const double confidence, const bool two_sided)
+{
+    return two_sided ? normal_tolerance_factor_two_sided(n, coverage, confidence)
+                     : normal_tolerance_factor_one_sided(n, coverage, confidence);
+}
+
+}  // namespace
+
+PowerResult tolerance_precision_sample_size(
+    const double coverage, const double confidence_level, const double max_coverage,
+    const double error_probability, const bool two_sided)
+{
+    PowerResult result;
+    result.effect_size = coverage;
+    if (!valid_probability(coverage) || !valid_probability(confidence_level)
+        || !valid_probability(error_probability) || !(max_coverage > coverage)
+        || !(max_coverage < 1.0)) {
+        error(result.diagnostics, "invalid_tolerance_sample_size_input",
+              "覆盖率 P、置信水平、α* 须在 (0,1)，且 P < P* < 1。");
+        return result;
+    }
+    // k₁(n)：覆盖 P、置信 1−α 的容差因子，随 n 下降；
+    // k₂(n)：覆盖 P*、“置信” α* 的容差因子，随 n 上升。求满足 k₁ ≤ k₂ 的最小 n。
+    const auto satisfied = [&](const std::size_t n) {
+        const double first = tolerance_factor(n, coverage, confidence_level, two_sided);
+        const double second = tolerance_factor(n, max_coverage, error_probability, two_sided);
+        return std::isfinite(first) && std::isfinite(second) && first <= second;
+    };
+    constexpr std::size_t kMaximumSampleSize = 10000000;
+    std::size_t high = 4;
+    std::size_t low = 2;
+    while (!satisfied(high)) {
+        low = high + 1;
+        if (high >= kMaximumSampleSize) {
+            error(result.diagnostics, "tolerance_sample_size_limit",
+                  "在允许的最大 n 内达不到指定的 P* 和 α*。");
+            return result;
+        }
+        high = std::min(kMaximumSampleSize, high * 2);
+    }
+    while (low < high) {
+        const std::size_t middle = low + (high - low) / 2;
+        if (satisfied(middle)) {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    result.sample_size = low;
+    result.total_sample_size = low;
+    result.power = max_coverage;
+    result.critical_value = tolerance_factor(low, coverage, confidence_level, two_sided);
+    result.degrees_of_freedom = static_cast<double>(low - 1);
+    return result;
+}
+
+PowerResult tolerance_precision_max_coverage(
+    const std::size_t sample_size, const double coverage, const double confidence_level,
+    const double error_probability, const bool two_sided)
+{
+    PowerResult result;
+    result.effect_size = coverage;
+    result.sample_size = sample_size;
+    result.total_sample_size = sample_size;
+    if (sample_size < 2 || !valid_probability(coverage) || !valid_probability(confidence_level)
+        || !valid_probability(error_probability)) {
+        error(result.diagnostics, "invalid_tolerance_sample_size_input",
+              "样本量至少为 2，覆盖率 P、置信水平、α* 须在 (0,1)。");
+        return result;
+    }
+    const double factor = tolerance_factor(sample_size, coverage, confidence_level, two_sided);
+    if (!std::isfinite(factor)) {
+        error(result.diagnostics, "tolerance_factor_not_computed", "容差因子无法计算。");
+        return result;
+    }
+    // 求 P*：覆盖 P*、“置信” α* 的容差因子等于 k。该因子随 P* 单调上升。
+    double low = coverage;
+    double high = 1.0;
+    for (int iteration = 0; iteration < 60; ++iteration) {
+        const double middle = 0.5 * (low + high);
+        const double candidate =
+            tolerance_factor(sample_size, middle, error_probability, two_sided);
+        if (std::isfinite(candidate) && candidate < factor) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    result.power = 0.5 * (low + high);
+    result.critical_value = factor;
+    result.degrees_of_freedom = static_cast<double>(sample_size - 1);
     return result;
 }
 

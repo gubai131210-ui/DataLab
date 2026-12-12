@@ -240,6 +240,10 @@ public:
         const domain::DataTable& table,
         const domain::AnalysisConfiguration& configuration);
 
+    static domain::OutputPage trend_analysis(
+        const domain::DataTable& table,
+        const domain::AnalysisConfiguration& configuration);
+
     static domain::OutputPage doe_factorial(
         const domain::DataTable& table,
         const domain::AnalysisConfiguration& configuration);
@@ -293,6 +297,10 @@ public:
         const domain::AnalysisConfiguration& configuration);
 
     static domain::OutputPage bootstrap_two_sample(
+        const domain::DataTable& table,
+        const domain::AnalysisConfiguration& configuration);
+
+    static domain::OutputPage randomization_test(
         const domain::DataTable& table,
         const domain::AnalysisConfiguration& configuration);
 
@@ -444,6 +452,26 @@ public:
         const domain::DataTable& table,
         const domain::AnalysisConfiguration& configuration);
 
+    static domain::OutputPage pls_regression(
+        const domain::DataTable& table,
+        const domain::AnalysisConfiguration& configuration);
+
+    static domain::OutputPage orthogonal_regression(
+        const domain::DataTable& table,
+        const domain::AnalysisConfiguration& configuration);
+
+    static domain::OutputPage definitive_screening_design(
+        const domain::DataTable& table,
+        const domain::AnalysisConfiguration& configuration);
+
+    static domain::OutputPage analyze_definitive_screening(
+        const domain::DataTable& table,
+        const domain::AnalysisConfiguration& configuration);
+
+    static domain::OutputPage mixture_extreme_vertices_design(
+        const domain::DataTable& table,
+        const domain::AnalysisConfiguration& configuration);
+
     static domain::OutputPage nhpp_repairable(
         const domain::DataTable& table,
         const domain::AnalysisConfiguration& configuration);
@@ -453,6 +481,10 @@ public:
         const domain::AnalysisConfiguration& configuration);
 
     static domain::OutputPage doe_response_surface_design(
+        const domain::DataTable& table,
+        const domain::AnalysisConfiguration& configuration);
+
+    static domain::OutputPage doe_d_optimal(
         const domain::DataTable& table,
         const domain::AnalysisConfiguration& configuration);
 
@@ -521,6 +553,14 @@ public:
         const domain::DataTable& table,
         const domain::AnalysisConfiguration& configuration);
 
+    static domain::OutputPage cox_counting_process(
+        const domain::DataTable& table,
+        const domain::AnalysisConfiguration& configuration);
+
+    static domain::OutputPage fine_gray_regression(
+        const domain::DataTable& table,
+        const domain::AnalysisConfiguration& configuration);
+
     static domain::OutputPage accelerated_life(
         const domain::DataTable& table,
         const domain::AnalysisConfiguration& configuration);
@@ -577,7 +617,16 @@ public:
         const domain::DataTable& table,
         const domain::AnalysisConfiguration& configuration);
 
+    // 控制图 OC / ARL 曲线（Xbar、P、C 图；不读工作表）。
+    static domain::OutputPage control_chart_oc(
+        const domain::DataTable& table,
+        const domain::AnalysisConfiguration& configuration);
+
     static domain::OutputPage anom(
+        const domain::DataTable& table,
+        const domain::AnalysisConfiguration& configuration);
+
+    static domain::OutputPage anom_attribute(
         const domain::DataTable& table,
         const domain::AnalysisConfiguration& configuration);
 

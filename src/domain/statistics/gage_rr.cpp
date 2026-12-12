@@ -76,14 +76,20 @@ GageRrResult crossed_gage_rr(
     const std::vector<double>& measurements,
     const std::vector<std::string>& parts,
     const std::vector<std::string>& operators,
-    double tolerance)
+    double tolerance,
+    double interaction_removal_alpha)
 {
     GageRrResult result;
     result.tolerance = tolerance;
     result.method = "anova";
-    result.evidence.method_version = "2";
+    result.evidence.method_version = "3";
     result.evidence.assumption_status = "not_verified";
     result.design_balanced = true;
+    if (!std::isfinite(interaction_removal_alpha) || interaction_removal_alpha < 0.0) {
+        add_error(result.diagnostics, "invalid_interaction_alpha",
+                  "交互项移除阈值必须为有限非负数。");
+        return result;
+    }
     if (!std::isfinite(tolerance) || tolerance < 0.0) {
         add_error(result.diagnostics, "invalid_tolerance",
                   "公差必须为有限非负数；NaN、无穷或负数不可用。");
@@ -227,20 +233,28 @@ GageRrResult crossed_gage_rr(
         {"Repeatability", df_repeatability, scale.square(ss_repeatability), scale.square(ms_repeatability), 0.0,
          std::nullopt}};
     result.interaction_p_value = p_interaction;
-    result.interaction_retained = true;
+    // Keep the full ANOVA for diagnostics. Only the variance-component
+    // estimates use the pooled residual when the interaction is removed.
     result.interaction_reduction_recommended =
-        p_interaction.has_value() && *p_interaction > 0.25;
+        p_interaction.has_value() && *p_interaction > interaction_removal_alpha;
+    result.interaction_retained = !result.interaction_reduction_recommended;
+    const double pooled_error_ms = (ss_interaction + ss_repeatability)
+        / static_cast<double>(df_interaction + df_repeatability);
     if (result.interaction_reduction_recommended) {
         add_warning(result.diagnostics, "interaction_pooling_investigation",
-                    "Part×Operator 交互 p>0.25，传统 AIAG 流程可考虑将交互并入重复性；"
-                    "当前结果保留完整交互模型，不自动缩减。");
+                    "Part×Operator 交互的 P 值超过设定阈值，已将交互并入重复性，"
+                    "方差分量按不含交互的模型计算；ANOVA 表仍显示含交互的完整模型。");
     }
-    const double raw_repeatability = ms_repeatability;
-    const double raw_interaction = (ms_interaction - ms_repeatability)
-        / static_cast<double>(expected_replicates);
-    const double raw_operator = (ms_operator - ms_interaction)
+    // The denominator for the part and operator estimates follows the selected model.
+    const double error_ms = result.interaction_retained ? ms_interaction : pooled_error_ms;
+    const double raw_repeatability =
+        result.interaction_retained ? ms_repeatability : pooled_error_ms;
+    const double raw_interaction = result.interaction_retained
+        ? (ms_interaction - ms_repeatability) / static_cast<double>(expected_replicates)
+        : 0.0;
+    const double raw_operator = (ms_operator - error_ms)
         / static_cast<double>(result.part_count * expected_replicates);
-    const double raw_part = (ms_part - ms_interaction)
+    const double raw_part = (ms_part - error_ms)
         / static_cast<double>(result.operator_count * expected_replicates);
     const double repeatability = std::max(0.0, raw_repeatability);
     const double interaction = std::max(0.0, raw_interaction);
@@ -300,10 +314,11 @@ GageRrResult crossed_gage_rr(
         "interaction_model",
         result.interaction_reduction_recommended ? "triggered" : "not_triggered",
         result.interaction_reduction_recommended
-            ? "交互项 p>0.25，可考虑缩减，但当前保留完整模型。"
+            ? "交互项 P 值超过设定阈值，已并入重复性，方差分量按不含交互的模型计算。"
             : "当前保留 Part×Operator 交互模型。",
         {},
-        "交互是否缩减必须回显；本实现不自动并入重复性。"});
+        interaction_removal_alpha >= 1.0 ? "设置为始终保留交互项。"
+            : "交互项移除阈值 α = " + std::to_string(interaction_removal_alpha)});
     result.rules.push_back({
         "negative_variance",
         result.negative_variance_truncated ? "triggered" : "not_triggered",

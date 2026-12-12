@@ -128,9 +128,20 @@ double mssd_correction(std::size_t pairs, std::size_t overlaps, bool& approximat
     return 1.0 - (2.0 + overlaps / m) / (8.0 * m);
 }
 
-bool omitted(const std::vector<std::size_t>& omit, std::size_t index)
+std::vector<char> omit_mask_of(const std::vector<std::size_t>& omit, std::size_t count)
 {
-    return std::find(omit.begin(), omit.end(), index) != omit.end();
+    std::vector<char> mask(count, 0);
+    for (const std::size_t index : omit) {
+        if (index < count) {
+            mask[index] = 1;
+        }
+    }
+    return mask;
+}
+
+bool omitted(const std::vector<char>& mask, std::size_t index)
+{
+    return index < mask.size() && mask[index] != 0;
 }
 
 bool usable_point(const ControlChartResult& result, std::size_t index)
@@ -192,11 +203,55 @@ int side_at(const ControlChartResult& result, std::size_t index)
 
 void record_window(ControlChartResult& result, int test, std::size_t start, std::size_t count)
 {
-    if (test < 1 || test > 8) {
+    if (test < 1 || test > 8 || count == 0) {
         return;
     }
+    // Minitab 口径：只标记“完成该模式”的那个点（窗口最后一点）。
+    // 窗口内其余点另存为关联点，供图上高亮，不计入失控点数。
+    const std::size_t slot = static_cast<std::size_t>(test - 1);
+    result.special_cause_points[slot].push_back(start + count - 1);
     for (std::size_t index = start; index < start + count; ++index) {
-        result.special_cause_points[static_cast<std::size_t>(test - 1)].push_back(index);
+        result.special_cause_window_points[slot].push_back(index);
+    }
+}
+
+// 检验 5 / 6：最近 window 个点里至少 required 个在同侧超出 multiple·σ，
+// 且当前点自身也是超出点时，标记当前点。
+void mark_k_of_n_beyond(
+    ControlChartResult& result,
+    int test,
+    std::size_t window,
+    std::size_t required,
+    double multiple)
+{
+    const std::size_t count = result.plotted_values.size();
+    for (std::size_t index = 0; index < count; ++index) {
+        if (!usable_point(result, index)) {
+            continue;
+        }
+        const int side = side_at(result, index);
+        const double sigma = sigma_at(result, index);
+        if (side == 0 || !(sigma > 0.0)
+            || !(side * (result.plotted_values[index] - result.center_line[index])
+                 > multiple * sigma)) {
+            continue;
+        }
+        std::size_t beyond = 1;
+        std::size_t start = index;
+        for (std::size_t back = 1; back < window && back <= index; ++back) {
+            const std::size_t previous = index - back;
+            if (!same_segment(result, previous, previous + 1)) {
+                break;
+            }
+            start = previous;
+            const double previous_sigma = sigma_at(result, previous);
+            beyond += side_at(result, previous) == side && previous_sigma > 0.0
+                && side * (result.plotted_values[previous] - result.center_line[previous])
+                    > multiple * previous_sigma;
+        }
+        if (beyond >= required) {
+            record_window(result, test, start, index - start + 1);
+        }
     }
 }
 
@@ -210,6 +265,7 @@ void mark_special_cause_tests(
     const std::vector<int>& enabled_tests)
 {
     result.special_cause_points.assign(8, {});
+    result.special_cause_window_points.assign(8, {});
     result.test1_points.clear();
     const std::size_t count = result.plotted_values.size();
     if (enabled_test(enabled_tests, 1)) {
@@ -224,6 +280,7 @@ void mark_special_cause_tests(
             if (result.plotted_values[index] < result.lower_control_limit[index]
                 || result.plotted_values[index] > result.upper_control_limit[index]) {
                 result.special_cause_points[0].push_back(index);
+                result.special_cause_window_points[0].push_back(index);
                 result.test1_points.push_back(index);
             }
         }
@@ -249,10 +306,8 @@ void mark_special_cause_tests(
                 run_start = index;
             }
             const std::size_t run_length = index - run_start + 1;
-            if (run_length == 9) {
-                record_window(result, 2, run_start, 9);
-            } else if (run_length > 9) {
-                result.special_cause_points[1].push_back(index);
+            if (run_length >= 9) {
+                record_window(result, 2, index - 8, 9);
             }
         }
     }
@@ -296,43 +351,11 @@ void mark_special_cause_tests(
             }
         }
     }
-    if (enabled_test(enabled_tests, 5) && count >= 3) {
-        for (std::size_t start = 0; start + 3 <= count; ++start) {
-            if (!contiguous_window(result, start, 3)) {
-                continue;
-            }
-            for (const int side : {-1, 1}) {
-                std::size_t outside = 0;
-                for (std::size_t index = start; index < start + 3; ++index) {
-                    const double sigma = sigma_at(result, index);
-                    outside += side_at(result, index) == side && sigma > 0.0
-                        && side * (result.plotted_values[index]
-                            - result.center_line[index]) > 2.0 * sigma;
-                }
-                if (outside >= 2) {
-                    record_window(result, 5, start, 3);
-                }
-            }
-        }
+    if (enabled_test(enabled_tests, 5)) {
+        mark_k_of_n_beyond(result, 5, 3, 2, 2.0);
     }
-    if (enabled_test(enabled_tests, 6) && count >= 5) {
-        for (std::size_t start = 0; start + 5 <= count; ++start) {
-            if (!contiguous_window(result, start, 5)) {
-                continue;
-            }
-            for (const int side : {-1, 1}) {
-                std::size_t outside = 0;
-                for (std::size_t index = start; index < start + 5; ++index) {
-                    const double sigma = sigma_at(result, index);
-                    outside += side_at(result, index) == side && sigma > 0.0
-                        && side * (result.plotted_values[index]
-                            - result.center_line[index]) > sigma;
-                }
-                if (outside >= 4) {
-                    record_window(result, 6, start, 5);
-                }
-            }
-        }
+    if (enabled_test(enabled_tests, 6)) {
+        mark_k_of_n_beyond(result, 6, 5, 4, 1.0);
     }
     if (enabled_test(enabled_tests, 7) && count >= 15) {
         for (std::size_t start = 0; start + 15 <= count; ++start) {
@@ -368,9 +391,11 @@ void mark_special_cause_tests(
             }
         }
     }
-    for (auto& points : result.special_cause_points) {
-        std::sort(points.begin(), points.end());
-        points.erase(std::unique(points.begin(), points.end()), points.end());
+    for (auto* groups : {&result.special_cause_points, &result.special_cause_window_points}) {
+        for (auto& points : *groups) {
+            std::sort(points.begin(), points.end());
+            points.erase(std::unique(points.begin(), points.end()), points.end());
+        }
     }
     result.triggered_tests.assign(result.plotted_values.size(), {});
     result.primary_test_by_point.assign(result.plotted_values.size(), 0);
@@ -523,9 +548,18 @@ DualControlChartResult ControlCharts::individuals_moving_range_dual(
         return result;
     }
 
+    std::vector<char> omit_mask =
+        omit_mask_of(options.omit_from_estimate, observations.size());
+    const bool monitoring_phase = options.estimation_point_count > 0
+        && options.estimation_point_count < observations.size();
+    if (monitoring_phase) {
+        std::fill(omit_mask.begin()
+                      + static_cast<std::ptrdiff_t>(options.estimation_point_count),
+                  omit_mask.end(), char{1});
+    }
     std::vector<double> estimate_values;
     for (std::size_t index = 0; index < observations.size(); ++index) {
-        if (!omitted(options.omit_from_estimate, index)) {
+        if (!omitted(omit_mask, index)) {
             estimate_values.push_back(observations[index]);
         }
     }
@@ -539,22 +573,11 @@ DualControlChartResult ControlCharts::individuals_moving_range_dual(
     std::vector<double> moving_ranges;
     std::vector<double> plotted_ranges(observations.size(), 0.0);
     for (std::size_t index = static_cast<std::size_t>(length - 1); index < observations.size(); ++index) {
-        double range = 0.0;
-        for (int offset = 0; offset < length; ++offset) {
-            const double value = observations[index - static_cast<std::size_t>(offset)];
-            if (offset == 0) {
-                range = 0.0;
-            }
-            const std::size_t start = index - static_cast<std::size_t>(length - 1);
-            double minimum = observations[start];
-            double maximum = observations[start];
-            for (std::size_t inner = start; inner <= index; ++inner) {
-                minimum = std::min(minimum, observations[inner]);
-                maximum = std::max(maximum, observations[inner]);
-            }
-            range = maximum - minimum;
-            break;
-        }
+        const std::size_t window_start = index - static_cast<std::size_t>(length - 1);
+        const auto [minimum, maximum] = std::minmax_element(
+            observations.begin() + static_cast<std::ptrdiff_t>(window_start),
+            observations.begin() + static_cast<std::ptrdiff_t>(index + 1));
+        const double range = *maximum - *minimum;
         plotted_ranges[index] = range;
         bool range_omitted = false;
         bool crosses_phase = false;
@@ -573,7 +596,7 @@ DualControlChartResult ControlCharts::individuals_moving_range_dual(
             range_omitted = true;
         }
         for (int offset = 0; offset < length && !range_omitted; ++offset) {
-            if (omitted(options.omit_from_estimate, index - static_cast<std::size_t>(offset))) {
+            if (omitted(omit_mask, index - static_cast<std::size_t>(offset))) {
                 range_omitted = true;
                 break;
             }
@@ -596,8 +619,8 @@ DualControlChartResult ControlCharts::individuals_moving_range_dual(
         std::size_t overlaps = 0;
         std::size_t last_index = 0;
         for (std::size_t index = 1; index < observations.size(); ++index) {
-            if (omitted(options.omit_from_estimate, index)
-                || omitted(options.omit_from_estimate, index - 1)) {
+            if (omitted(omit_mask, index)
+                || omitted(omit_mask, index - 1)) {
                 continue;
             }
             if (!options.phase_labels.empty()
@@ -681,7 +704,11 @@ DualControlChartResult ControlCharts::individuals_moving_range_dual(
         result.sigma = options.historical_sigma.value_or(range_center / *unbias);
     }
 
-    const double range_center = result.average_moving_range;
+    // 指定历史 σ 时，MR 图的中心线是 d2·σ 而不是样本 MR̄（Minitab 口径）。
+    const std::optional<double> d2_for_length = SpcConstants::d2(static_cast<std::size_t>(length));
+    const double range_center = options.historical_sigma.has_value() && d2_for_length.has_value()
+        ? *d2_for_length * result.sigma
+        : result.average_moving_range;
     const double lower = center - 3.0 * result.sigma;
     const double upper = center + 3.0 * result.sigma;
     result.primary.center_line.assign(observations.size(), center);
@@ -692,6 +719,10 @@ DualControlChartResult ControlCharts::individuals_moving_range_dual(
         && options.phase_labels.size() == observations.size()) {
         result.primary.phase_labels = options.phase_labels;
         result.secondary.phase_labels = options.phase_labels;
+    }
+    if (monitoring_phase) {
+        result.primary.estimation_point_count = options.estimation_point_count;
+        result.secondary.estimation_point_count = options.estimation_point_count;
     }
     apply_special_cause_tests(result.primary, ControlChartKind::individuals, options.special_causes);
     const std::optional<double> d3_limit = SpcConstants::d3_limit(static_cast<std::size_t>(length));
@@ -704,7 +735,9 @@ DualControlChartResult ControlCharts::individuals_moving_range_dual(
         observations.size(), d4.value_or(3.267) * range_center);
     for (std::size_t index = 0; index < static_cast<std::size_t>(length - 1)
          && index < result.secondary.plotted_values.size(); ++index) {
-        result.secondary.plotted_values[index] = range_center;
+        // 前 length-1 个位置没有移动极差：留空（NaN），不能用 MR̄ 冒充观测值，
+        // 否则会被连线并计入判异规则。
+        result.secondary.plotted_values[index] = std::numeric_limits<double>::quiet_NaN();
     }
     apply_special_cause_tests(result.secondary, ControlChartKind::moving_range, options.special_causes);
     result.primary.diagnostics.insert(
@@ -718,144 +751,261 @@ ControlChartResult ControlCharts::xbar_range(
     return xbar_range_dual(subgroups).primary;
 }
 
+namespace {
+
+enum class WithinStatistic { range, stdev };
+
+struct StageSpan {
+    std::size_t first = 0;
+    std::size_t count = 0;
+};
+
+// 阶段 = 阶段标签连续相同的一段子组；没有标签时整个序列是一个阶段。
+std::vector<StageSpan> stage_spans(const std::vector<std::string>& labels, std::size_t count)
+{
+    std::vector<StageSpan> spans;
+    if (labels.size() != count) {
+        spans.push_back({0, count});
+        return spans;
+    }
+    for (std::size_t index = 0; index < count; ++index) {
+        if (index == 0 || labels[index] != labels[index - 1]) {
+            spans.push_back({index, 0});
+        }
+        ++spans.back().count;
+    }
+    return spans;
+}
+
+DualControlChartResult& fail_dual(
+    DualControlChartResult& result, const char* code, const char* message)
+{
+    add_error(result.diagnostics, code, message);
+    result.primary = {};
+    result.secondary = {};
+    result.primary.diagnostics = result.diagnostics;
+    return result;
+}
+
+// 按阶段估计 μ 与 σ，并逐点写入 Xbar 图与 R / S 图的中心线和控制限。
+// 子组大小可以不等：限值随 n_i 变化；只有 1 个观测的子组在 R / S 图上留空。
+bool fill_stage_limits(
+    DualControlChartResult& result,
+    const std::vector<std::vector<double>>& subgroups,
+    const SubgroupChartOptions& options,
+    WithinStatistic statistic,
+    const StageSpan& span,
+    const std::string& label,
+    std::size_t estimation_count)
+{
+    // 估计只用阶段内的前 estimation_count 个子组；控制限写给阶段内的全部子组。
+    std::vector<std::vector<double>> stage_subgroups(
+        subgroups.begin() + static_cast<std::ptrdiff_t>(span.first),
+        subgroups.begin() + static_cast<std::ptrdiff_t>(span.first + estimation_count));
+    const double center = options.historical_mean
+        ? *options.historical_mean : detail::grand_mean(stage_subgroups);
+    double sigma = options.historical_sigma.value_or(0.0);
+    if (!options.historical_sigma.has_value()) {
+        const WithinSubgroupSigmaEstimate estimate = estimate_capability_within_sigma(
+            stage_subgroups,
+            statistic == WithinStatistic::range
+                ? SubgroupSigmaMethod::average_range
+                : SubgroupSigmaMethod::average_standard_deviation);
+        if (!estimate.ok) {
+            const std::string code = estimate.error_code == "unsupported_subgroup_size"
+                ? "unsupported_size" : estimate.error_code;
+            const std::string message = span.count == subgroups.size()
+                ? estimate.error_message
+                : "阶段「" + label + "」无法估计组内 σ：" + estimate.error_message;
+            fail_dual(result, code.c_str(), message.c_str());
+            return false;
+        }
+        sigma = estimate.sigma;
+    }
+    if (!(sigma >= 0.0) || !std::isfinite(sigma) || !std::isfinite(center)) {
+        fail_dual(result, "invalid_sigma", "过程 σ 与中心线必须是有限数，且 σ 不能为负。");
+        return false;
+    }
+    result.stages.push_back({label, span.first, span.count, center, sigma});
+    const double missing = std::numeric_limits<double>::quiet_NaN();
+    for (std::size_t index = span.first; index < span.first + span.count; ++index) {
+        const std::size_t size = subgroups[index].size();
+        const double standard_error = sigma / std::sqrt(static_cast<double>(size));
+        result.primary.center_line[index] = center;
+        result.primary.lower_control_limit[index] = center - 3.0 * standard_error;
+        result.primary.upper_control_limit[index] = center + 3.0 * standard_error;
+        result.primary.point_sigma[index] = standard_error;
+        if (size < 2) {
+            result.secondary.center_line[index] = missing;
+            result.secondary.lower_control_limit[index] = missing;
+            result.secondary.upper_control_limit[index] = missing;
+            continue;
+        }
+        double expected_ratio = 0.0;   // E[统计量] / σ
+        double spread_ratio = 0.0;     // SD[统计量] / σ
+        if (statistic == WithinStatistic::range) {
+            const std::optional<double> d2 = SpcConstants::d2(size);
+            const std::optional<double> d3 = SpcConstants::d3(size);
+            if (!d2.has_value() || !d3.has_value()) {
+                fail_dual(result, "unsupported_size",
+                          "Xbar-R 的子组大小超出 d2/d3 常数表范围（2–25），较大子组请用 Xbar-S。");
+                return false;
+            }
+            expected_ratio = *d2;
+            spread_ratio = *d3;
+        } else {
+            expected_ratio = c4(size);
+            spread_ratio = std::sqrt(std::max(0.0, 1.0 - expected_ratio * expected_ratio));
+        }
+        result.secondary.center_line[index] = expected_ratio * sigma;
+        result.secondary.lower_control_limit[index] =
+            std::max(0.0, (expected_ratio - 3.0 * spread_ratio) * sigma);
+        result.secondary.upper_control_limit[index] =
+            (expected_ratio + 3.0 * spread_ratio) * sigma;
+        result.secondary.point_sigma[index] = spread_ratio * sigma;
+    }
+    return true;
+}
+
+DualControlChartResult subgroup_dual_chart(
+    const std::vector<std::vector<double>>& subgroups,
+    const SubgroupChartOptions& options,
+    WithinStatistic statistic)
+{
+    DualControlChartResult result;
+    if (subgroups.empty()) {
+        return fail_dual(result, "empty_subgroups", "至少需要一个子组。");
+    }
+    const std::size_t count = subgroups.size();
+    bool any_informative = false;
+    bool unequal = false;
+    for (const auto& subgroup : subgroups) {
+        if (subgroup.empty()) {
+            return fail_dual(result, "invalid_subgroup", "存在没有任何有效观测的子组。");
+        }
+        if (!std::all_of(subgroup.begin(), subgroup.end(),
+                         [](double value) { return std::isfinite(value); })) {
+            return fail_dual(result, "non_finite_input", "子组不允许 NaN 或无穷观测。");
+        }
+        any_informative = any_informative || subgroup.size() >= 2;
+        unequal = unequal || subgroup.size() != subgroups.front().size();
+    }
+    if (!any_informative) {
+        return fail_dual(result, "invalid_subgroup",
+                         "至少要有一个子组包含两个及以上观测，才能估计组内变异。");
+    }
+
+    const double missing = std::numeric_limits<double>::quiet_NaN();
+    result.primary.plotted_values.reserve(count);
+    result.secondary.plotted_values.reserve(count);
+    const bool staged = options.phase_labels.size() == count;
+    const std::vector<StageSpan> spans = stage_spans(options.phase_labels, count);
+    const bool monitoring_phase = spans.size() == 1
+        && options.estimation_subgroup_count > 0
+        && options.estimation_subgroup_count < count;
+    const std::size_t estimation_count =
+        monitoring_phase ? options.estimation_subgroup_count : count;
+    // R̄ / S̄ 只统计参与估计的子组。
+    std::vector<double> within_values;
+    for (std::size_t index = 0; index < count; ++index) {
+        const std::vector<double>& subgroup = subgroups[index];
+        result.primary.plotted_values.push_back(mean(subgroup));
+        if (subgroup.size() < 2) {
+            result.secondary.plotted_values.push_back(missing);
+            continue;
+        }
+        double within = 0.0;
+        if (statistic == WithinStatistic::range) {
+            const auto [minimum, maximum] = std::minmax_element(subgroup.begin(), subgroup.end());
+            within = *maximum - *minimum;
+        } else {
+            within = detail::subgroup_sigma(subgroup);
+        }
+        result.secondary.plotted_values.push_back(within);
+        if (index < estimation_count) {
+            within_values.push_back(within);
+        }
+    }
+    for (ControlChartResult* chart : {&result.primary, &result.secondary}) {
+        chart->center_line.assign(count, missing);
+        chart->lower_control_limit.assign(count, missing);
+        chart->upper_control_limit.assign(count, missing);
+        chart->point_sigma.assign(count, 0.0);
+    }
+
+    for (const StageSpan& span : spans) {
+        const std::string label = staged ? options.phase_labels[span.first] : std::string();
+        if (!fill_stage_limits(result, subgroups, options, statistic, span, label,
+                               monitoring_phase ? estimation_count : span.count)) {
+            return result;
+        }
+    }
+    if (monitoring_phase) {
+        result.primary.estimation_point_count = estimation_count;
+        result.secondary.estimation_point_count = estimation_count;
+    }
+    // 多阶段时 sigma 取最后一个阶段（最近的过程状态）；各阶段的值在 stages 里。
+    result.sigma = result.stages.back().sigma;
+    result.average_moving_range = mean(within_values);
+    result.sigma_method_label =
+        options.historical_sigma.has_value()
+            ? "historical"
+            : (statistic == WithinStatistic::range ? "average_range" : "average_stdev");
+    if (staged) {
+        result.primary.phase_labels = options.phase_labels;
+        result.secondary.phase_labels = options.phase_labels;
+    }
+    if (unequal) {
+        add_info(result.diagnostics, "unequal_subgroup_sizes",
+                 "子组大小不等：组内 σ 按各子组加权估计，控制限随子组大小逐点变化。");
+    }
+    if (spans.size() > 1) {
+        add_info(result.diagnostics, "stage_limits",
+                 "已按阶段分别估计中心线与控制限，共 " + std::to_string(spans.size())
+                     + " 个阶段。");
+    }
+    apply_special_cause_tests(result.primary, ControlChartKind::xbar, options.special_causes);
+    apply_special_cause_tests(
+        result.secondary,
+        statistic == WithinStatistic::range ? ControlChartKind::range : ControlChartKind::stdev,
+        options.special_causes);
+    result.primary.diagnostics.insert(
+        result.primary.diagnostics.end(), result.diagnostics.begin(), result.diagnostics.end());
+    return result;
+}
+
+}  // namespace
+
 DualControlChartResult ControlCharts::xbar_range_dual(
     const std::vector<std::vector<double>>& subgroups,
     const SpecialCauseSelection& special_causes)
 {
-    DualControlChartResult result;
-    if (subgroups.empty()) {
-        add_error(result.diagnostics, "empty_subgroups", "Xbar-R requires at least one subgroup.");
-        result.primary.diagnostics = result.diagnostics;
-        return result;
-    }
+    SubgroupChartOptions options;
+    options.special_causes = special_causes;
+    return subgroup_dual_chart(subgroups, options, WithinStatistic::range);
+}
 
-    std::vector<double> ranges;
-    const std::size_t subgroup_size = subgroups.front().size();
-    for (const auto& subgroup : subgroups) {
-        if (subgroup.size() < 2) {
-            add_error(result.diagnostics, "invalid_subgroup", "Each Xbar-R subgroup needs at least two values.");
-            result.primary.diagnostics = result.diagnostics;
-            return result;
-        }
-        if (subgroup.size() != subgroup_size) {
-            add_error(result.diagnostics, "unbalanced_design",
-                      "Xbar-R 要求各组样本量相等，不能用最后一组的 d2/A2 代替。");
-            result.primary.diagnostics = result.diagnostics;
-            return result;
-        }
-        if (!std::all_of(subgroup.begin(), subgroup.end(),
-                         [](double value) { return std::isfinite(value); })) {
-            add_error(result.diagnostics, "non_finite_input",
-                      "Xbar-R 子组不允许 NaN 或无穷观测。");
-            result.primary.diagnostics = result.diagnostics;
-            return result;
-        }
-        const auto [minimum, maximum] =
-            std::minmax_element(subgroup.begin(), subgroup.end());
-        result.primary.plotted_values.push_back(mean(subgroup));
-        ranges.push_back(*maximum - *minimum);
-    }
-
-    const std::optional<double> d2 = SpcConstants::d2(subgroup_size);
-    const std::optional<double> a2 = SpcConstants::a2(subgroup_size);
-    const std::optional<double> d3_limit = SpcConstants::d3_limit(subgroup_size);
-    const std::optional<double> d4 = SpcConstants::d4(subgroup_size);
-    if (!d2.has_value() || !a2.has_value() || !d4.has_value()) {
-        add_error(result.diagnostics, "unsupported_size", "Subgroup size is outside the SPC constant table (2-25).");
-        result.primary.diagnostics = result.diagnostics;
-        return result;
-    }
-
-    const double xbar = mean(result.primary.plotted_values);
-    const double average_range = mean(ranges);
-    result.average_moving_range = average_range;
-    result.sigma = average_range / *d2;
-    result.primary.center_line.assign(result.primary.plotted_values.size(), xbar);
-    result.primary.lower_control_limit.assign(
-        result.primary.plotted_values.size(), xbar - (*a2) * average_range);
-    result.primary.upper_control_limit.assign(
-        result.primary.plotted_values.size(), xbar + (*a2) * average_range);
-    apply_special_cause_tests(result.primary, ControlChartKind::xbar, special_causes);
-
-    result.secondary.plotted_values = ranges;
-    result.secondary.center_line.assign(ranges.size(), average_range);
-    result.secondary.lower_control_limit.assign(ranges.size(), d3_limit.value_or(0.0) * average_range);
-    result.secondary.upper_control_limit.assign(ranges.size(), (*d4) * average_range);
-    apply_special_cause_tests(result.secondary, ControlChartKind::range, special_causes);
-    result.primary.diagnostics.insert(
-        result.primary.diagnostics.end(), result.diagnostics.begin(), result.diagnostics.end());
-    return result;
+DualControlChartResult ControlCharts::xbar_range_chart(
+    const std::vector<std::vector<double>>& subgroups,
+    const SubgroupChartOptions& options)
+{
+    return subgroup_dual_chart(subgroups, options, WithinStatistic::range);
 }
 
 DualControlChartResult ControlCharts::xbar_s_dual(
     const std::vector<std::vector<double>>& subgroups,
     const SpecialCauseSelection& special_causes)
 {
-    DualControlChartResult result;
-    if (subgroups.empty()) {
-        add_error(result.diagnostics, "empty_subgroups", "Xbar-S requires at least one subgroup.");
-        result.primary.diagnostics = result.diagnostics;
-        return result;
-    }
-    const std::size_t subgroup_size = subgroups.front().size();
-    if (subgroup_size < 2) {
-        add_error(result.diagnostics, "invalid_subgroup", "Each Xbar-S subgroup needs at least two values.");
-        result.primary.diagnostics = result.diagnostics;
-        return result;
-    }
-    const double c4_value = c4(subgroup_size);
-    if (!(c4_value > 0.0)) {
-        add_error(result.diagnostics, "invalid_c4", "Could not calculate c4 for the subgroup size.");
-        result.primary.diagnostics = result.diagnostics;
-        return result;
-    }
+    SubgroupChartOptions options;
+    options.special_causes = special_causes;
+    return subgroup_dual_chart(subgroups, options, WithinStatistic::stdev);
+}
 
-    std::vector<double> standard_deviations;
-    for (const auto& subgroup : subgroups) {
-        if (subgroup.size() != subgroup_size) {
-            add_error(result.diagnostics, "unequal_subgroup", "Xbar-S requires equal subgroup sizes.");
-            result.primary.diagnostics = result.diagnostics;
-            return result;
-        }
-        if (!std::all_of(subgroup.begin(), subgroup.end(),
-                         [](double value) { return std::isfinite(value); })) {
-            add_error(result.diagnostics, "non_finite_input", "子组不允许 NaN 或无穷观测。");
-            result.primary = {};
-            result.primary.diagnostics = result.diagnostics;
-            return result;
-        }
-        const auto center = detail::measurement_center(subgroup);
-        result.primary.plotted_values.push_back(center.mean());
-        standard_deviations.push_back(detail::sample_sigma(subgroup, center));
-    }
-
-    const double xbar = detail::grand_mean(subgroups);
-    const double average_s = mean(standard_deviations);
-    const double sigma = average_s / c4_value;
-    const double a3 = 3.0 / (c4_value * std::sqrt(static_cast<double>(subgroup_size)));
-    const double variation = std::sqrt(std::max(0.0, 1.0 - c4_value * c4_value)) / c4_value;
-    const double b3 = std::max(0.0, 1.0 - 3.0 * variation);
-    const double b4 = 1.0 + 3.0 * variation;
-
-    result.sigma = sigma;
-    result.average_moving_range = average_s;
-    result.primary.center_line.assign(result.primary.plotted_values.size(), xbar);
-    result.primary.lower_control_limit.assign(
-        result.primary.plotted_values.size(), xbar - a3 * average_s);
-    result.primary.upper_control_limit.assign(
-        result.primary.plotted_values.size(), xbar + a3 * average_s);
-    apply_special_cause_tests(result.primary, ControlChartKind::xbar, special_causes);
-
-    result.secondary.plotted_values = standard_deviations;
-    result.secondary.center_line.assign(standard_deviations.size(), average_s);
-    result.secondary.lower_control_limit.assign(
-        standard_deviations.size(), b3 * average_s);
-    result.secondary.upper_control_limit.assign(
-        standard_deviations.size(), b4 * average_s);
-    apply_special_cause_tests(result.secondary, ControlChartKind::stdev, special_causes);
-    result.primary.diagnostics.insert(
-        result.primary.diagnostics.end(), result.diagnostics.begin(), result.diagnostics.end());
-    return result;
+DualControlChartResult ControlCharts::xbar_s_chart(
+    const std::vector<std::vector<double>>& subgroups,
+    const SubgroupChartOptions& options)
+{
+    return subgroup_dual_chart(subgroups, options, WithinStatistic::stdev);
 }
 
 ImrRsChartResult ControlCharts::imr_rs_triple(
@@ -940,7 +1090,8 @@ ImrRsChartResult ControlCharts::imr_rs_triple(
 ControlChartResult ControlCharts::p_chart(
     const std::vector<std::size_t>& defectives,
     const std::vector<std::size_t>& inspected,
-    const SpecialCauseSelection& special_causes)
+    const SpecialCauseSelection& special_causes,
+    std::size_t estimation_count)
 {
     ControlChartResult result;
     if (defectives.empty() || defectives.size() != inspected.size()) {
@@ -948,6 +1099,9 @@ ControlChartResult ControlCharts::p_chart(
         return result;
     }
 
+    const bool monitoring_phase =
+        estimation_count > 0 && estimation_count < defectives.size();
+    const std::size_t estimate_end = monitoring_phase ? estimation_count : defectives.size();
     std::size_t total_defectives = 0;
     std::size_t total_inspected = 0;
     for (std::size_t index = 0; index < defectives.size(); ++index) {
@@ -955,10 +1109,15 @@ ControlChartResult ControlCharts::p_chart(
             add_error(result.diagnostics, "invalid_count", "Defectives must not exceed inspected units.");
             return result;
         }
-        total_defectives += defectives[index];
-        total_inspected += inspected[index];
+        if (index < estimate_end) {
+            total_defectives += defectives[index];
+            total_inspected += inspected[index];
+        }
         result.plotted_values.push_back(
             static_cast<double>(defectives[index]) / static_cast<double>(inspected[index]));
+    }
+    if (monitoring_phase) {
+        result.estimation_point_count = estimation_count;
     }
 
     const double pbar = static_cast<double>(total_defectives) / static_cast<double>(total_inspected);
@@ -1043,13 +1202,16 @@ ControlChartResult ControlCharts::c_chart(
 ControlChartResult ControlCharts::u_chart(
     const std::vector<std::size_t>& defects,
     const std::vector<std::size_t>& units,
-    const SpecialCauseSelection& special_causes)
+    const SpecialCauseSelection& special_causes,
+    std::size_t estimation_count)
 {
     ControlChartResult result;
     if (defects.empty() || defects.size() != units.size()) {
         add_error(result.diagnostics, "invalid_counts", "U chart arrays must have equal non-zero length.");
         return result;
     }
+    const bool monitoring_phase = estimation_count > 0 && estimation_count < defects.size();
+    const std::size_t estimate_end = monitoring_phase ? estimation_count : defects.size();
     std::size_t total_defects = 0;
     std::size_t total_units = 0;
     for (std::size_t index = 0; index < defects.size(); ++index) {
@@ -1057,8 +1219,13 @@ ControlChartResult ControlCharts::u_chart(
             add_error(result.diagnostics, "invalid_units", "U chart units must be positive.");
             return result;
         }
-        total_defects += defects[index];
-        total_units += units[index];
+        if (index < estimate_end) {
+            total_defects += defects[index];
+            total_units += units[index];
+        }
+    }
+    if (monitoring_phase) {
+        result.estimation_point_count = estimation_count;
     }
     const double ubar = static_cast<double>(total_defects) / static_cast<double>(total_units);
     for (std::size_t index = 0; index < defects.size(); ++index) {
@@ -1090,55 +1257,129 @@ ControlChartResult ControlCharts::laney_u_chart(
     return laney_chart(defects, units, options, false);
 }
 
+namespace {
+
+std::optional<double> estimate_sigma_from_mr(
+    const std::vector<double>& observations,
+    int moving_range_length,
+    std::vector<DiagnosticMessage>* diagnostics);
+
+bool valid_ewma_options(const EwmaOptions& options)
+{
+    return options.lambda > 0.0 && options.lambda <= 1.0 && options.limit_sigma > 0.0;
+}
+
+// points[i] 是第 i 个绘图统计量（单值或子组均值），sizes[i] 是其样本量。
+// Var(z_i)/σ² 用递推 v_i = λ²/n_i + (1−λ)²·v_{i−1}，子组大小不等时仍然精确；
+// n_i 全为 1 时等于闭式 λ/(2−λ)·[1 − (1−λ)^{2i}]。
+ControlChartResult ewma_from_points(
+    const std::vector<double>& points,
+    const std::vector<std::size_t>& sizes,
+    double center,
+    double sigma,
+    const EwmaOptions& options)
+{
+    ControlChartResult result;
+    const std::size_t count = points.size();
+    result.process_sigma = sigma;
+    result.plotted_values.resize(count);
+    result.center_line.assign(count, center);
+    result.lower_control_limit.resize(count);
+    result.upper_control_limit.resize(count);
+    result.point_sigma.resize(count);
+    double ewma = center;
+    double variance_ratio = 0.0;
+    const double carry = (1.0 - options.lambda) * (1.0 - options.lambda);
+    for (std::size_t index = 0; index < count; ++index) {
+        ewma = options.lambda * points[index] + (1.0 - options.lambda) * ewma;
+        variance_ratio = options.lambda * options.lambda / static_cast<double>(sizes[index])
+            + carry * variance_ratio;
+        const double standard_error = sigma * std::sqrt(variance_ratio);
+        result.plotted_values[index] = ewma;
+        result.lower_control_limit[index] = center - options.limit_sigma * standard_error;
+        result.upper_control_limit[index] = center + options.limit_sigma * standard_error;
+        result.point_sigma[index] = standard_error;
+    }
+    apply_special_cause_tests(result, ControlChartKind::ewma, options.special_causes);
+    return result;
+}
+
+ControlChartResult ewma_failure(const EwmaOptions& options, const char* code, const char* message)
+{
+    ControlChartResult result;
+    resolve_special_cause_tests(
+        options.special_causes, ControlChartKind::ewma, &result.diagnostics);
+    add_error(result.diagnostics, code, message);
+    return result;
+}
+
+}  // namespace
+
 ControlChartResult ControlCharts::ewma_chart(
     const std::vector<double>& observations,
     const EwmaOptions& options)
 {
-    ControlChartResult result;
-    if (observations.empty() || options.lambda <= 0.0 || options.lambda > 1.0
-        || options.limit_sigma <= 0.0) {
+    if (observations.empty() || !valid_ewma_options(options)) {
+        ControlChartResult result;
         add_error(result.diagnostics, "invalid_ewma_options",
                   "EWMA 要求非空数据、lambda 位于 (0,1] 且控制限倍数大于 0。");
         return result;
     }
-    const double mean = options.historical_mean.value_or(
-        std::accumulate(observations.cbegin(), observations.cend(), 0.0)
-        / static_cast<double>(observations.size()));
-    double sigma = options.historical_sigma.value_or(0.0);
-    if (!options.historical_sigma.has_value()) {
-        double sum_squared = 0.0;
-        for (const double value : observations) {
-            sum_squared += (value - mean) * (value - mean);
-        }
-        sigma = observations.size() > 1
-            ? std::sqrt(sum_squared / static_cast<double>(observations.size() - 1)) : 0.0;
+    if (!std::all_of(observations.begin(), observations.end(),
+                     [](double value) { return std::isfinite(value); })) {
+        return ewma_failure(options, "ewma_non_finite", "EWMA 不允许 NaN 或无穷观测。");
     }
-    if (!(sigma > 0.0) || !std::isfinite(sigma)) {
-        resolve_special_cause_tests(
-            options.special_causes, ControlChartKind::ewma, &result.diagnostics);
-        add_error(result.diagnostics, "invalid_ewma_sigma",
-                  "EWMA 的过程标准差必须大于 0。");
+    const double center = options.historical_mean.value_or(mean(observations));
+    // 单值数据的 σ 用 MR̄/d2（Minitab 默认）。整体样本标准差会把均值漂移算进 σ，
+    // 使控制限偏宽、漏报。
+    const std::optional<double> sigma = options.historical_sigma.has_value()
+        ? options.historical_sigma
+        : estimate_sigma_from_mr(observations, 2, nullptr);
+    if (!sigma.has_value() || !(*sigma > 0.0) || !std::isfinite(*sigma)) {
+        return ewma_failure(options, "invalid_ewma_sigma", "EWMA 的过程标准差必须大于 0。");
+    }
+    return ewma_from_points(
+        observations, std::vector<std::size_t>(observations.size(), 1), center, *sigma, options);
+}
+
+ControlChartResult ControlCharts::ewma_chart_subgroups(
+    const std::vector<std::vector<double>>& subgroups,
+    const EwmaOptions& options)
+{
+    if (subgroups.empty() || !valid_ewma_options(options)) {
+        ControlChartResult result;
+        add_error(result.diagnostics, "invalid_ewma_options",
+                  "EWMA 要求非空数据、lambda 位于 (0,1] 且控制限倍数大于 0。");
         return result;
     }
-    result.plotted_values.resize(observations.size());
-    result.center_line.assign(observations.size(), mean);
-    result.lower_control_limit.resize(observations.size());
-    result.upper_control_limit.resize(observations.size());
-    double ewma = mean;
-    for (std::size_t index = 0; index < observations.size(); ++index) {
-        ewma = options.lambda * observations[index]
-            + (1.0 - options.lambda) * ewma;
-        result.plotted_values[index] = ewma;
-        const double standard_error = sigma * std::sqrt(
-            options.lambda / (2.0 - options.lambda)
-            * (1.0 - std::pow(1.0 - options.lambda,
-                               2.0 * static_cast<double>(index + 1))));
-        result.lower_control_limit[index] = mean - options.limit_sigma * standard_error;
-        result.upper_control_limit[index] = mean + options.limit_sigma * standard_error;
-        result.point_sigma.push_back(standard_error);
+    std::vector<double> points;
+    std::vector<std::size_t> sizes;
+    for (const auto& subgroup : subgroups) {
+        if (subgroup.empty()
+            || !std::all_of(subgroup.begin(), subgroup.end(),
+                            [](double value) { return std::isfinite(value); })) {
+            return ewma_failure(options, "ewma_non_finite",
+                                "EWMA 的子组不能为空，也不允许 NaN 或无穷观测。");
+        }
+        points.push_back(mean(subgroup));
+        sizes.push_back(subgroup.size());
     }
-    apply_special_cause_tests(result, ControlChartKind::ewma, options.special_causes);
-    return result;
+    const double center = options.historical_mean
+        ? *options.historical_mean : detail::grand_mean(subgroups);
+    double sigma = options.historical_sigma.value_or(0.0);
+    if (!options.historical_sigma.has_value()) {
+        // 子组数据的 σ 用合并标准差（子组大小可以不等）。
+        const WithinSubgroupSigmaEstimate estimate = estimate_capability_within_sigma(
+            subgroups, SubgroupSigmaMethod::pooled_standard_deviation);
+        if (!estimate.ok) {
+            return ewma_failure(options, "invalid_ewma_sigma", estimate.error_message.c_str());
+        }
+        sigma = estimate.sigma;
+    }
+    if (!(sigma > 0.0) || !std::isfinite(sigma)) {
+        return ewma_failure(options, "invalid_ewma_sigma", "EWMA 的过程标准差必须大于 0。");
+    }
+    return ewma_from_points(points, sizes, center, sigma, options);
 }
 
 TimeWeightedControlChartResult ControlCharts::cusum_chart(
@@ -1270,43 +1511,34 @@ ZoneChartResult ControlCharts::zone_chart(
     result.zone_scores.assign(n, 0.0);
     result.zone_band.assign(n, 0);
 
+    // Jaehn 区域权重：1σ 内 0 分、1–2σ 2 分、2–3σ 4 分、3σ 及以外 8 分。
+    // 累计得分只在两种情况下清零：点落到中心线另一侧，或上一个点已经报警。
+    // 1σ 内的点记 0 分但不清零，否则靠近中心线的点会把同侧的持续偏移打断。
+    static constexpr int kZoneWeights[] = {0, 2, 4, 8};
     double cumulative = 0.0;
-    int side = 0;  // -1 lower, +1 upper, 0 reset
+    int side = 0;  // -1 中心线下方，+1 上方，0 尚未确定
+    bool signalled = false;
     const double threshold = options.signal_threshold > 0.0 ? options.signal_threshold : 8.0;
     for (std::size_t index = 0; index < n; ++index) {
         const double z = (observations[index] - result.center) / result.sigma;
         const double abs_z = std::abs(z);
-        int band = 0;
-        int weight = 0;
-        if (abs_z >= 3.0) {
-            band = 3;
-            weight = 4;
-        } else if (abs_z >= 2.0) {
-            band = 2;
-            weight = 2;
-        } else if (abs_z >= 1.0) {
-            band = 1;
-            weight = 1;
-        }
+        const int band = abs_z >= 3.0 ? 3 : (abs_z >= 2.0 ? 2 : (abs_z >= 1.0 ? 1 : 0));
         result.zone_band[index] = band;
-        const int point_side = (z > 0.0) ? 1 : ((z < 0.0) ? -1 : 0);
-        if (weight == 0 || point_side == 0) {
+        // 恰好落在中心线上的点不算换侧，沿用当前一侧。
+        const int point_side = (z > 0.0) ? 1 : ((z < 0.0) ? -1 : side);
+        if (signalled || (side != 0 && point_side != side)) {
             cumulative = 0.0;
-            side = 0;
-        } else if (side != 0 && point_side != side) {
-            cumulative = static_cast<double>(weight);
-            side = point_side;
-        } else {
-            cumulative += static_cast<double>(weight);
-            side = point_side;
         }
+        side = point_side;
+        cumulative += static_cast<double>(kZoneWeights[band]);
         result.zone_scores[index] = cumulative;
-        if (cumulative >= threshold) {
+        signalled = cumulative >= threshold;
+        if (signalled) {
             result.signal_points.push_back(index);
         }
     }
     add_warning(result.diagnostics, "zone_jaehn_scoring",
-                "区域得分采用 Jaehn 1/2/4 权重、累计阈值 8（formula_reference），"
+                "区域得分采用 Jaehn 0/2/4/8 权重、累计阈值 8（formula_reference），"
                 "不是 Minitab 自定义权重 golden。");
     result.individuals.diagnostics = result.diagnostics;
     return result;
@@ -1356,12 +1588,19 @@ ZmrChartResult ControlCharts::z_mr_chart(
         }
     } else {
         add_warning(result.diagnostics, "zmr_sample_parameters",
-                    "未提供完整历史 μ/σ；本轮用各组样本均值与全序列 MR/d2 估计 σ。");
+                    "未提供完整历史 μ/σ；本轮用各组样本均值，并以各观测相对本组均值的"
+                    "偏差序列的 MR/d2 估计合并 σ。");
         for (const auto& label : order) {
             mu[label] = mean(by_group[label]);
         }
+        // σ 必须从扣除各组均值后的偏差估计。直接对原始观测取移动极差会把
+        // 零件之间的均值差算进 σ，使 Z 被严重压缩、异常点不报警。
+        std::vector<double> deviations(observations.size());
+        for (std::size_t i = 0; i < observations.size(); ++i) {
+            deviations[i] = observations[i] - mu[labels[i]];
+        }
         const auto sigma_hat = estimate_sigma_from_mr(
-            observations, options.moving_range_length, &result.diagnostics);
+            deviations, options.moving_range_length, &result.diagnostics);
         if (!sigma_hat.has_value() || !(*sigma_hat > 0.0)) {
             add_error(result.diagnostics, "zmr_sigma", "无法估计 σ。");
             return result;
@@ -1405,16 +1644,18 @@ ZmrChartResult ControlCharts::z_mr_chart(
         mr_for_avg.push_back(mrs[index]);
     }
     result.average_mr = mr_for_avg.empty() ? 0.0 : mean(mr_for_avg);
-    const auto d4 = SpcConstants::d4(static_cast<std::size_t>(length));
-    const auto d3_limit = SpcConstants::d3_limit(static_cast<std::size_t>(length));
+    // Z 已经标准化（σ = 1），所以 MR 图的中心线和控制限是固定值，不取决于数据
+    // （Minitab 帮助文档：移动极差长度为 2 时中心线恒为 1.128，上限恒为 3.686，下限恒为 0）。
+    const double d2 = SpcConstants::d2(static_cast<std::size_t>(length)).value_or(1.128);
+    const double d3 = SpcConstants::d3(static_cast<std::size_t>(length)).value_or(0.8525);
     result.mr_chart.plotted_values = mrs;
-    result.mr_chart.center_line.assign(n, result.average_mr);
-    result.mr_chart.upper_control_limit.assign(
-        n, d4.has_value() ? result.average_mr * *d4 : result.average_mr * 3.267);
-    result.mr_chart.lower_control_limit.assign(
-        n, d3_limit.has_value() ? std::max(0.0, result.average_mr * *d3_limit) : 0.0);
+    result.mr_chart.center_line.assign(n, d2);
+    result.mr_chart.upper_control_limit.assign(n, d2 + 3.0 * d3);
+    result.mr_chart.lower_control_limit.assign(n, std::max(0.0, d2 - 3.0 * d3));
+    result.mr_chart.point_sigma.assign(n, d3);
     result.mr_chart.moving_ranges = mrs;
     apply_special_cause_tests(result.z_chart, ControlChartKind::z_mr, {});
+    apply_special_cause_tests(result.mr_chart, ControlChartKind::moving_range, {});
     result.z_chart.diagnostics = result.diagnostics;
     result.mr_chart.diagnostics = result.diagnostics;
     return result;
@@ -1462,60 +1703,23 @@ ControlChartResult ControlCharts::moving_average_chart(
     result.point_sigma.assign(n, sigma / std::sqrt(static_cast<double>(window)));
     const double half = options.limit_sigma * sigma
         / std::sqrt(static_cast<double>(window));
+    // 前 w−1 个点用已有观测的均值，控制限按实际点数加宽（Minitab 口径），不留空。
     double running = 0.0;
     for (std::size_t i = 0; i < n; ++i) {
         running += observations[i];
-        if (i + 1 >= static_cast<std::size_t>(window)) {
-            if (i + 1 > static_cast<std::size_t>(window)) {
-                running -= observations[i - static_cast<std::size_t>(window)];
-            }
-            result.plotted_values[i] = running / static_cast<double>(window);
-            result.lower_control_limit[i] = center - half;
-            result.upper_control_limit[i] = center + half;
+        if (i >= static_cast<std::size_t>(window)) {
+            running -= observations[i - static_cast<std::size_t>(window)];
         }
+        const double span = static_cast<double>(
+            std::min(i + 1, static_cast<std::size_t>(window)));
+        const double point_half = half * std::sqrt(static_cast<double>(window) / span);
+        result.plotted_values[i] = running / span;
+        result.lower_control_limit[i] = center - point_half;
+        result.upper_control_limit[i] = center + point_half;
+        result.point_sigma[i] = sigma / std::sqrt(span);
     }
     apply_special_cause_tests(result, ControlChartKind::moving_average, {});
     return result;
-}
-
-std::vector<std::vector<double>> build_subgroups(
-    const std::vector<double>& observations,
-    int subgroup_size)
-{
-    std::vector<std::vector<double>> subgroups;
-    if (subgroup_size < 2) {
-        return subgroups;
-    }
-    const std::size_t size = static_cast<std::size_t>(subgroup_size);
-    for (std::size_t index = 0; index + size <= observations.size(); index += size) {
-        subgroups.emplace_back(observations.begin() + static_cast<std::ptrdiff_t>(index),
-                               observations.begin() + static_cast<std::ptrdiff_t>(index + size));
-    }
-    return subgroups;
-}
-
-std::vector<std::vector<double>> build_subgroups_by_label(
-    const std::vector<double>& observations,
-    const std::vector<std::size_t>& source_rows,
-    const std::vector<std::string>& labels)
-{
-    std::vector<std::string> order;
-    std::unordered_map<std::string, std::vector<double>> grouped;
-    for (std::size_t index = 0; index < observations.size(); ++index) {
-        const std::size_t row = index < source_rows.size() ? source_rows[index] : index;
-        const std::string label = row < labels.size() ? labels[row] : std::to_string(row);
-        if (grouped.find(label) == grouped.end()) {
-            order.push_back(label);
-        }
-        grouped[label].push_back(observations[index]);
-    }
-    std::vector<std::vector<double>> subgroups;
-    for (const std::string& label : order) {
-        if (grouped[label].size() >= 2) {
-            subgroups.push_back(grouped[label]);
-        }
-    }
-    return subgroups;
 }
 
 const std::vector<SpecialCauseTestSpec>& all_special_cause_tests()
@@ -1551,11 +1755,13 @@ std::vector<int> applicable_special_cause_tests(ControlChartKind kind)
     case ControlChartKind::cusum:
         return {};
     case ControlChartKind::z_mr:
+    // 属性图（P/NP/C/U 与 Laney）只适用检验 1–4：检验 5–8 依赖正态分区概率，
+    // Minitab 的属性控制图也只提供前四条。
+    case ControlChartKind::attribute:
+    case ControlChartKind::laney:
         return {1, 2, 3, 4};
     case ControlChartKind::individuals:
     case ControlChartKind::xbar:
-    case ControlChartKind::attribute:
-    case ControlChartKind::laney:
         break;
     }
     return {1, 2, 3, 4, 5, 6, 7, 8};
@@ -1563,7 +1769,12 @@ std::vector<int> applicable_special_cause_tests(ControlChartKind kind)
 
 std::vector<int> default_special_cause_tests(ControlChartKind kind)
 {
-    return applicable_special_cause_tests(kind);
+    // Minitab 默认只启用检验 1；其余规则由用户勾选。
+    const std::vector<int> applicable = applicable_special_cause_tests(kind);
+    if (std::find(applicable.begin(), applicable.end(), 1) != applicable.end()) {
+        return {1};
+    }
+    return {};
 }
 
 ControlChartKind control_chart_kind_from_name(const std::string& name)
@@ -1705,30 +1916,27 @@ std::vector<int> resolve_special_cause_tests(
     const std::string& policy = selection.policy;
     if (!selection.enabled_tests.empty()) {
         chosen = selection.enabled_tests;
-    } else if (policy == "minitab_like" || policy == "default_minitab_like") {
-        if (std::find(applicable.begin(), applicable.end(), 1) != applicable.end()) {
-            chosen = {1};
-        }
-        if (diagnostics != nullptr) {
-            diagnostics->push_back({
-                DiagnosticMessage::Severity::info,
-                "special_cause_policy_minitab_like",
-                "特殊原因策略=minitab_like：默认仅启用「"
-                + special_cause_rule_display_name(1)
-                + "」（与 Minitab 常见默认接近）。"});
-        }
     } else if (policy == "explicit") {
         chosen.clear();
-    } else {
-        // all_applicable / default_all_applicable / empty → all applicable
+    } else if (policy == "all_applicable" || policy == "default_all_applicable") {
         chosen = applicable;
         if (diagnostics != nullptr) {
             diagnostics->push_back({
                 DiagnosticMessage::Severity::info,
                 "special_cause_policy_all_applicable",
-                "特殊原因策略=all_applicable：启用该图种全部适用特殊原因规则；"
-                "多规则提高灵敏度也提高误报风险，与 Minitab 默认仅「"
-                + special_cause_rule_display_name(1) + "」不同。"});
+                "已启用该图全部适用的特殊原因检验；"
+                "检验越多越灵敏，误报也越多。Minitab 默认只启用「"
+                + special_cause_rule_display_name(1) + "」。"});
+        }
+    } else {
+        // minitab_like / default_minitab_like / 空 → 仅检验 1（Minitab 默认）。
+        chosen = default_special_cause_tests(kind);
+        if (diagnostics != nullptr && !chosen.empty()) {
+            diagnostics->push_back({
+                DiagnosticMessage::Severity::info,
+                "special_cause_policy_minitab_like",
+                "默认只启用「" + special_cause_rule_display_name(1)
+                + "」（与 Minitab 默认一致）；其余检验可在对话框勾选。"});
         }
     }
     std::vector<int> filtered;
@@ -1754,7 +1962,7 @@ std::vector<int> resolve_special_cause_tests(
         add_warning(
             *diagnostics,
             "cusum_signals_only",
-            "CUSUM 不使用 Shewhart 特殊原因规则（beyond_control_limit 等），"
+            "CUSUM 不使用 Shewhart 特殊原因规则（单点超出 3σ 控制限等），"
             "改用上/下侧累计和首次信号。");
     }
     return filtered;
@@ -1837,6 +2045,122 @@ WithinSubgroupSigmaEstimate estimate_within_subgroup_sigma(
 
 namespace {
 
+void fail_estimate(
+    WithinSubgroupSigmaEstimate& estimate, const char* code, const char* message)
+{
+    estimate.ok = false;
+    estimate.sigma = 0.0;
+    estimate.error_code = code;
+    estimate.error_message = message;
+}
+
+void estimate_pooled_sigma(
+    const std::vector<const std::vector<double>*>& subgroups,
+    WithinSubgroupSigmaEstimate& estimate)
+{
+    detail::ScaledSquares squared_deviations;
+    std::size_t degrees_of_freedom = 0;
+    for (const auto* group : subgroups) {
+        const auto center = detail::measurement_center(*group);
+        for (const double value : *group) {
+            squared_deviations.add(std::ldexp(center.deviation(value), center.exponent()));
+        }
+        degrees_of_freedom += group->size() - 1;
+    }
+    const double pooled = squared_deviations.root_mean(degrees_of_freedom);
+    estimate.sigma = pooled / c4(degrees_of_freedom + 1);
+    estimate.method = "合并标准差 Sp / c4(ν+1)";
+    estimate.chart = "stdev";
+    estimate.ok = true;
+}
+
+void estimate_average_range_sigma(
+    const std::vector<const std::vector<double>*>& subgroups,
+    WithinSubgroupSigmaEstimate& estimate)
+{
+    double weighted_sum = 0.0;
+    double weight_total = 0.0;
+    for (const std::vector<double>* subgroup : subgroups) {
+        const std::optional<double> d2 = SpcConstants::d2(subgroup->size());
+        const std::optional<double> d3 = SpcConstants::d3(subgroup->size());
+        if (!d2.has_value() || !d3.has_value() || !(*d3 > 0.0)) {
+            fail_estimate(estimate, "unsupported_subgroup_size",
+                          "R̄ 法的子组大小超出 d2/d3 常数表范围（2–25），请改用合并标准差。");
+            return;
+        }
+        const auto minmax = std::minmax_element(subgroup->begin(), subgroup->end());
+        const double weight = (*d2 * *d2) / (*d3 * *d3);
+        weighted_sum += weight * (*minmax.second - *minmax.first) / *d2;
+        weight_total += weight;
+    }
+    estimate.sigma = weighted_sum / weight_total;
+    estimate.method = "R̄ / d2";
+    estimate.chart = "range";
+    estimate.ok = true;
+}
+
+void estimate_average_stdev_sigma(
+    const std::vector<const std::vector<double>*>& subgroups,
+    WithinSubgroupSigmaEstimate& estimate)
+{
+    double weighted_sum = 0.0;
+    double weight_total = 0.0;
+    for (const std::vector<double>* subgroup : subgroups) {
+        const double c4_value = c4(subgroup->size());
+        const double stdev = detail::subgroup_sigma(*subgroup);
+        const double weight = (c4_value * c4_value) / (1.0 - c4_value * c4_value);
+        weighted_sum += weight * stdev / c4_value;
+        weight_total += weight;
+    }
+    estimate.sigma = weighted_sum / weight_total;
+    estimate.method = "S̄ / c4";
+    estimate.chart = "stdev";
+    estimate.ok = true;
+}
+
+}  // namespace
+
+WithinSubgroupSigmaEstimate estimate_capability_within_sigma(
+    const std::vector<std::vector<double>>& subgroups,
+    SubgroupSigmaMethod method)
+{
+    WithinSubgroupSigmaEstimate estimate;
+    std::vector<const std::vector<double>*> informative;
+    informative.reserve(subgroups.size());
+    for (const auto& subgroup : subgroups) {
+        if (!std::all_of(subgroup.begin(), subgroup.end(),
+                         [](double value) { return std::isfinite(value); })) {
+            fail_estimate(estimate, "non_finite_input", "子组不允许 NaN 或无穷观测。");
+            return estimate;
+        }
+        if (subgroup.size() >= 2) {
+            informative.push_back(&subgroup);
+        }
+    }
+    if (informative.empty()) {
+        fail_estimate(estimate, "insufficient_subgroups",
+                      "组内 σ 至少需要一个含两个及以上观测的子组。");
+        return estimate;
+    }
+    switch (method) {
+    case SubgroupSigmaMethod::pooled_standard_deviation:
+        estimate_pooled_sigma(informative, estimate);
+        break;
+    case SubgroupSigmaMethod::average_range:
+        estimate_average_range_sigma(informative, estimate);
+        break;
+    case SubgroupSigmaMethod::average_standard_deviation:
+        estimate_average_stdev_sigma(informative, estimate);
+        break;
+    }
+    if (estimate.ok && !std::isfinite(estimate.sigma)) {
+        fail_estimate(estimate, "invalid_within_sigma", "组内 σ 计算结果不是有限数。");
+    }
+    return estimate;
+}
+
+namespace {
+
 double geometric_trials_cdf(double k, double probability)
 {
     if (k < 1.0) {
@@ -1847,12 +2171,15 @@ double geometric_trials_cdf(double k, double probability)
 
 double interpolated_geometric_invcdf(double quantile, double probability)
 {
-    int upper = 1;
-    while (geometric_trials_cdf(static_cast<double>(upper), probability) < quantile
-           && upper < 1000000) {
-        ++upper;
+    // 满足 1 − (1−p)^k ≥ q 的最小整数 k 有闭式解，不需要逐步搜索。
+    double g_b = std::max(1.0, std::ceil(std::log1p(-quantile) / std::log1p(-probability)));
+    // 闭式解可能因舍入差 1，向两侧各校正一步。
+    while (g_b > 1.0 && geometric_trials_cdf(g_b - 1.0, probability) >= quantile) {
+        g_b -= 1.0;
     }
-    const double g_b = static_cast<double>(upper);
+    while (geometric_trials_cdf(g_b, probability) < quantile && g_b < 1.0e15) {
+        g_b += 1.0;
+    }
     const double g_a = g_b - 1.0;
     const double p_a = geometric_trials_cdf(g_a, probability);
     const double p_b = geometric_trials_cdf(g_b, probability);
@@ -1893,10 +2220,21 @@ ControlChartResult ControlCharts::g_chart(
                       "G 图间隔必须为非负有限数。");
             return result;
         }
+        // The limits are geometric quantiles, which only describe whole counts of days
+        // or opportunities between events. Fractional intervals are elapsed time and
+        // would silently get limits from the wrong distribution.
+        if (std::floor(value) != value) {
+            add_error(result.diagnostics, "non_integer_g_interval",
+                      "G 图的间隔是事件之间的天数或机会数，必须为非负整数；"
+                      "连续时间间隔请改用 T 图。");
+            return result;
+        }
         sum += value;
     }
-    const double mean = sum / static_cast<double>(intervals.size());
-    const double probability = 1.0 / (mean + 1.0);
+    const double count = static_cast<double>(intervals.size());
+    const double mean = sum / count;
+    // Minitab：p = ((N − 1) / N) / (x̄ + 1)。
+    const double probability = ((count - 1.0) / count) / (mean + 1.0);
     if (!(probability > 0.0 && probability < 1.0)) {
         add_error(result.diagnostics, "invalid_g_probability",
                   "无法从间隔均值估计几何分布参数 p。");

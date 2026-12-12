@@ -10,11 +10,41 @@ double standard_normal_cdf(double z)
     return 0.5 * std::erfc(-z / std::sqrt(2.0));
 }
 
+double standard_normal_upper_tail(double z)
+{
+    return 0.5 * std::erfc(z / std::sqrt(2.0));
+}
+
+namespace {
+
+double acklam_normal_quantile(double probability);
+
+}  // namespace
+
 double standard_normal_quantile(double probability)
 {
     if (!std::isfinite(probability) || probability <= 0.0 || probability >= 1.0) {
         return std::numeric_limits<double>::quiet_NaN();
     }
+    // 有理逼近的相对误差约 1e-9，再做一步 Halley 修正到接近机器精度。
+    // 上半侧用右尾概率求残差，避免 cdf 接近 1 时的抵消。
+    const bool upper_half = probability > 0.5;
+    const double tail = upper_half ? 1.0 - probability : probability;
+    double x = acklam_normal_quantile(tail);
+    const double residual = 0.5 * std::erfc(-x / std::sqrt(2.0)) - tail;
+    const double u = residual * std::sqrt(2.0 * 3.14159265358979323846)
+        * std::exp(0.5 * x * x);
+    const double refined = x - u / (1.0 + 0.5 * x * u);
+    if (std::isfinite(refined)) {
+        x = refined;
+    }
+    return upper_half ? -x : x;
+}
+
+namespace {
+
+double acklam_normal_quantile(double probability)
+{
     const double a1 = -39.6968302866538;
     const double a2 = 220.946098424521;
     const double a3 = -275.928510446969;
@@ -38,12 +68,12 @@ double standard_normal_quantile(double probability)
     const double d4 = 3.75440866190742;
     if (probability < 0.02425) {
         const double q = std::sqrt(-2.0 * std::log(probability));
-        return -(((((c1 * q + c2) * q + c3) * q + c4) * q + c5) * q + c6)
+        return (((((c1 * q + c2) * q + c3) * q + c4) * q + c5) * q + c6)
             / ((((d1 * q + d2) * q + d3) * q + d4) * q + 1.0);
     }
     if (probability > 1.0 - 0.02425) {
         const double q = std::sqrt(-2.0 * std::log(1.0 - probability));
-        return (((((c1 * q + c2) * q + c3) * q + c4) * q + c5) * q + c6)
+        return -(((((c1 * q + c2) * q + c3) * q + c4) * q + c5) * q + c6)
             / ((((d1 * q + d2) * q + d3) * q + d4) * q + 1.0);
     }
     const double q = probability - 0.5;
@@ -51,6 +81,8 @@ double standard_normal_quantile(double probability)
     return (((((a1 * r + a2) * r + a3) * r + a4) * r + a5) * r + a6) * q
         / (((((b1 * r + b2) * r + b3) * r + b4) * r + b5) * r + 1.0);
 }
+
+}  // namespace
 
 double normal_pdf(double x, double mean, double sigma)
 {

@@ -8,7 +8,13 @@
 namespace datalab::domain::statistics {
 
 struct BoxCoxResult {
+    // 实际用于变换的 λ（可能已取整为便于解释的值）。
     double lambda = 0.0;
+    // 未取整的最优 λ（使变换后标准差最小）；指定 λ 时等于指定值。
+    double lambda_estimate = 0.0;
+    // λ 的 95% 似然比置信区间；指定 λ 或区间落在搜索范围之外时为空。
+    std::optional<double> lambda_ci_lower;
+    std::optional<double> lambda_ci_upper;
     double transformed_standard_deviation = 0.0;
     std::vector<double> lambdas;
     std::vector<double> standard_deviations;

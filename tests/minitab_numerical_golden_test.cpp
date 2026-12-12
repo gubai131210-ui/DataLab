@@ -993,8 +993,10 @@ void MinitabNumericalGoldenTest::gageRrMatchesRefGolden()
         operators.push_back(row[*operator_col]);
     }
 
+    // The frozen reference explicitly specifies interaction_retained=1.
     const auto result = datalab::domain::statistics::crossed_gage_rr(
-        measurements, parts, operators, 0.0);
+        measurements, parts, operators, 0.0, 1.0);
+    QCOMPARE(result.interaction_retained, true);
     QVERIFY(result.ndc_available);
     std::optional<double> percent_study;
     for (const auto& component : result.variance_components) {

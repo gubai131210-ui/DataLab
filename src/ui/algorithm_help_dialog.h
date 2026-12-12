@@ -17,6 +17,7 @@ public:
     explicit AlgorithmHelpDialog(QWidget* parent = nullptr);
 
     void select_entry(const QString& id);
+    void set_navigation_buttons_visible(bool visible);
 
 signals:
     void open_in_formula_registry(const QString& id);

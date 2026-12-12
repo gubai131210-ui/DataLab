@@ -1,4 +1,5 @@
 #include "domain/statistics/km_interval.h"
+#include "domain/statistics/analysis_cancellation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,6 +11,8 @@ namespace datalab::domain::statistics {
 namespace {
 
 constexpr double k_inf = std::numeric_limits<double>::infinity();
+constexpr double k_residue_mass = 1.0e-6;
+constexpr double k_gradient_slack = 1.0e-3;
 
 bool is_right_open(const IntervalObservation& obs)
 {
@@ -81,12 +84,6 @@ KmIntervalResult kaplan_meier_interval(
         }
     }
     std::vector<double> times(grid.begin(), grid.end());
-    if (times.size() < 2) {
-        result.diagnostics.push_back({
-            DiagnosticMessage::Severity::error, "km_interval_grid",
-            "无法构造 Turnbull 时间网格。"});
-        return result;
-    }
 
     // Use midpoints of consecutive grid intervals as mass locations (simplified Turnbull).
     std::vector<double> mass_times;
@@ -101,13 +98,21 @@ KmIntervalResult kaplan_meier_interval(
     }
     std::sort(mass_times.begin(), mass_times.end());
     mass_times.erase(std::unique(mass_times.begin(), mass_times.end()), mass_times.end());
-    const std::size_t m = mass_times.size();
-    if (m == 0) {
+    // A unit still unfailed at its last inspection can only fail later, and
+    // nothing in the data says when. Without a mass point beyond the largest
+    // observed time such units have no support, drop out of the likelihood,
+    // and the curve is forced down to zero.
+    const bool has_tail_mass = result.right_censored_count > 0;
+    if (has_tail_mass) {
+        mass_times.push_back(k_inf);
+    }
+    if (mass_times.empty()) {
         result.diagnostics.push_back({
             DiagnosticMessage::Severity::error, "km_interval_mass",
             "无候选质量点。"});
         return result;
     }
+    const std::size_t m = mass_times.size();
 
     auto covers = [&](const IntervalObservation& obs, double t) {
         if (is_right_open(obs)) {
@@ -123,7 +128,9 @@ KmIntervalResult kaplan_meier_interval(
     std::vector<double> p(m, 1.0 / static_cast<double>(m));
     for (std::size_t iter = 0; iter < max_iterations; ++iter) {
         std::vector<double> next(m, 0.0);
+        std::size_t unsupported_count = 0;
         for (const auto& obs : cleaned) {
+            check_analysis_cancellation();
             double denom = 0.0;
             for (std::size_t j = 0; j < m; ++j) {
                 if (covers(obs, mass_times[j])) {
@@ -131,6 +138,7 @@ KmIntervalResult kaplan_meier_interval(
                 }
             }
             if (!(denom > 0.0)) {
+                ++unsupported_count;
                 continue;
             }
             for (std::size_t j = 0; j < m; ++j) {
@@ -138,6 +146,12 @@ KmIntervalResult kaplan_meier_interval(
                     next[j] += p[j] / denom;
                 }
             }
+        }
+        if (unsupported_count > 0) {
+            result.diagnostics.push_back({
+                DiagnosticMessage::Severity::error, "km_interval_unsupported_observation",
+                "存在没有任何候选质量点支持的观测，无法给出包含全部观测的 Turnbull 估计。"});
+            return result;
         }
         const double total =
             std::accumulate(next.begin(), next.end(), 0.0);
@@ -165,11 +179,54 @@ KmIntervalResult kaplan_meier_interval(
             "Turnbull 已达最大迭代。"});
     }
 
+    // EM shrinks a mass the data do not support only geometrically, so it never
+    // reaches zero. At the maximum the likelihood gradient
+    //   d_j = (1/n) * sum over observations covering j of 1 / P(observation)
+    // equals 1 where mass belongs and stays below 1 elsewhere; a tiny mass with
+    // a clearly sub-unit gradient is such a leftover and is removed.
+    {
+        std::vector<double> gradient(m, 0.0);
+        for (const auto& obs : cleaned) {
+            check_analysis_cancellation();
+            double denom = 0.0;
+            for (std::size_t j = 0; j < m; ++j) {
+                if (covers(obs, mass_times[j])) {
+                    denom += p[j];
+                }
+            }
+            if (!(denom > 0.0)) {
+                continue;
+            }
+            for (std::size_t j = 0; j < m; ++j) {
+                if (covers(obs, mass_times[j])) {
+                    gradient[j] += 1.0 / denom;
+                }
+            }
+        }
+        double kept = 0.0;
+        for (std::size_t j = 0; j < m; ++j) {
+            gradient[j] /= static_cast<double>(cleaned.size());
+            if (p[j] < k_residue_mass && gradient[j] < 1.0 - k_gradient_slack) {
+                p[j] = 0.0;
+            }
+            kept += p[j];
+        }
+        if (kept > 0.0) {
+            for (double& mass : p) {
+                mass /= kept;
+            }
+        }
+    }
+
     // Survival function: S(t) = 1 - F(t), F = cumulative mass at times ≤ t.
     double cum = 0.0;
     result.points.push_back({mass_times.front() > 0.0 ? 0.0 : mass_times.front() - 1.0,
                              1.0, 0.0});
-    for (std::size_t j = 0; j < m; ++j) {
+    const std::size_t finite_mass_count = has_tail_mass ? m - 1 : m;
+    if (has_tail_mass) {
+        result.tail_mass = p.back();
+    }
+    for (std::size_t j = 0; j < finite_mass_count; ++j) {
         if (p[j] < 1.0e-12) {
             continue;
         }
@@ -182,6 +239,12 @@ KmIntervalResult kaplan_meier_interval(
         if (!result.median_life.has_value() && point.survival <= 0.5) {
             result.median_life = point.time;
         }
+    }
+    if (result.tail_mass > 1.0e-9) {
+        result.diagnostics.push_back({
+            DiagnosticMessage::Severity::info, "km_interval_tail_mass",
+            "最大观测时间之后仍有右删失单元未失效：生存曲线停在末端 S(t)，不会降到 0；"
+            "该部分概率的失效时间无法由数据确定。"});
     }
     result.identifiable = cum > 0.5 || result.median_life.has_value()
         || result.exact_count + result.interval_censored_count

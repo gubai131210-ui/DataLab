@@ -11,7 +11,7 @@ import numpy as np
 import scipy
 from scipy import stats
 
-from verify_quality_numeric import make_probe, ROOT
+from verify_quality_numeric import make_probe
 
 UNITS = ("descriptive_statistics", "normal_distribution", "hypothesis_tests",
          "normality_test", "normal_probability", "variance_tests", "anderson_darling",
@@ -51,7 +51,7 @@ def groups_payload(groups):
     return [v for group in groups for v in (len(group), *group)]
 
 
-def one_way_cases(tukey):
+def one_way_cases():
     yield "anova", "NIST_SiRstv", 5, groups_payload(SIRSTV), dict(
         between=0.0511462616, sse=0.21663656, f=1.18046237440255)
     rng = np.random.default_rng(37251)
@@ -72,14 +72,8 @@ def one_way_cases(tukey):
             diff = means[0] - means[1]
             se = math.sqrt(sse / df * (1/len(groups[0]) + 1/len(groups[1])))
             q = abs(diff) * math.sqrt(2) / se
-            if tukey:
-                p_adj = stats.studentized_range.sf(q, len(groups), df)
-                half = stats.studentized_range.ppf(.95, len(groups), df) * se / math.sqrt(2)
-            else:
-                # Legacy family approximation, with SE of the difference.
-                pairs = len(groups)*(len(groups)-1)//2
-                p_adj = min(1., 2*pairs*stats.t.sf(abs(diff)/se, df))
-                half = stats.t.isf(.025/pairs, df)*se
+            p_adj = stats.studentized_range.sf(q, len(groups), df)
+            half = stats.studentized_range.ppf(.95, len(groups), df) * se / math.sqrt(2)
         for shift, power in [(0, 0), (1e15, 0), (-1e15, 0), (0, -600), (0, 600)]:
             unit = 2.0**power
             name = f"groups{i}_offset{shift:g}_exp{power}"
@@ -247,8 +241,8 @@ def regression_cases():
     yield "reg", "no_error_df", 2, [1, 1, 0, 3, 1], dict(count=2, p=NAN, prob1=NAN)
 
 
-def cases(pool, tukey):
-    yield from one_way_cases(tukey)
+def cases(pool):
+    yield from one_way_cases()
     yield from gage_cases(pool)
     yield from regression_cases()
     for value in (0., 1e-26, 1e-18, 1e-13, 1., 1e20, 1e100):
@@ -275,12 +269,13 @@ def matches(kind, field, value, expected):
 
 
 def check(exe, options):
-    sources = ROOT / "src/domain/statistics"
-    pool = options.grr == "pool" if options.grr else (
-        "interaction_removal_alpha" in (sources/"gage_rr.h").read_text(encoding="utf-8"))
-    tukey = options.family == "tukey" if options.family else (
-        "studentized_range_quantile" in (sources/"inference_extensions.cpp").read_text(encoding="utf-8"))
-    tests = list(cases(pool, tukey))
+    pool = options.grr != "full"
+    tests = list(cases(pool))
+    if not pool:
+        tests = [("gage_full" if k == "gage" else k, *rest) for k, *rest in tests]
+    elif not options.grr:
+        tests.extend(("gage_full", "full_" + name, n, payload, expected)
+                     for _, name, n, payload, expected in gage_cases(False))
     payload = "".join(f"{kind} {n} " + " ".join(map(str, values)) + "\n"
                       for kind, _, n, values, _ in tests)
     result = subprocess.run([str(exe)], cwd=exe.parent, input=payload, text=True,
@@ -301,7 +296,7 @@ def check(exe, options):
             writer.writerow(["method", "case", "field", "actual", "reference", "status"])
             writer.writerows(rows)
     print(f"SciPy {scipy.__version__}, NumPy {np.__version__}, {len(tests)} cases")
-    print("GR&R:", "pool" if pool else "full", "family:", "Tukey" if tukey else "Bonferroni")
+    print("GR&R:", options.grr or "pool + full", "family: Tukey-Kramer")
     for kind in counts:
         print(f"{kind}: {counts[kind]-failures[kind]}/{counts[kind]}")
     print(f"{sum(failures.values())} failures in {len(rows)} comparisons")
@@ -316,8 +311,7 @@ def main():
     parser.add_argument("--temp-root", type=Path, help="Existing ASCII temporary parent")
     parser.add_argument("--probe", type=Path, help="Reuse an isolated probe executable")
     parser.add_argument("--csv", type=Path)
-    parser.add_argument("--grr", choices=["pool", "full"], help="Override source default")
-    parser.add_argument("--family", choices=["tukey", "bonferroni"], help="Override source default")
+    parser.add_argument("--grr", choices=["pool", "full"], help="Limit the reference check to one GR&R model")
     options = parser.parse_args()
     if options.probe:
         return check(options.probe.resolve(), options)

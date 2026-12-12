@@ -31,6 +31,45 @@ double logistic(double eta)
     return exp_positive / (1.0 + exp_positive);
 }
 
+// Inverse link at one linear predictor: p, 1 − p and dp/dη. The complement is
+// evaluated on its own so it keeps its precision when p is close to 1.
+struct LinkEvaluation {
+    double probability = 0.5;
+    double complement = 0.5;
+    double density = 0.25;
+};
+
+LinkEvaluation evaluate_link(ProbitReliabilityLink link, double eta)
+{
+    LinkEvaluation value;
+    if (link == ProbitReliabilityLink::logit) {
+        const double bounded = std::clamp(eta, -700.0, 700.0);
+        value.probability = logistic(bounded);
+        value.complement = logistic(-bounded);
+        value.density = value.probability * value.complement;
+        return value;
+    }
+    constexpr double kSqrtTwo = 1.4142135623730951;
+    constexpr double kInverseSqrtTwoPi = 0.3989422804014327;
+    value.probability = 0.5 * std::erfc(-eta / kSqrtTwo);
+    value.complement = 0.5 * std::erfc(eta / kSqrtTwo);
+    value.density = kInverseSqrtTwoPi * std::exp(-0.5 * eta * eta);
+    return value;
+}
+
+// Bernoulli variance p(1 − p), floored so a saturated fit cannot divide by zero.
+double unit_variance(const LinkEvaluation& value)
+{
+    return std::max(kProbabilityFloor, value.probability * value.complement);
+}
+
+// Fisher scoring weight n·(dp/dη)² / (p(1 − p)); for the logit link it reduces to
+// the familiar n·p(1 − p).
+double scoring_weight(double trials, const LinkEvaluation& value)
+{
+    return trials * value.density * value.density / unit_variance(value);
+}
+
 bool invert_matrix(const Matrix& input, Matrix& inverse)
 {
     const std::size_t size = input.size();
@@ -164,16 +203,28 @@ void compute_ld50(ProbitReliabilityResult& result, double confidence_level,
 
 }  // namespace
 
+ProbitReliabilityLink parse_probit_reliability_link(const std::string& text)
+{
+    return text == "logit" ? ProbitReliabilityLink::logit
+                           : ProbitReliabilityLink::probit;
+}
+
+std::string probit_reliability_link_name(ProbitReliabilityLink link)
+{
+    return link == ProbitReliabilityLink::logit ? "logit" : "probit";
+}
+
 ProbitReliabilityResult fit_probit_reliability(
     const std::vector<std::size_t>& events,
     const std::vector<std::size_t>& trials,
     const std::vector<double>& stress,
     double confidence_level,
     std::size_t max_iterations,
-    double tolerance)
+    double tolerance,
+    ProbitReliabilityLink link)
 {
     ProbitReliabilityResult result;
-    result.link = "logit";
+    result.link = probit_reliability_link_name(link);
     if (events.size() < 3 || events.size() != trials.size()
         || events.size() != stress.size()) {
         add_diagnostic(result.diagnostics, DiagnosticMessage::Severity::error,
@@ -215,11 +266,13 @@ ProbitReliabilityResult fit_probit_reliability(
         for (std::size_t row = 0; row < events.size(); ++row) {
             const double eta = std::inner_product(
                 design[row].cbegin(), design[row].cend(), coefficients.cbegin(), 0.0);
-            const double probability = logistic(std::clamp(eta, -700.0, 700.0));
-            const double weight = static_cast<double>(trials[row])
-                * std::max(kProbabilityFloor, probability * (1.0 - probability));
-            const double residual = static_cast<double>(events[row])
-                - static_cast<double>(trials[row]) * probability;
+            const LinkEvaluation fitted = evaluate_link(link, eta);
+            const double n = static_cast<double>(trials[row]);
+            const double weight = scoring_weight(n, fitted);
+            // Score contribution per unit of x: (y − n·p)·(dp/dη) / (p(1 − p)).
+            const double residual =
+                (static_cast<double>(events[row]) - n * fitted.probability)
+                * fitted.density / unit_variance(fitted);
             for (std::size_t first = 0; first < parameter_count; ++first) {
                 score[first] += design[row][first] * residual;
                 for (std::size_t second = 0; second < parameter_count; ++second) {
@@ -259,25 +312,25 @@ ProbitReliabilityResult fit_probit_reliability(
     for (std::size_t row = 0; row < events.size(); ++row) {
         const double eta = std::inner_product(
             design[row].cbegin(), design[row].cend(), coefficients.cbegin(), 0.0);
-        const double probability = logistic(std::clamp(eta, -700.0, 700.0));
-        const double safe_probability = std::clamp(
-            probability, kProbabilityFloor, 1.0 - kProbabilityFloor);
+        const LinkEvaluation fitted = evaluate_link(link, eta);
+        const double probability = fitted.probability;
+        const double safe_probability = std::max(fitted.probability, kProbabilityFloor);
+        const double safe_complement = std::max(fitted.complement, kProbabilityFloor);
         const double n = static_cast<double>(trials[row]);
         const double y = static_cast<double>(events[row]);
-        result.log_likelihood += y * std::log(safe_probability)
-            + (n - y) * std::log1p(-safe_probability);
+        const double row_log_likelihood = y * std::log(safe_probability)
+            + (n - y) * std::log(safe_complement);
+        result.log_likelihood += row_log_likelihood;
         const double saturated = y * std::log(y == 0.0 ? 1.0 : y / n)
             + (n - y) * std::log((n - y) == 0.0 ? 1.0 : (n - y) / n);
-        result.deviance += 2.0 * (saturated - (y * std::log(safe_probability)
-            + (n - y) * std::log1p(-safe_probability)));
+        result.deviance += 2.0 * (saturated - row_log_likelihood);
         const double variance = std::max(
-            kProbabilityFloor, n * safe_probability * (1.0 - safe_probability));
-        const double pearson = (y - n * safe_probability) / std::sqrt(variance);
+            kProbabilityFloor, n * safe_probability * safe_complement);
+        const double pearson = (y - n * probability) / std::sqrt(variance);
         const double proportion = n > 0.0 ? y / n : 0.0;
         result.observations.push_back({
             stress[row], events[row], trials[row], proportion, probability, eta, pearson});
-        const double weight = n * std::max(kProbabilityFloor,
-                                           safe_probability * (1.0 - safe_probability));
+        const double weight = scoring_weight(n, fitted);
         for (std::size_t first = 0; first < parameter_count; ++first) {
             for (std::size_t second = 0; second < parameter_count; ++second) {
                 information[first][second] +=
@@ -317,7 +370,11 @@ ProbitReliabilityResult fit_probit_reliability(
     compute_ld50(result, confidence_level, covariance);
     add_diagnostic(result.diagnostics, DiagnosticMessage::Severity::info,
                    "probit_link",
-                   "本轮使用 logit 链接拟合二项比例；非 Minitab probit golden。");
+                   link == ProbitReliabilityLink::logit
+                       ? "按 logit 链接拟合二项比例；这不是 probit 模型，"
+                         "系数不能与 probit 结果直接比较。数值是公式参考，不是 Minitab 导出。"
+                       : "按 probit 链接（标准正态分布）拟合二项比例，标准误来自期望信息矩阵；"
+                         "数值是公式参考，不是 Minitab 导出。");
     return result;
 }
 

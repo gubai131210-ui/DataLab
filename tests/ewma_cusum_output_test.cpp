@@ -36,11 +36,13 @@ void EwmaCusumOutputTest::ewmaFormulaReferenceLimitsVaryByPoint()
     QCOMPARE(chart.plotted_values.size(), std::size_t{3});
     QVERIFY(std::abs(chart.plotted_values[1] - 10.2) < 1.0e-12);
     QVERIFY(std::abs(chart.plotted_values[2] - 10.16) < 1.0e-12);
-    QVERIFY(chart.point_sigma.size() >= 2);
-    QVERIFY(std::abs(chart.point_sigma[1] - 0.2) < 1.0e-12);
-    QVERIFY(std::abs(chart.point_sigma[2] - 0.2939) < 1.0e-3);
-    QVERIFY(std::abs(chart.lower_control_limit[1] - 9.4) < 1.0e-12);
-    QVERIFY(std::abs(chart.upper_control_limit[1] - 10.6) < 1.0e-12);
+    // σ_i = σ·sqrt(λ/(2−λ)·(1−(1−λ)^(2i)))，i 从 1 起：0.2、0.2561、0.2863。
+    QCOMPARE(chart.point_sigma.size(), std::size_t{3});
+    QVERIFY(std::abs(chart.point_sigma[0] - 0.2) < 1.0e-12);
+    QVERIFY(std::abs(chart.point_sigma[1] - 0.2 * std::sqrt(1.0 + 0.64)) < 1.0e-12);
+    QVERIFY(std::abs(chart.point_sigma[2] - 0.2 * std::sqrt(1.0 + 0.64 + 0.4096)) < 1.0e-12);
+    QVERIFY(std::abs(chart.lower_control_limit[0] - 9.4) < 1.0e-12);
+    QVERIFY(std::abs(chart.upper_control_limit[0] - 10.6) < 1.0e-12);
 }
 
 void EwmaCusumOutputTest::ewmaServiceBuildsPointTableAndFacts()

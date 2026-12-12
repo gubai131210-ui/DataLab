@@ -1,5 +1,7 @@
 #include "domain/statistics/process_capability.h"
 
+#include "domain/statistics/special_functions.h"
+
 #include "domain/quality_diagnostics.h"
 #include "domain/statistics/control_charts.h"
 #include "domain/statistics/descriptive_statistics.h"
@@ -19,6 +21,33 @@
 
 namespace datalab::domain::statistics {
 namespace {
+
+// Z.bench 按规格限外的总不良概率反算：Z.bench = Φ⁻¹(1 − P(<LSL) − P(>USL))。
+// 用对称性写成 −Φ⁻¹(p)，避免 p 很小时 1 − p 丢失精度。
+std::optional<double> z_bench_from_tail_probability(double total_probability)
+{
+    if (!std::isfinite(total_probability) || total_probability >= 1.0) {
+        return std::nullopt;
+    }
+    return -standard_normal_quantile(std::max(total_probability, 1.0e-300));
+}
+
+// Standard normal score z with P(Z < z) = lower_tail, taken from whichever tail is
+// smaller so a far-out specification limit keeps its precision. Returns nullopt when
+// the smaller tail is exactly 0: the score is infinite and must be shown as missing
+// rather than replaced by an arbitrary floor.
+std::optional<double> z_from_tail_probabilities(double lower_tail, double upper_tail)
+{
+    if (!std::isfinite(lower_tail) || !std::isfinite(upper_tail)) {
+        return std::nullopt;
+    }
+    const double smaller_tail = std::min(lower_tail, upper_tail);
+    if (!(smaller_tail > 0.0)) {
+        return std::nullopt;
+    }
+    const double magnitude = -standard_normal_quantile(smaller_tail);
+    return lower_tail <= upper_tail ? -magnitude : magnitude;
+}
 
 // Keep the smaller tail in log units for the benchmark inversion. Direct
 // probabilities lose the upper tail near 1 and underflow around 38 sigma.
@@ -217,6 +246,14 @@ NormalPerformance normal_performance(
 bool finite_limit(const std::optional<double>& value)
 {
     return value.has_value() && std::isfinite(*value);
+}
+
+void add_info(
+    std::vector<DiagnosticMessage>& diagnostics,
+    const std::string& code,
+    const std::string& message)
+{
+    diagnostics.push_back({DiagnosticMessage::Severity::info, code, message});
 }
 
 void fill_observed_ppm(
@@ -525,15 +562,18 @@ ProcessCapabilityResult ProcessCapability::calculate_johnson(
 ProcessCapabilityResult ProcessCapability::calculate_nonnormal(
     const std::vector<double>& observations,
     const SpecificationLimits& specifications,
-    const std::string& distribution)
+    const std::string& distribution,
+    const std::string& method)
 {
+    const bool use_iso = method != "z_score";
     ProcessCapabilityResult result;
     result.capability_method = "non_normal";
     result.nonnormal_distribution = distribution;
+    result.nonnormal_method = use_iso ? "iso" : "z_score";
     result.evidence.method_version = "2";
     result.evidence.assumption_status = "not_verified";
     result.within_sigma_method = "not_applicable";
-    result.overall_sigma_method = distribution + "_z_score";
+    result.overall_sigma_method = distribution + (use_iso ? "_iso_percentile" : "_z_score");
     std::vector<double> valid;
     for (const double value : observations) {
         if (std::isfinite(value)) {
@@ -571,6 +611,16 @@ ProcessCapabilityResult ProcessCapability::calculate_nonnormal(
         result.evidence.not_computed_reason = "non_positive_observation";
         return result;
     }
+    // Weibull / 对数正态只定义在正数上：非正值不参与拟合，N 与观测 PPM 都按参与拟合的观测计。
+    const std::size_t non_positive_count = valid.size() - positive.size();
+    result.sample_size = positive.size();
+    result.evidence.valid_count = positive.size();
+    if (non_positive_count > 0) {
+        add_warning(result.diagnostics, "non_positive_observations_removed",
+                    "有 " + std::to_string(non_positive_count)
+                        + " 个观测不是正数，无法用于 " + distribution
+                        + " 分布拟合，已剔除；N 与观测 PPM 均不含这些观测。");
+    }
     const std::vector<bool> events(positive.size(), true);
     const bool use_lognormal = distribution == "lognormal";
     double weibull_shape = 0.0;
@@ -584,7 +634,7 @@ ProcessCapabilityResult ProcessCapability::calculate_nonnormal(
                                   fitted.diagnostics.cend());
         if (!fitted.identifiable || !fitted.converged) {
             result.evidence.not_computed_reason = "distribution_not_identifiable";
-            fill_observed_ppm(result, valid, specifications);
+            fill_observed_ppm(result, positive, specifications);
             return result;
         }
         lognormal_location = fitted.location;
@@ -601,63 +651,133 @@ ProcessCapabilityResult ProcessCapability::calculate_nonnormal(
                                   fitted.diagnostics.cend());
         if (!fitted.identifiable || !fitted.converged) {
             result.evidence.not_computed_reason = "distribution_not_identifiable";
-            fill_observed_ppm(result, valid, specifications);
+            fill_observed_ppm(result, positive, specifications);
             return result;
         }
         weibull_shape = fitted.shape;
         weibull_scale = fitted.scale;
         result.fitted_shape = weibull_shape;
         result.fitted_scale = weibull_scale;
-        result.mean = fitted.scale * std::tgamma(1.0 + 1.0 / fitted.shape);
-        result.overall_standard_deviation = 0.0;
+        const double first_moment = std::tgamma(1.0 + 1.0 / fitted.shape);
+        const double second_moment = std::tgamma(1.0 + 2.0 / fitted.shape);
+        result.mean = fitted.scale * first_moment;
+        result.overall_standard_deviation = fitted.scale
+            * std::sqrt(std::max(0.0, second_moment - first_moment * first_moment));
     }
 
-    const auto cdf = [&](double x) -> double {
+    // Both tails are evaluated directly and never as 1 − (other tail). For a distant
+    // specification limit the complement rounds to exactly 0 or 1, and the Z values
+    // would then come from whatever floor is applied afterwards instead of the fit.
+    const auto lower_tail = [&](double x) -> double {
         if (!(x > 0.0)) {
             return 0.0;
         }
         if (use_lognormal) {
             return standard_normal_cdf((std::log(x) - lognormal_location) / lognormal_scale);
         }
-        return 1.0 - std::exp(-std::pow(x / weibull_scale, weibull_shape));
+        return -std::expm1(-std::pow(x / weibull_scale, weibull_shape));
     };
-    const auto clamped_quantile = [](double probability) {
-        const double clamped = std::clamp(probability, 1.0e-12, 1.0 - 1.0e-12);
-        return standard_normal_quantile(clamped);
+    const auto upper_tail = [&](double x) -> double {
+        if (!(x > 0.0)) {
+            return 1.0;
+        }
+        if (use_lognormal) {
+            return standard_normal_upper_tail(
+                (std::log(x) - lognormal_location) / lognormal_scale);
+        }
+        return std::exp(-std::pow(x / weibull_scale, weibull_shape));
     };
 
-    if (specifications.lower.has_value() && std::isfinite(*specifications.lower)) {
-        const double probability = cdf(*specifications.lower);
-        result.z_lsl = clamped_quantile(probability);
-        result.ppl = -(*result.z_lsl) / 3.0;
-        result.expected_ppm_overall_below = 1.0e6 * probability;
+    const auto fitted_quantile = [&](double probability) -> double {
+        if (use_lognormal) {
+            return std::exp(
+                lognormal_location + lognormal_scale * standard_normal_quantile(probability));
+        }
+        return weibull_scale * std::pow(-std::log1p(-probability), 1.0 / weibull_shape);
+    };
+
+    const bool has_lower =
+        specifications.lower.has_value() && std::isfinite(*specifications.lower);
+    const bool has_upper =
+        specifications.upper.has_value() && std::isfinite(*specifications.upper);
+    double probability_below = 0.0;
+    double probability_above = 0.0;
+    if (has_lower) {
+        probability_below = lower_tail(*specifications.lower);
+        // 与正态能力 Z.LSL = (μ − LSL)/σ 及 Minitab 口径一致：
+        // 规格下限在过程下方时 Z.LSL = -Φ⁻¹(P(X < LSL)) = Φ⁻¹(P(X > LSL)) > 0。
+        result.z_lsl = z_from_tail_probabilities(
+            upper_tail(*specifications.lower), probability_below);
+        result.expected_ppm_overall_below = 1.0e6 * probability_below;
     }
-    if (specifications.upper.has_value() && std::isfinite(*specifications.upper)) {
-        const double probability = cdf(*specifications.upper);
-        result.z_usl = clamped_quantile(probability);
-        result.ppu = *result.z_usl / 3.0;
-        result.expected_ppm_overall_above = 1.0e6 * (1.0 - probability);
+    if (has_upper) {
+        probability_above = upper_tail(*specifications.upper);
+        result.z_usl = z_from_tail_probabilities(
+            lower_tail(*specifications.upper), probability_above);
+        result.expected_ppm_overall_above = 1.0e6 * probability_above;
+    }
+    if (use_iso) {
+        // ISO 22514 百分位法（Minitab 非正态能力的默认方法）：
+        //   Pp  = (USL − LSL) / (X0.99865 − X0.00135)
+        //   PPL = (X0.5 − LSL) / (X0.5 − X0.00135)
+        //   PPU = (USL − X0.5) / (X0.99865 − X0.5)
+        const double lower_quantile = fitted_quantile(0.00135);
+        const double median = fitted_quantile(0.5);
+        const double upper_quantile = fitted_quantile(0.99865);
+        if (has_lower && median > lower_quantile) {
+            result.ppl = (median - *specifications.lower) / (median - lower_quantile);
+        }
+        if (has_upper && upper_quantile > median) {
+            result.ppu = (*specifications.upper - median) / (upper_quantile - median);
+        }
+        if (has_lower && has_upper && upper_quantile > lower_quantile) {
+            result.pp = (*specifications.upper - *specifications.lower)
+                / (upper_quantile - lower_quantile);
+        }
+    } else {
+        if (result.z_lsl.has_value()) {
+            result.ppl = (*result.z_lsl) / 3.0;
+        }
+        if (result.z_usl.has_value()) {
+            result.ppu = *result.z_usl / 3.0;
+        }
+        if (result.z_lsl.has_value() && result.z_usl.has_value()) {
+            result.pp = (*result.z_usl + *result.z_lsl) / 6.0;
+        }
     }
     if (result.ppl.has_value() && result.ppu.has_value()) {
         result.ppk = std::min(*result.ppl, *result.ppu);
-        result.pp = (*result.z_usl - *result.z_lsl) / 6.0;
     } else {
         result.ppk = result.ppl.has_value() ? result.ppl : result.ppu;
     }
-    if (result.z_lsl.has_value() && result.z_usl.has_value()) {
-        result.z_bench = std::min(*result.z_lsl, *result.z_usl);
-    } else {
-        result.z_bench = result.z_lsl.has_value() ? result.z_lsl : result.z_usl;
+    // A total out-of-spec probability of exactly 0 means the benchmark Z is infinite;
+    // it stays missing instead of being reported as the value of a numerical floor.
+    const double probability_outside = probability_below + probability_above;
+    if (probability_outside > 0.0) {
+        result.z_bench = z_bench_from_tail_probability(probability_outside);
+    }
+    const bool z_not_finite = (has_lower && !result.z_lsl.has_value())
+        || (has_upper && !result.z_usl.has_value())
+        || !result.z_bench.has_value();
+    if (z_not_finite) {
+        add_info(result.diagnostics, "nonnormal_z_not_finite",
+                 "有规格限落在拟合分布的取值范围之外，或对应的尾概率小到无法用数值表示；"
+                 "相应的 Z 值为无穷大，按缺失显示。");
     }
     result.expected_ppm_overall_total =
         result.expected_ppm_overall_below.value_or(0.0)
         + result.expected_ppm_overall_above.value_or(0.0);
-    fill_observed_ppm(result, valid, specifications);
-    add_warning(result.diagnostics, "nonnormal_z_score_formula_reference",
-                "非正态能力使用拟合分布 CDF 的 Z-score 法计算 Pp/Ppk；"
-                "不报告 Cp/Cpk。数值是公式参考，不是 Minitab 导出。");
-    add_warning(result.diagnostics, "assumption_not_verified",
-                "能力指标未验证过程稳定性；数值仅供调查，不能单独作为过程合格结论。");
+    fill_observed_ppm(result, positive, specifications);
+    // 两条说明的文字都登记在报告文案目录里（英文报告靠它翻译），改文字时要同步改目录。
+    if (use_iso) {
+        add_info(result.diagnostics, "nonnormal_method_note",
+                 "非正态能力按 ISO 百分位法计算：用拟合分布的 0.135%、50%、99.865% 分位数"
+                 "代替正态分布的 ±3σ；只报告整体指数 Pp/Ppk，不报告 Cp/Cpk。");
+    } else {
+        add_info(result.diagnostics, "nonnormal_z_score_formula_reference",
+                 "非正态能力使用拟合分布 CDF 的 Z-score 法计算 Pp/Ppk；"
+                 "不报告 Cp/Cpk。数值是公式参考，不是 Minitab 导出。");
+    }
     return result;
 }
 
@@ -723,6 +843,11 @@ double combined_degrees_of_freedom(
 }
 
 }  // namespace
+
+double between_within_degrees_of_freedom(const std::vector<std::vector<double>>& subgroups)
+{
+    return combined_degrees_of_freedom(subgroups, detail::group_locations(subgroups));
+}
 
 ProcessCapabilityResult ProcessCapability::calculate_between_within(
     const std::vector<double>& observations,
@@ -831,53 +956,11 @@ ProcessCapabilityResult ProcessCapability::calculate_between_within(
 
 namespace {
 
-// Lower series and upper continued fraction (DLMF 8.9). Evaluate the
-// requested small tail directly rather than subtracting it from one.
 double chi_square_tail(double value, double df, bool upper)
 {
-    const double a = df / 2.0;
-    const double x = value / 2.0;
-    if (x == 0.0) {
-        return upper ? 1.0 : 0.0;
-    }
-    const double scale = std::exp(a * std::log(x) - x - std::lgamma(a));
-    constexpr int limit = 20000;
-    constexpr double tolerance = 2.0e-15;
-    if (x < a + 1.0) {
-        double term = 1.0 / a;
-        double total = term;
-        for (int k = 1; k <= limit; ++k) {
-            term *= x / (a + k);
-            total += term;
-            if (term <= tolerance * total) {
-                const double p = std::clamp(scale * total, 0.0, 1.0);
-                return upper ? 1.0 - p : p;
-            }
-        }
-    } else {
-        const auto nonzero = [](double v) {
-            return std::abs(v) < 1.0e-300 ? std::copysign(1.0e-300, v) : v;
-        };
-        double b = x - a + 1.0;
-        double c = 1.0e300;
-        double d = 1.0 / b;
-        double fraction = d;
-        for (int k = 1; k <= limit; ++k) {
-            const double coefficient = k * (a - k);
-            b += 2.0;
-            d = 1.0 / nonzero(b + coefficient * d);
-            c = nonzero(b + coefficient / c);
-            const double multiplier = c * d;
-            fraction *= multiplier;
-            if (std::abs(multiplier - 1.0) <= tolerance) {
-                const double q = std::clamp(scale * fraction, 0.0, 1.0);
-                return upper ? q : 1.0 - q;
-            }
-        }
-    }
-    return std::numeric_limits<double>::quiet_NaN();
+    return upper ? upper_regularized_gamma(df / 2.0, value / 2.0)
+                 : lower_regularized_gamma(df / 2.0, value / 2.0);
 }
-
 
 double chi_square_quantile_local(double tail, double df, bool upper)
 {
@@ -960,6 +1043,58 @@ void assign_bissell_interval(
 }
 
 }  // namespace
+
+double capability_within_degrees_of_freedom(
+    WithinSigmaEstimator estimator,
+    std::size_t sample_count,
+    std::size_t observation_count,
+    int moving_range_length)
+{
+    if (sample_count == 0) {
+        return 0.0;
+    }
+    const double k = static_cast<double>(sample_count);
+    double nu = 0.0;
+    if (estimator == WithinSigmaEstimator::moving_range) {
+        nu = k - static_cast<double>(std::max(2, moving_range_length)) + 1.0;
+    } else if (estimator == WithinSigmaEstimator::mssd) {
+        nu = k - 1.0;
+    } else {
+        if (observation_count <= sample_count) {
+            return 0.0;
+        }
+        // k·(n̄ − 1) 与 Σ(nᵢ − 1) 相等。
+        const double pooled = static_cast<double>(observation_count - sample_count);
+        if (estimator == WithinSigmaEstimator::pooled_standard_deviation) {
+            nu = pooled;
+        } else if (estimator == WithinSigmaEstimator::average_range) {
+            nu = 0.9 * pooled;
+        } else {
+            // 文档的表按整数 n 给出；子组大小不等时 n̄ 可能不是整数，这里四舍五入后查表。
+            const double average_size = std::round(static_cast<double>(observation_count) / k);
+            double factor = 1.0;
+            if (average_size <= 2.0) {
+                factor = 0.88;
+            } else if (average_size <= 3.0) {
+                factor = 0.92;
+            } else if (average_size <= 4.0) {
+                factor = 0.94;
+            } else if (average_size <= 5.0) {
+                factor = 0.95;
+            } else if (average_size <= 7.0) {
+                factor = 0.96;
+            } else if (average_size <= 9.0) {
+                factor = 0.97;
+            } else if (average_size <= 17.0) {
+                factor = 0.98;
+            } else if (average_size <= 64.0) {
+                factor = 0.99;
+            }
+            nu = factor * pooled;
+        }
+    }
+    return nu > 0.0 ? nu : 0.0;
+}
 
 void fill_capability_index_intervals(
     ProcessCapabilityResult& result, double confidence_level)
@@ -1173,10 +1308,35 @@ void apply_capability_bimodality_screen(
                 "Hartigan dip 与二维高斯混合另有门禁筛查；合格判定保持关闭。");
 }
 
+namespace {
+
+// Hartigan dip（199 次蒙特卡洛）与高斯混合 EM 的耗时随样本量增长；
+// 超过该样本量时跳过这两项附加筛查，保证能力分析本身及时返回。
+constexpr std::size_t kMaxScreenSampleSize = 20000;
+
+bool screen_skipped_for_large_sample(
+    ProcessCapabilityResult& result,
+    const std::vector<double>& observations,
+    const std::string& screen_name)
+{
+    if (observations.size() <= kMaxScreenSampleSize) {
+        return false;
+    }
+    add_info(result.diagnostics, "capability_screen_skipped_large_n",
+             "样本量超过 " + std::to_string(kMaxScreenSampleSize) + "，为保证响应速度已跳过"
+                 + screen_name + "；能力指数不受影响。");
+    return true;
+}
+
+}  // namespace
+
 void apply_capability_hartigan_dip_screen(
     ProcessCapabilityResult& result,
     const std::vector<double>& observations)
 {
+    if (screen_skipped_for_large_sample(result, observations, "Hartigan dip 单峰筛查")) {
+        return;
+    }
     const HartiganDipResult dip = compute_hartigan_dip(observations, 199, 20260821ull);
     result.hartigan_dip_status = dip.status;
     result.hartigan_dip_statistic = dip.dip;
@@ -1216,6 +1376,9 @@ void apply_capability_mixture_screen(
     ProcessCapabilityResult& result,
     const std::vector<double>& observations)
 {
+    if (screen_skipped_for_large_sample(result, observations, "高斯混合筛查")) {
+        return;
+    }
     const GaussianMixtureSearchResult mix = fit_gaussian_mixture_search(observations, 4);
     result.mixture_status = mix.status;
     result.mixture_k_selected = mix.k_selected;

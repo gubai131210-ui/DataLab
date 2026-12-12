@@ -34,19 +34,83 @@ std::string to_upper(std::string value)
     return value;
 }
 
-bool is_excluded(const std::vector<std::size_t>& excluded_rows, std::size_t row)
+// 把排除行列表展开成按行号索引的位图，逐行查询是 O(1)；
+// 直接在列表里线性查找时，大表 + 大量排除行会退化成 O(行数 × 排除数)。
+std::vector<bool> excluded_row_mask(
+    const std::vector<std::size_t>& excluded_rows, std::size_t row_count)
 {
-    return std::find(excluded_rows.begin(), excluded_rows.end(), row) != excluded_rows.end();
+    std::vector<bool> mask(row_count, false);
+    for (const std::size_t row : excluded_rows) {
+        if (row < row_count) {
+            mask[row] = true;
+        }
+    }
+    return mask;
 }
 
-bool looks_like_time(const std::string& value)
+// 一列中至少这么大比例的有效单元格能按某类型解析，才把整列判为该类型；
+// 其余单元格在数值列中标为无效。低于该比例的混合列按类别列处理。
+constexpr double kColumnTypeMajorityShare = 0.9;
+
+// 时间戳文本必须以“四位年份 + 分隔符”开头；先做这个廉价检查，避免对每个单元格跑正则。
+bool has_timestamp_prefix(const std::string& trimmed)
 {
-    const std::string trimmed = trim_copy(value);
-    return trimmed.find('-') != std::string::npos
-        || trimmed.find('/') != std::string::npos
-        || trimmed.find(':') != std::string::npos
-        || trimmed.find('T') != std::string::npos
-        || trimmed.find('t') != std::string::npos;
+    constexpr std::size_t kShortestTimestamp = 8;  // 例如 2026-1-5
+    if (trimmed.size() < kShortestTimestamp) {
+        return false;
+    }
+    for (std::size_t index = 0; index < 4; ++index) {
+        if (std::isdigit(static_cast<unsigned char>(trimmed[index])) == 0) {
+            return false;
+        }
+    }
+    return trimmed[4] == '-' || trimmed[4] == '/';
+}
+
+bool is_time_cell(const std::string& value)
+{
+    if (!has_timestamp_prefix(trim_copy(value))) {
+        return false;
+    }
+    double epoch_seconds = 0.0;
+    std::string original_text;
+    return parse_time_cell_to_epoch(value, epoch_seconds, original_text);
+}
+
+bool reaches_majority(std::size_t matching_count, std::size_t valid_count)
+{
+    return valid_count > 0
+        && static_cast<double>(matching_count)
+            >= kColumnTypeMajorityShare * static_cast<double>(valid_count);
+}
+
+ColumnType infer_column_type(const DataTable& table, std::size_t column)
+{
+    std::size_t valid_count = 0;
+    std::size_t numeric_count = 0;
+    std::size_t time_count = 0;
+    for (const auto& row : table.rows) {
+        if (column >= row.size() || is_missing_cell(row[column])) {
+            continue;
+        }
+        ++valid_count;
+        double numeric_value = 0.0;
+        if (parse_finite_number(row[column], numeric_value)) {
+            ++numeric_count;
+        } else if (is_time_cell(row[column])) {
+            ++time_count;
+        }
+    }
+    if (valid_count == 0) {
+        return ColumnType::unknown;
+    }
+    if (reaches_majority(numeric_count, valid_count)) {
+        return ColumnType::numeric;
+    }
+    if (reaches_majority(time_count, valid_count)) {
+        return ColumnType::time;
+    }
+    return ColumnType::categorical;
 }
 
 }  // namespace
@@ -146,7 +210,7 @@ bool is_missing_cell(const std::string& cell)
 
 bool cell_looks_like_time(const std::string& value)
 {
-    return looks_like_time(value);
+    return is_time_cell(value);
 }
 
 void populate_data_table_contract(DataTable& table)
@@ -202,30 +266,7 @@ void refresh_data_table_contract(
         if (column >= table.columns.size()) {
             continue;
         }
-        table.column_types[column] = ColumnType::unknown;
-        bool has_valid = false;
-        bool has_numeric = false;
-        bool all_numeric = true;
-        bool all_time_like = true;
-        for (std::size_t row = 0; row < table.rows.size(); ++row) {
-            if (column >= table.rows[row].size()
-                || is_missing_cell(table.rows[row][column])) {
-                continue;
-            }
-            double numeric_value = 0.0;
-            const bool numeric = parse_finite_number(table.rows[row][column], numeric_value);
-            has_valid = true;
-            has_numeric = has_numeric || numeric;
-            all_numeric = all_numeric && numeric;
-            all_time_like = all_time_like && looks_like_time(table.rows[row][column]);
-        }
-        if (has_valid && (all_numeric || (has_numeric && !all_time_like))) {
-            table.column_types[column] = ColumnType::numeric;
-        } else if (has_valid && all_time_like) {
-            table.column_types[column] = ColumnType::time;
-        } else if (has_valid) {
-            table.column_types[column] = ColumnType::categorical;
-        }
+        table.column_types[column] = infer_column_type(table, column);
         for (std::size_t row = 0; row < table.rows.size(); ++row) {
             if (column >= table.rows[row].size()
                 || is_missing_cell(table.rows[row][column])) {
@@ -289,8 +330,9 @@ ExtractedNumericColumn extract_numeric_column(
         return extracted;
     }
     extracted.name = table.columns[column_index];
+    const std::vector<bool> excluded = excluded_row_mask(excluded_rows, table.rows.size());
     for (std::size_t row_index = 0; row_index < table.rows.size(); ++row_index) {
-        if (is_excluded(excluded_rows, row_index)) {
+        if (excluded[row_index]) {
             ++extracted.excluded_count;
             continue;
         }

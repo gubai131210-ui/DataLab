@@ -158,7 +158,7 @@ std::vector<AnalysisRuleSpec> msa_rule_catalog()
     return {
         {"design_balance", "设计平衡", "零件×操作员单元重复次数必须一致。"},
         {"negative_variance", "负方差分量", "保留截断前后方差分量，截断后用于 %Contribution。"},
-        {"interaction_model", "交互项模型", "报告 Part×Operator 显著性，不自动缩减模型。"},
+        {"interaction_model", "交互项模型", "报告交互项 P 值与方差分量所用模型。自动模式仅在 P > 0.25 时合并。"},
         {"ndc_investigation", "ndc 调查", "ndc = truncate(1.41×PartStDev/GageStDev)，<5 只作调查提示。"},
         {"percent_metrics", "百分比口径", "%Contribution 与 %Study Var 不可混用。"},
         {"invalid_tolerance", "无效容差", "无有效公差时不计算 %Tolerance。"},
@@ -327,8 +327,10 @@ MsaFacts type1_facts_from(const MsaType1Result& result)
     MsaFacts facts;
     facts.p_value = result.inference_available
         ? std::optional<double>(result.p_value) : std::nullopt;
-    facts.cgk = result.cgk;
-    facts.tolerance_percent = result.percent_tolerance;
+    facts.cgk = result.capability_available
+        ? std::optional<double>(result.cgk) : std::nullopt;
+    facts.tolerance_percent = result.percent_tolerance_available
+        ? std::optional<double>(result.percent_tolerance) : std::nullopt;
     facts.rules = result.rules;
     facts.assumption_status = result.inference_available
         ? "not_verified" : "not_computed";

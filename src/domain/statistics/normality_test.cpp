@@ -14,8 +14,8 @@ namespace {
 
 double normal_cdf(double value, double mean, double standard_deviation)
 {
-    return 0.5 * (1.0 + std::erf(
-        (value - mean) / (standard_deviation * std::sqrt(2.0))));
+    return 0.5 * std::erfc(
+        -(value - mean) / (standard_deviation * std::sqrt(2.0)));
 }
 
 void note(NormalityTestResult& result, const char* code, const char* message)
@@ -100,10 +100,12 @@ void compute_ryan_joiner(NormalityTestResult& result, std::vector<double> ordere
     const double c01 = ryan_joiner_critical(n, 0.01);
     if (rp > c10) {
         result.p_value = 0.10;
+        result.p_value_bound = "greater";
         note(result, "ryan_joiner_p_gt_0_10",
              "Ryan–Joiner：R 高于 α=0.10 临界，报告 p>0.10（存储 0.10）。");
     } else if (rp <= c01) {
         result.p_value = 0.01;
+        result.p_value_bound = "less";
         note(result, "ryan_joiner_p_lt_0_01",
              "Ryan–Joiner：R 不高于 α=0.01 临界，报告 p<0.01（存储 0.01）。");
     } else if (rp > c05) {

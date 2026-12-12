@@ -35,6 +35,28 @@ AcceptanceSamplingResult acceptance_sampling_binomial(
     std::optional<double> rql = std::nullopt,
     std::optional<std::size_t> lot_size = std::nullopt);
 
+struct AcceptancePlanDesign {
+    bool found = false;
+    std::size_t sample_size = 0;
+    std::size_t acceptance_number = 0;
+    double aql = 0.0;
+    double rql = 0.0;
+    double alpha = 0.05;
+    double beta = 0.10;
+    double pa_at_aql = 0.0;
+    double pa_at_rql = 0.0;
+    std::vector<DiagnosticMessage> diagnostics;
+};
+
+// 二项模型下 n 最小的一次抽样方案：Pa(AQL) ≥ 1 − α 且 Pa(RQL) ≤ β。
+// n 超过 max_sample_size 仍找不到时 found = false。
+AcceptancePlanDesign design_acceptance_plan_binomial(
+    double aql,
+    double rql,
+    double alpha = 0.05,
+    double beta = 0.10,
+    std::size_t max_sample_size = 200000);
+
 struct AnomGroup {
     std::string label;
     std::size_t n = 0;
@@ -57,6 +79,39 @@ struct AnomResult {
 // One-way normal ANOM: response groups (already split). Equal-n preferred.
 AnomResult analysis_of_means(
     const std::vector<std::vector<double>>& groups,
+    const std::vector<std::string>& labels = {},
+    double alpha = 0.05);
+
+struct AnomAttributeGroup {
+    std::string label;
+    std::size_t n = 0;
+    double value = 0.0;
+    bool outside_limits = false;
+};
+
+struct AnomAttributeResult {
+    std::string distribution;
+    std::vector<AnomAttributeGroup> groups;
+    double center = 0.0;
+    double scale = 0.0;
+    double udl = 0.0;
+    double ldl = 0.0;
+    double alpha = 0.05;
+    std::size_t equal_sample_size = 0;
+    std::string decision_limit_method = "minitab_normal_approx";
+    std::vector<DiagnosticMessage> diagnostics;
+};
+
+// Binomial ANOM (equal n): proportions p_i, common sample size n per group.
+AnomAttributeResult anom_attribute_binomial(
+    const std::vector<double>& proportions,
+    const std::vector<std::size_t>& sample_sizes,
+    const std::vector<std::string>& labels = {},
+    double alpha = 0.05);
+
+// Poisson ANOM: one count (or mean count) per group.
+AnomAttributeResult anom_attribute_poisson(
+    const std::vector<double>& counts,
     const std::vector<std::string>& labels = {},
     double alpha = 0.05);
 

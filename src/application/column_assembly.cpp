@@ -1,20 +1,62 @@
 #include "application/column_assembly.h"
 
 #include <map>
+#include <utility>
 
 namespace datalab::application {
 
-std::optional<SubgroupInput> build_strict_subgroups(
+RowAlignedSubgroups build_row_aligned_subgroups(
+    const domain::ExtractedNumericColumn& extracted,
+    std::size_t subgroup_size)
+{
+    RowAlignedSubgroups result;
+    result.nominal_size = subgroup_size;
+    if (subgroup_size == 0) {
+        return result;
+    }
+    std::size_t current_position = 0;
+    for (std::size_t index = 0; index < extracted.values.size(); ++index) {
+        const std::size_t row = extracted.source_rows[index];
+        const std::size_t position = row / subgroup_size;
+        if (result.values.empty() || position != current_position) {
+            current_position = position;
+            result.values.emplace_back();
+            result.source_rows.emplace_back();
+            result.labels.push_back(std::to_string(position + 1));
+        }
+        result.values.back().push_back(extracted.values[index]);
+        result.source_rows.back().push_back(row);
+    }
+    for (const auto& subgroup : result.values) {
+        if (subgroup.size() < subgroup_size) {
+            ++result.incomplete_count;
+        }
+    }
+    return result;
+}
+
+namespace {
+
+std::string incomplete_subgroup_error(
+    const RowAlignedSubgroups& subgroups, std::size_t index)
+{
+    const std::size_t size = subgroups.nominal_size;
+    const std::size_t first_row = (subgroups.source_rows[index].front() / size) * size;
+    return "子组 " + subgroups.labels[index] + "（原始行 " + std::to_string(first_row + 1)
+        + "–" + std::to_string(first_row + size) + "）只有 "
+        + std::to_string(subgroups.values[index].size()) + " 个有效观测，少于子组大小 "
+        + std::to_string(size)
+        + "：该子组内有缺失、非数值或被排除的单元格。子组按原始行位置划分，"
+          "不会用后面的行补位；请补齐数据，或把该子组的行全部排除。";
+}
+
+std::optional<SubgroupInput> build_subgroups_impl(
     const domain::DataTable& table,
     const domain::ExtractedNumericColumn& extracted,
     const domain::AnalysisConfiguration& configuration,
+    bool require_equal_sizes,
     std::string& error)
 {
-    if (extracted.missing_count > 0) {
-        error = "子组控制图要求测量列没有缺失或非法值；请先处理第 "
-            + std::to_string(extracted.missing_count) + " 个无效单元格。";
-        return std::nullopt;
-    }
     SubgroupInput result;
     if (configuration.selection.subgroup_column.has_value()) {
         const std::vector<std::string> labels = domain::extract_text_column(
@@ -43,24 +85,25 @@ std::optional<SubgroupInput> build_strict_subgroups(
             error = "子组大小必须至少为 2。";
             return std::nullopt;
         }
-        const std::size_t size = static_cast<std::size_t>(configured_size);
-        if (extracted.values.size() % size != 0) {
-            error = "测量值数量不能被子组大小整除，存在不完整尾部子组。";
-            return std::nullopt;
+        RowAlignedSubgroups aligned = build_row_aligned_subgroups(
+            extracted, static_cast<std::size_t>(configured_size));
+        for (std::size_t index = 0; require_equal_sizes && index < aligned.values.size(); ++index) {
+            if (aligned.values[index].size() != aligned.nominal_size) {
+                error = incomplete_subgroup_error(aligned, index);
+                return std::nullopt;
+            }
         }
-        for (std::size_t offset = 0; offset < extracted.values.size(); offset += size) {
-            result.values.emplace_back(
-                extracted.values.begin() + static_cast<std::ptrdiff_t>(offset),
-                extracted.values.begin() + static_cast<std::ptrdiff_t>(offset + size));
-            result.source_rows.emplace_back(
-                extracted.source_rows.begin() + static_cast<std::ptrdiff_t>(offset),
-                extracted.source_rows.begin() + static_cast<std::ptrdiff_t>(offset + size));
-            result.labels.push_back(std::to_string(result.values.size()));
-        }
+        result.incomplete_count = aligned.incomplete_count;
+        result.values = std::move(aligned.values);
+        result.source_rows = std::move(aligned.source_rows);
+        result.labels = std::move(aligned.labels);
     }
     if (result.values.empty()) {
         error = "无法构造有效子组。";
         return std::nullopt;
+    }
+    if (!require_equal_sizes) {
+        return result;
     }
     const std::size_t expected_size = result.values.front().size();
     for (const auto& subgroup : result.values) {
@@ -70,6 +113,26 @@ std::optional<SubgroupInput> build_strict_subgroups(
         }
     }
     return result;
+}
+
+}  // namespace
+
+std::optional<SubgroupInput> build_strict_subgroups(
+    const domain::DataTable& table,
+    const domain::ExtractedNumericColumn& extracted,
+    const domain::AnalysisConfiguration& configuration,
+    std::string& error)
+{
+    return build_subgroups_impl(table, extracted, configuration, true, error);
+}
+
+std::optional<SubgroupInput> build_unequal_subgroups(
+    const domain::DataTable& table,
+    const domain::ExtractedNumericColumn& extracted,
+    const domain::AnalysisConfiguration& configuration,
+    std::string& error)
+{
+    return build_subgroups_impl(table, extracted, configuration, false, error);
 }
 
 std::size_t first_variable(const domain::AnalysisConfiguration& configuration)

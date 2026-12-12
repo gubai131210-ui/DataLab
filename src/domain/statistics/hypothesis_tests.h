@@ -123,6 +123,8 @@ AnovaResult one_way_anova(
     const std::vector<std::string>& labels = {});
 
 double student_t_cdf(double value, double degrees_of_freedom);
+// 右尾概率 P(T > value)。利用对称性直接算小尾，value 很大时不会因 1 - cdf 而变成 0。
+double student_t_upper_tail(double value, double degrees_of_freedom);
 double student_t_quantile(double probability, double degrees_of_freedom);
 double f_right_tail(double value, double numerator_df, double denominator_df);
 

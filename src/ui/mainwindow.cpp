@@ -78,7 +78,9 @@
 #include "ui/chi_square_mosaic_link_dialog.h"
 #include "ui/response_optimization_dialog.h"
 #include "ui/database_import_wizard.h"
+#ifndef DATALAB_ANALYTICS_ONLY
 #include "ui/mes_tool_dialog.h"
+#endif
 #include "ui/usage_permission_dialog.h"
 #include "infrastructure/license/license_store.h"
 #include "infrastructure/license/machine_identity.h"
@@ -89,6 +91,7 @@
 #include <QAction>
 #include <QAbstractItemDelegate>
 #include <QApplication>
+#include <QCloseEvent>
 #include <QScopedValueRollback>
 #include <QClipboard>
 #include <QComboBox>
@@ -294,6 +297,12 @@ private:
 
 }  // namespace
 
+static bool is_interactive_platform()
+{
+    return QApplication::platformName() != QStringLiteral("offscreen")
+        && QApplication::platformName() != QStringLiteral("minimal");
+}
+
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent),
       license_service_(datalab::application::license::LicenseService(
@@ -344,6 +353,14 @@ MainWindow::MainWindow(QWidget *parent)
         "QLabel#pane_subtitle { color: #71858d; font-size: 11px; }"));
     commands_ = new CommandRegistry(this);
     undo_stack_ = new QUndoStack(this);
+    // 每条撤销命令都保存整表快照，不设上限时内存随编辑次数无限增长。
+    undo_stack_->setUndoLimit(50);
+    connect(undo_stack_, &QUndoStack::indexChanged, this, [this] {
+        // clear() 也会触发 indexChanged；只有栈里确实有命令时才算用户做了修改。
+        if (undo_stack_->count() > 0) {
+            set_project_modified(true);
+        }
+    });
     create_commands();
     create_layout();
     apply_license_gate();
@@ -393,8 +410,10 @@ void MainWindow::create_commands()
     connect_action(QStringLiteral("import"), datalab::ui::ui_tr("导入数据"), &MainWindow::import_data);
     connect_action(QStringLiteral("import_database"), datalab::ui::ui_tr("数据库导入…"),
                    &MainWindow::import_database);
+#ifndef DATALAB_ANALYTICS_ONLY
     connect_action(QStringLiteral("open_mes_tools"), datalab::ui::ui_tr("MES 工具"),
                    &MainWindow::open_mes_tools);
+#endif
     QAction* copy_action = commands_->add(QStringLiteral("copy"), datalab::ui::ui_tr("复制"));
     copy_action->setShortcut(QKeySequence::Copy);
     copy_action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
@@ -525,8 +544,10 @@ void MainWindow::create_commands()
         stats_menu->insertSeparator(anchor);
     }
 
+#ifndef DATALAB_ANALYTICS_ONLY
     mes_tools_action_ = menuBar()->addAction(datalab::ui::ui_tr("MES 工具"));
     connect(mes_tools_action_, &QAction::triggered, this, &MainWindow::open_mes_tools);
+#endif
 
     menuBar()->addMenu(datalab::ui::ui_tr("查看"));
 
@@ -892,9 +913,13 @@ void MainWindow::create_layout()
     connect(output_workspace_, &OutputWorkspace::page_title_changed, this,
             [this](const QString& id, const QString& title) {
                 navigator_->rename_analysis(id, title);
+                set_project_modified(true);
             });
     connect(output_workspace_, &OutputWorkspace::page_closed,
             navigator_, &ProjectNavigator::remove_analysis);
+    connect(output_workspace_, &OutputWorkspace::page_closed, this, [this] {
+        set_project_modified(true);
+    });
     connect(output_workspace_, &OutputWorkspace::pages_changed,
             this, &MainWindow::refresh_context_dock);
 
@@ -1365,13 +1390,27 @@ void MainWindow::paste_clipboard()
     }
 }
 
+bool MainWindow::project_change_blocked()
+{
+    if (import_in_progress_) {
+        statusBar()->showMessage(QStringLiteral("后台任务尚未结束。请稍后再切换或关闭项目。"));
+        return true;
+    }
+    return false;
+}
+
 void MainWindow::new_project()
 {
+    if (project_change_blocked()) {
+        return;
+    }
     if (!confirm_discard_output()) {
         return;
     }
     table_ = {};
     worksheet_registry_.clear();
+    worksheet_cleaning_.clear();
+    set_project_modified(false);
     cleaning_operations_.clear();
     undo_stack_->clear();
     worksheet_model_->set_table(table_);
@@ -1389,18 +1428,37 @@ void MainWindow::new_project()
 
 void MainWindow::open_project()
 {
+    if (project_change_blocked()) {
+        return;
+    }
     const QString file_path = QFileDialog::getOpenFileName(
         this, QStringLiteral("打开 DataLab 项目"), QString(),
         QStringLiteral("DataLab 项目 (*.dlab)"));
     if (file_path.isEmpty()) {
         return;
     }
+    if (is_interactive_platform() && !confirm_save_before_close()) {
+        return;
+    }
     QString error_message;
     std::vector<datalab::domain::OutputPage> pages;
+    std::vector<datalab::infrastructure::ProjectWorksheet> other_worksheets;
     datalab::infrastructure::ProjectRepository repository;
-    if (!repository.load(file_path, &table_, &cleaning_operations_, &pages, &error_message)) {
+    if (!repository.load(file_path, &table_, &cleaning_operations_, &pages,
+                         &other_worksheets, &error_message)) {
         QMessageBox::critical(this, QStringLiteral("打开失败"), error_message);
         return;
+    }
+    // 上一个项目的工作表不能留在注册表里，否则会混进这个项目并被一起保存。
+    worksheet_registry_.clear();
+    worksheet_cleaning_.clear();
+    for (const auto& worksheet : other_worksheets) {
+        worksheet_registry_.import_new(worksheet.table.name, worksheet.table);
+        worksheet_cleaning_[worksheet.table.name] = worksheet.operations;
+    }
+    if (!table_.name.empty()) {
+        // 最后登记当前工作表，让它成为注册表里的活动工作表。
+        worksheet_registry_.import_new(table_.name, table_);
     }
     display_table();
     undo_stack_->clear();
@@ -1411,12 +1469,16 @@ void MainWindow::open_project()
     if (!table_.name.empty()) {
         navigator_->add_worksheet(QString::fromStdString(table_.name));
     }
+    for (const auto& worksheet : other_worksheets) {
+        navigator_->add_worksheet(QString::fromStdString(worksheet.table.name));
+    }
     for (const auto& page : pages) {
         output_workspace_->add_page(page);
         navigator_->add_analysis(QString::fromStdString(page.id), QString::fromStdString(page.title));
     }
     workspace_mode_->setCurrentIndex(pages.empty() ? 0 : 1);
     refresh_context_dock();
+    set_project_modified(false);
     statusBar()->showMessage(QStringLiteral("项目已打开。"));
 }
 
@@ -1450,6 +1512,9 @@ void MainWindow::open_command_wizard()
 
 void MainWindow::import_database()
 {
+    if (project_change_blocked()) {
+        return;
+    }
     datalab::ui::DatabaseImportWizard wizard(this);
     if (wizard.exec() != QDialog::Accepted) {
         return;
@@ -1473,8 +1538,13 @@ void MainWindow::import_database()
         QStringLiteral("已从数据库导入 %1 行：%2。")
             .arg(static_cast<qulonglong>(table_.rows.size()))
             .arg(QString::fromStdString(table_.name)));
+    worksheet_registry_.clear();
+    worksheet_cleaning_.clear();
+    worksheet_registry_.import_new(table_.name.empty() ? "工作表1" : table_.name, table_);
+    set_project_modified(true);
 }
 
+#ifndef DATALAB_ANALYTICS_ONLY
 void MainWindow::open_mes_tools()
 {
     if (license_restricted_) {
@@ -1510,6 +1580,7 @@ void MainWindow::open_mes_tools()
             .arg(static_cast<qulonglong>(table_.rows.size()))
             .arg(QString::fromStdString(table_.name)));
 }
+#endif
 
 void MainWindow::save_current_worksheet_to_registry()
 {
@@ -1524,18 +1595,44 @@ void MainWindow::activate_worksheet(const QString& name)
     if (name.isEmpty() || worksheet_model_ == nullptr) {
         return;
     }
+    const std::string previous_name = worksheet_model_->table().name;
     const auto activated = worksheet_registry_.activate(
         name.toStdString(), worksheet_model_->table());
     if (!activated.has_value()) {
         return;
     }
+    // 行排除 / 隐藏记录的是行号，只对它所属的工作表有意义：随工作表一起换出、换入。
+    if (previous_name != name.toStdString()) {
+        worksheet_cleaning_[previous_name] = cleaning_operations_;
+        const auto stored = worksheet_cleaning_.find(name.toStdString());
+        cleaning_operations_ = stored == worksheet_cleaning_.end()
+            ? std::vector<datalab::domain::CleaningOperation>{} : stored->second;
+    }
     table_ = *activated;
+    // 撤销命令保存的是上一张工作表的快照，切换后继续撤销会把它写进当前表。
+    undo_stack_->clear();
     display_table();
     statusBar()->showMessage(QStringLiteral("已切换到工作表：%1").arg(name));
 }
 
+static std::string available_worksheet_name(
+    const datalab::application::learning::WorksheetRegistry& registry, std::string name)
+{
+    if (name.empty()) {
+        name = "工作表1";
+    }
+    const auto base = name;
+    for (int i = 2; registry.worksheets().count(name); ++i) {
+        name = base + " (" + std::to_string(i) + ")";
+    }
+    return name;
+}
+
 void MainWindow::import_learning_dataset(const QString& dataset_id, const QString& worksheet_name)
 {
+    if (project_change_blocked()) {
+        return;
+    }
     if (license_restricted_) {
         open_usage_permission();
         return;
@@ -1549,33 +1646,23 @@ void MainWindow::import_learning_dataset(const QString& dataset_id, const QStrin
         return;
     }
 
+    save_current_worksheet_to_registry();
     if (worksheet_model_ != nullptr) {
-        worksheet_registry_.save_current(worksheet_model_->table());
+        worksheet_cleaning_[worksheet_model_->table().name] = cleaning_operations_;
     }
-
-    datalab::domain::DataTable table = *imported;
-    worksheet_registry_.import_new(worksheet_name.toStdString(), std::move(table));
-    table_ = worksheet_registry_.worksheets().at(worksheet_name.toStdString());
+    const auto name = available_worksheet_name(worksheet_registry_, worksheet_name.toStdString());
+    worksheet_registry_.import_new(name, *imported);
+    table_ = worksheet_registry_.worksheets().at(name);
+    cleaning_operations_.clear();
+    undo_stack_->clear();
     display_table();
-
-    bool worksheet_exists = false;
-    QTreeWidgetItemIterator iterator(navigator_);
-    while (*iterator != nullptr) {
-        QTreeWidgetItem* item = *iterator;
-        if (item->data(0, Qt::UserRole).toString() == worksheet_name) {
-            worksheet_exists = true;
-            navigator_->setCurrentItem(item);
-            break;
-        }
-        ++iterator;
-    }
-    if (!worksheet_exists) {
-        navigator_->add_worksheet(worksheet_name);
-    }
+    set_project_modified(true);
+    const auto display_name = QString::fromStdString(name);
+    navigator_->add_worksheet(display_name);
 
     statusBar()->showMessage(
         QStringLiteral("学习中心已导入演示数据到新建工作表 %1（%2 行）。")
-            .arg(worksheet_name)
+            .arg(display_name)
             .arg(static_cast<qulonglong>(table_.rows.size())));
 }
 
@@ -1682,6 +1769,9 @@ void MainWindow::refresh_license_status()
 
 void MainWindow::import_data()
 {
+    if (project_change_blocked()) {
+        return;
+    }
     const QString file_path = QFileDialog::getOpenFileName(
         this,
         QStringLiteral("导入数据"),
@@ -1700,13 +1790,24 @@ void MainWindow::import_data()
     }
 
     import_in_progress_ = true;
+    import_revision_ = project_revision_;
     statusBar()->showMessage(QStringLiteral("正在导入数据……"));
     using ImportResult = std::pair<std::optional<datalab::domain::DataTable>, QString>;
     auto* watcher = new QFutureWatcher<ImportResult>(this);
     connect(watcher, &QFutureWatcher<ImportResult>::finished, this, [this, watcher] {
         import_in_progress_ = false;
-        const ImportResult result = watcher->result();
         watcher->deleteLater();
+        ImportResult result;
+        try {
+            result = watcher->future().takeResult();
+        } catch (...) {
+            QMessageBox::critical(this, QStringLiteral("导入失败"), QStringLiteral("读入数据时发生异常，当前项目保持不变。"));
+            return;
+        }
+        if (project_revision_ != import_revision_) {
+            statusBar()->showMessage(QStringLiteral("读取期间项目已更改，已保留当前工作表。请重新导入。"));
+            return;
+        }
         if (!result.first.has_value()) {
             QMessageBox::critical(this, QStringLiteral("导入失败"), result.second);
             return;
@@ -1716,7 +1817,9 @@ void MainWindow::import_data()
         output_workspace_->clear_pages();
         output_workspace_->set_selected_source_rows({});
         navigator_->clear_contents();
-        table_ = *result.first;
+        table_ = std::move(*result.first);
+        worksheet_cleaning_.clear();
+        set_project_modified(true);
         display_table();
         worksheet_registry_.clear();
         worksheet_registry_.import_new(
@@ -1733,9 +1836,9 @@ void MainWindow::import_data()
     });
     watcher->setFuture(QtConcurrent::run([file_path] {
         QString error_message;
-        const auto imported = datalab::infrastructure::DataImportService::import_file(
+        auto imported = datalab::infrastructure::DataImportService::import_file(
             file_path, &error_message);
-        return ImportResult{imported, error_message};
+        return ImportResult{std::move(imported), error_message};
     }));
 }
 
@@ -1764,7 +1867,8 @@ void MainWindow::reset_worksheet_sort_to_import_order()
 
 void MainWindow::save_project()
 {
-    if (table_.columns.empty()) {
+    if (!project_modified_ && table_.columns.empty() && table_.rows.empty()
+        && worksheet_registry_.worksheets().empty() && !output_workspace_->has_pages()) {
         QMessageBox::information(this, QStringLiteral("没有数据"), QStringLiteral("请先导入数据。"));
         return;
     }
@@ -1779,11 +1883,68 @@ void MainWindow::save_project()
 
     QString error_message;
     const datalab::infrastructure::ProjectRepository repository;
-    if (!repository.save(file_path, table_, cleaning_operations_, output_workspace_->pages(), &error_message)) {
+    // 当前工作表写在原来的位置；项目里的其他工作表连同各自的行排除记录一起保存。
+    save_current_worksheet_to_registry();
+    std::vector<datalab::infrastructure::ProjectWorksheet> other_worksheets;
+    for (const auto& [name, worksheet] : worksheet_registry_.worksheets()) {
+        if (name == table_.name || name == worksheet_registry_.active_name()) {
+            continue;
+        }
+        datalab::infrastructure::ProjectWorksheet entry;
+        entry.table = worksheet;
+        if (const auto stored = worksheet_cleaning_.find(name); stored != worksheet_cleaning_.end()) {
+            entry.operations = stored->second;
+        }
+        other_worksheets.push_back(std::move(entry));
+    }
+    if (!repository.save(file_path, table_, cleaning_operations_, output_workspace_->pages(),
+                         other_worksheets, &error_message)) {
         QMessageBox::critical(this, QStringLiteral("保存失败"), error_message);
         return;
     }
+    set_project_modified(false);
     statusBar()->showMessage(QStringLiteral("项目已保存。"));
+}
+
+void MainWindow::set_project_modified(bool modified)
+{
+    ++project_revision_;
+    project_modified_ = modified;
+}
+
+bool MainWindow::confirm_save_before_close()
+{
+    if (!project_modified_) {
+        return true;
+    }
+    const auto answer = QMessageBox::question(
+        this,
+        QStringLiteral("保存项目"),
+        QStringLiteral("项目有未保存的修改。关闭前是否保存？"),
+        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
+        QMessageBox::Save);
+    if (answer == QMessageBox::Cancel) {
+        return false;
+    }
+    if (answer == QMessageBox::Discard) {
+        return true;
+    }
+    save_project();
+    // 用户在“另存为”里取消或保存失败时，修改标记仍在，此时不应关闭。
+    return !project_modified_;
+}
+
+void MainWindow::closeEvent(QCloseEvent* event)
+{
+    if (project_change_blocked()) {
+        event->ignore();
+        return;
+    }
+    if (is_interactive_platform() && !confirm_save_before_close()) {
+        event->ignore();
+        return;
+    }
+    QMainWindow::closeEvent(event);
 }
 
 bool MainWindow::ensure_data()
@@ -1911,6 +2072,7 @@ void MainWindow::publish_page(const datalab::domain::OutputPage& page)
         }
     }
     output_workspace_->add_page(enriched_page);
+    set_project_modified(true);
     workspace_mode_->setCurrentIndex(1);
     navigator_->add_analysis(QString::fromStdString(enriched_page.id), QString::fromStdString(enriched_page.title));
     statusBar()->showMessage(QStringLiteral("分析完成：") + QString::fromStdString(enriched_page.title));
@@ -2743,16 +2905,7 @@ void MainWindow::refresh_context_dock()
 
 bool MainWindow::confirm_discard_output()
 {
-    if (output_workspace_ == nullptr || !output_workspace_->has_pages()) {
-        return true;
-    }
-    const auto answer = QMessageBox::question(
-        this,
-        QStringLiteral("丢弃分析结果"),
-        QStringLiteral("当前项目已有分析输出。继续将丢弃这些结果。是否继续？"),
-        QMessageBox::Yes | QMessageBox::No,
-        QMessageBox::No);
-    return answer == QMessageBox::Yes;
+    return !is_interactive_platform() || confirm_save_before_close();
 }
 
 void MainWindow::export_pdf()

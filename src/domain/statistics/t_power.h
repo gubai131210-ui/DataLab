@@ -121,9 +121,22 @@ PowerResult doe_factorial_sample_size(
     std::size_t factor_count, std::size_t fraction_p, double effect_over_sigma,
     double target_power = 0.8, double alpha = 0.05);
 
-// Normal (Howe) tolerance interval: minimal n with k(n) ≤ max_k.
+// 正态双侧容差区间：使精确容差因子 k(n) ≤ max_k 的最小 n。
 PowerResult tolerance_normal_sample_size(
     double coverage = 0.95, double confidence_level = 0.95,
     double max_k_factor = 4.0);
+
+// 正态容差区间的样本量，Minitab 的口径（Sample Size for Tolerance Intervals，
+// Faulkenberry & Daly 1970）：求最小 n，使区间以置信 1−α 至少覆盖 P，
+// 且覆盖超过 P* 的概率不大于 α*。结果里 sample_size 是 n，power 是 P*，
+// critical_value 是覆盖 P、置信 1−α 的容差因子。
+PowerResult tolerance_precision_sample_size(
+    double coverage, double confidence_level, double max_coverage,
+    double error_probability = 0.05, bool two_sided = true);
+
+// 给定 n 时能达到的 P*（放在 power 里）。
+PowerResult tolerance_precision_max_coverage(
+    std::size_t sample_size, double coverage, double confidence_level,
+    double error_probability = 0.05, bool two_sided = true);
 
 }  // namespace datalab::domain::statistics

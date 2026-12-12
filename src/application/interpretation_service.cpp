@@ -324,8 +324,10 @@ void add_msa_rules(const domain::OutputPage& page,
                 "该图不单独判定量具是否合格。");
         }
         if (facts.interaction_reduction_recommended) {
-            advice.bullets.push_back(
-                "Part×Operator 交互 p>0.25，传统流程可考虑缩减模型；当前结果仍保留完整交互。");
+            // Older reports could recommend pooling while retaining the full model.
+            advice.bullets.push_back(facts.interaction_retained
+                ? "交互项 P 值超过阈值。本份报告保留了完整交互模型。"
+                : "交互项已并入重复性。方差分量采用合并误差，ANOVA 表保留完整模型。");
         }
         advice.bullets.push_back(
             "将 %Study Var、%Tolerance 和现场公差一起看，不要把单个百分比写成量具合格。");
@@ -912,7 +914,7 @@ void add_anova_rules(const domain::OutputPage& page,
         conclusion.bullets.push_back(
             "Tukey 同时置信水平 = " + std::to_string(*anova.family_confidence_level)
             + "，显著比较对数 = " + std::to_string(anova.tukey_significant_pairs)
-            + "；区间含 0 不显著。同字母仅表示在本产品 Tukey 近似规则下未显著不同，"
+            + "；区间含 0 不显著。同字母仅表示在 Tukey 检验下未显著不同，"
               "不能写成已证明相同。");
         advice.bullets.push_back("不要把逐比较 alpha 当成家族错误率。");
         advice.bullets.push_back(
@@ -1492,8 +1494,39 @@ void InterpretationService::enrich(domain::OutputPage& page)
                    ? ("；CI ≈ [" + std::to_string(*facts.ci_lower) + ", "
                       + std::to_string(*facts.ci_upper) + "]")
                    : "")
+            + (facts.bca_z0.has_value() && facts.bca_a.has_value()
+                   ? ("；BCa z₀ ≈ " + std::to_string(*facts.bca_z0)
+                      + "，a ≈ " + std::to_string(*facts.bca_a))
+                   : "")
             + "。区间只描述重抽样不确定性。");
-        limitations.bullets.push_back("本轮为百分位法，非 BCa。");
+        if (facts.method == "bca") {
+            limitations.bullets.push_back(
+                "本轮为 BCa 法（bias-correction + jackknife acceleration）。");
+        } else {
+            limitations.bullets.push_back("本轮为百分位法，非 BCa。");
+        }
+    }
+    if (page.facts.trend_analysis.has_value()) {
+        const auto& facts = *page.facts.trend_analysis;
+        conclusion.bullets.push_back(
+            "趋势分析（" + facts.algorithm_id + "）：N = " + std::to_string(facts.n)
+            + (facts.slope.has_value()
+                   ? ("；斜率 ≈ " + std::to_string(*facts.slope)) : "")
+            + (facts.slope_p_value.has_value()
+                   ? ("；斜率 P ≈ " + std::to_string(*facts.slope_p_value)) : "")
+            + (facts.r_squared.has_value()
+                   ? ("；R² ≈ " + std::to_string(*facts.r_squared)) : "")
+            + (facts.mann_kendall_requested && facts.mann_kendall_s.has_value()
+                   ? ("；MK S ≈ " + std::to_string(*facts.mann_kendall_s)
+                      + (facts.mann_kendall_p_value.has_value()
+                             ? ("，MK P ≈ " + std::to_string(*facts.mann_kendall_p_value))
+                             : ""))
+                   : "")
+            + "。线性趋势与 MK 只描述时间方向上的统计证据。");
+        limitations.bullets.push_back(
+            std::string("独立 trend_analysis；formula_reference / linear OLS")
+            + (facts.mann_kendall_requested ? " + Mann-Kendall 正态近似" : "")
+            + "；非季节分解模块；非 Minitab golden。");
     }
     if (page.facts.bootstrap_two_sample.has_value()) {
         const auto& facts = *page.facts.bootstrap_two_sample;
@@ -1508,8 +1541,39 @@ void InterpretationService::enrich(domain::OutputPage& page)
                    ? ("；CI ≈ [" + std::to_string(*facts.ci_lower) + ", "
                       + std::to_string(*facts.ci_upper) + "]")
                    : "")
+            + (facts.bca_z0.has_value() && facts.bca_a.has_value()
+                   ? ("；BCa z₀ ≈ " + std::to_string(*facts.bca_z0)
+                      + "，a ≈ " + std::to_string(*facts.bca_a))
+                   : "")
             + "。区间只描述重抽样不确定性。");
-        limitations.bullets.push_back("本轮为百分位法，非 BCa；两组独立重抽样。");
+        if (facts.method == "bca") {
+            limitations.bullets.push_back(
+                "本轮为 BCa 法（bias-correction + jackknife acceleration）；两组独立重抽样。");
+        } else {
+            limitations.bullets.push_back("本轮为百分位法，非 BCa；两组独立重抽样。");
+        }
+    }
+    if (page.facts.randomization_test.has_value()) {
+        const auto& facts = *page.facts.randomization_test;
+        conclusion.bullets.push_back(
+            "随机化检验（randomization_test_summary）：N1 = "
+            + std::to_string(facts.n_first) + "，N2 = "
+            + std::to_string(facts.n_second) + "，B = "
+            + std::to_string(facts.permutations)
+            + (facts.mean_difference.has_value()
+                   ? ("；D₀ ≈ " + std::to_string(*facts.mean_difference)) : "")
+            + (facts.p_value.has_value()
+                   ? ("；P ≈ " + std::to_string(*facts.p_value)) : "")
+            + "。");
+        limitations.bullets.push_back(
+            facts.exact_enumeration
+                ? "方法（randomization_test_method）：标签置换 D₀ = X̄₁ − X̄₂；"
+                  "精确枚举全部 B 种分组，双侧 P = #{|D*| ≥ |D₀|} / B；非 bootstrap。"
+                : "方法（randomization_test_method）：标签置换 D₀ = X̄₁ − X̄₂；"
+                  "双侧 P = (#{|D*| ≥ |D₀|} + 1) / (B + 1)；非 bootstrap。");
+        limitations.bullets.push_back(
+            "范围（randomization_test_scope）：专用 randomization_test_dialog；"
+            "≠ bootstrap_two_sample。");
     }
     if (page.facts.probit_reliability.has_value()) {
         const auto& facts = *page.facts.probit_reliability;
@@ -1522,7 +1586,9 @@ void InterpretationService::enrich(domain::OutputPage& page)
                    ? ("；偏差 ≈ " + std::to_string(*facts.deviance)) : "")
             + "。系数描述应力/剂量与失效比例的关联证据。");
         limitations.bullets.push_back(
-            "本轮为 logit 链接二项模型；非 Minitab probit golden。");
+            facts.link == "logit"
+                ? "按 logit 链接拟合二项模型，不是 probit 模型；数值为公式参考，非 Minitab golden。"
+                : "按 probit 链接（标准正态）拟合二项模型；数值为公式参考，非 Minitab probit golden。");
     }
     if (page.facts.hierarchical_cluster.has_value()) {
         const auto& facts = *page.facts.hierarchical_cluster;
@@ -1650,6 +1716,59 @@ void InterpretationService::enrich(domain::OutputPage& page)
             + "。HR 为相对风险证据，不是因果或寿命达标证明。");
         limitations.bullets.push_back(
             "固定协变量 Cox（Breslow ties）；不是 Fine-Gray、不是 ALT、不是 Minitab golden。");
+    }
+    if (page.facts.cox_counting_process.has_value()) {
+        const auto& facts = *page.facts.cox_counting_process;
+        conclusion.bullets.push_back(
+            "Cox 计数过程（" + facts.algorithm_id + "）：Intervals = "
+            + std::to_string(facts.interval_count)
+            + "，Subjects = " + std::to_string(facts.subject_count)
+            + "，Events = " + std::to_string(facts.events)
+            + (facts.robust_variance ? "；Lin–Wei 稳健 VC" : "")
+            + (facts.converged ? "；已收敛" : "；未收敛")
+            + "。区间 (Start,End] 偏似然；HR 为相对风险证据。");
+        limitations.bullets.push_back(
+            "cox_counting_process_method：Efron ties + 计数过程窄化；≠ 固定 PH cox_regression。");
+    }
+    if (page.facts.fine_gray_regression.has_value()) {
+        const auto& facts = *page.facts.fine_gray_regression;
+        if (facts.converged
+            && (facts.kind == "multi" ? !facts.terms.empty() : facts.beta.has_value())) {
+            if (facts.kind == "multi") {
+                conclusion.bullets.push_back(
+                    "Fine-Gray IPCW（" + facts.algorithm_id + "）：目标原因="
+                    + facts.target_failure_mode + "，项数="
+                    + std::to_string(facts.terms.size())
+                    + "；子分布 HR 为关联证据。");
+            } else if (facts.kind == "continuous") {
+                conclusion.bullets.push_back(
+                    "Fine-Gray IPCW（" + facts.algorithm_id + "）：目标="
+                    + facts.target_failure_mode + "，协变量="
+                    + (facts.covariate_name.empty() ? "x" : facts.covariate_name)
+                    + (facts.beta.has_value()
+                           ? ("，β=" + std::to_string(*facts.beta))
+                           : "")
+                    + (facts.hazard_ratio.has_value()
+                           ? ("，HR=" + std::to_string(*facts.hazard_ratio))
+                           : "")
+                    + "。");
+            } else {
+                conclusion.bullets.push_back(
+                    "Fine-Gray IPCW（" + facts.algorithm_id + "）：目标="
+                    + facts.target_failure_mode + "，group "
+                    + facts.group_level_0 + "→0 / " + facts.group_level_1
+                    + "→1"
+                    + (facts.hazard_ratio.has_value()
+                           ? ("，HR=" + std::to_string(*facts.hazard_ratio))
+                           : "")
+                    + "。");
+            }
+            limitations.bullets.push_back(
+                "formula_reference / fine_gray_*_ipcw；不是 cause-specific Cox、不是 vendor_oracle。");
+        } else if (!facts.not_computed_reason.empty()) {
+            limitations.bullets.push_back(
+                "Fine-Gray 未计算（" + facts.not_computed_reason + "）。");
+        }
     }
     if (page.facts.accelerated_life.has_value()) {
         const auto& facts = *page.facts.accelerated_life;
@@ -1872,14 +1991,19 @@ void InterpretationService::enrich(domain::OutputPage& page)
             + std::to_string(facts.component_count)
             + "，模型 = " + facts.model_order
             + "，N = " + std::to_string(facts.observation_count)
+            + (facts.has_process_variable ? "，含过程变量" : "")
+            + "，项数 = " + std::to_string(facts.term_count)
             + (facts.r_squared.has_value()
                    ? ("，R² ≈ " + std::to_string(*facts.r_squared))
                    : "")
             + "。");
         conclusion.bullets.push_back(
-            "系数表（mixture_analyze_coef）为 Scheffé OLS；ANOVA 与残差供模型诊断。");
+            "Terms 表（mixture_analyze_terms）为 Scheffé OLS 全项系数、SE、t、P；"
+            + std::string(facts.has_process_variable
+                              ? "含 PV 与可选 PV×组分交叉。"
+                              : "无常数项混料模型。"));
         limitations.bullets.push_back(
-            "范围（mixture_analyze_scope）：独立于 mixture_design；禁止「配方已优化」。");
+            "范围（mixture_analyze_scope）：独立于 mixture_design；不作配方优化结论。");
     }
     if (page.facts.glm_two_way.has_value()) {
         const auto& facts = *page.facts.glm_two_way;
@@ -1962,17 +2086,34 @@ void InterpretationService::enrich(domain::OutputPage& page)
     }
     if (page.facts.life_data_regression.has_value()) {
         const auto& facts = *page.facts.life_data_regression;
+        std::string scale_label = "Shape";
+        if (facts.distribution == "lognormal") {
+            scale_label = "Sigma";
+        }
         conclusion.bullets.push_back(
             "寿命回归（life_data_regression_summary）：N = "
             + std::to_string(facts.observation_count)
             + "，失败 = " + std::to_string(facts.failure_count)
             + "，删失 = " + std::to_string(facts.censored_count)
-            + "，Shape = " + std::to_string(facts.shape)
+            + "，分布 = " + facts.distribution
+            + "，" + scale_label + " = " + std::to_string(facts.shape)
             + (facts.converged ? "，已收敛" : "，未收敛") + "。");
-        conclusion.bullets.push_back(
-            "回归表（life_data_regression_coef）：Weibull MLE；log Y_p = β₀ + Σβ_k x_k + σΦ⁻¹(p)。");
+        if (facts.distribution == "lognormal") {
+            conclusion.bullets.push_back(
+                "回归表（life_data_regression_coef_lognormal）：Lognormal MLE；"
+                "log T ~ N(β₀ + Σβ_k x_k, σ²)。");
+        } else if (facts.distribution == "exponential") {
+            conclusion.bullets.push_back(
+                "回归表（life_data_regression_coef_exponential）：Exponential MLE；"
+                "λ_i = exp(β₀ + Σβ_k x_k)。");
+        } else {
+            conclusion.bullets.push_back(
+                "回归表（life_data_regression_coef）：Weibull MLE；"
+                "log Y_p = β₀ + Σβ_k x_k + σΦ⁻¹(p)。");
+        }
         limitations.bullets.push_back(
-            "范围（life_data_regression_scope）：1～2 协变量窄化；非 accelerated_life。");
+            "范围（life_data_regression_scope）：Weibull/Lognormal/Exponential + 1～3 协变量窄化；"
+            "非 accelerated_life。");
     }
     if (page.facts.expanded_gage_unbalanced.has_value()) {
         const auto& facts = *page.facts.expanded_gage_unbalanced;
@@ -2041,16 +2182,31 @@ void InterpretationService::enrich(domain::OutputPage& page)
     }
     if (page.facts.mixed_effects_reml.has_value()) {
         const auto& facts = *page.facts.mixed_effects_reml;
-        conclusion.bullets.push_back(
-            "混合效应 REML（mixed_effects_reml_summary）：N = "
-            + std::to_string(facts.observation_count)
-            + "，随机水平 = " + std::to_string(facts.random_level_count)
-            + "，σ² = " + std::to_string(facts.residual_variance)
-            + "，σ_u² = " + std::to_string(facts.random_variance) + "。");
-        conclusion.bullets.push_back(
-            "方法（mixed_effects_reml_method）：REML " + facts.reml_method + "。");
-        limitations.bullets.push_back(
-            "范围（mixed_effects_reml_scope）：单随机项窄化；非单页 GLM 壳。");
+        if (facts.random_factor_count > 1) {
+            conclusion.bullets.push_back(
+                "混合效应 REML 双随机（mixed_effects_reml_dual_summary）：N = "
+                + std::to_string(facts.observation_count)
+                + "，随机水平 = " + std::to_string(facts.random_level_count)
+                + "，σ² = " + std::to_string(facts.residual_variance)
+                + "，σ₁² = " + std::to_string(facts.random_variance)
+                + "，σ₂² = " + std::to_string(facts.random_variance_b) + "。");
+            conclusion.bullets.push_back(
+                "方法（mixed_effects_reml_dual_method）：REML " + facts.reml_method
+                + "；V = σ²I + σ₁²Z₁Z₁' + σ₂²Z₂Z₂'。");
+            limitations.bullets.push_back(
+                "范围（mixed_effects_reml_dual_scope）：双随机项窄化；非全混合模型壳。");
+        } else {
+            conclusion.bullets.push_back(
+                "混合效应 REML（mixed_effects_reml_summary）：N = "
+                + std::to_string(facts.observation_count)
+                + "，随机水平 = " + std::to_string(facts.random_level_count)
+                + "，σ² = " + std::to_string(facts.residual_variance)
+                + "，σ_u² = " + std::to_string(facts.random_variance) + "。");
+            conclusion.bullets.push_back(
+                "方法（mixed_effects_reml_method）：REML " + facts.reml_method + "。");
+            limitations.bullets.push_back(
+                "范围（mixed_effects_reml_scope）：单随机项窄化；非单页 GLM 壳。");
+        }
     }
     if (page.facts.binary_doe_probit.has_value()) {
         const auto& facts = *page.facts.binary_doe_probit;
@@ -2124,9 +2280,236 @@ void InterpretationService::enrich(domain::OutputPage& page)
         limitations.bullets.push_back(
             "范围（split_plot_design_scope）：设计生成；非 split_plot_analyze。");
     }
+    if (page.facts.pls_regression.has_value()) {
+        const auto& facts = *page.facts.pls_regression;
+        conclusion.bullets.push_back(
+            "PLS（pls_regression_summary）：N = "
+            + std::to_string(facts.observation_count)
+            + "，预测变量 = " + std::to_string(facts.predictor_count)
+            + "，响应 = " + std::to_string(facts.response_count)
+            + "，成分 = " + std::to_string(facts.selected_component_count) + "。");
+        const std::string pls_method = facts.response_count > 1 ? "PLS2 NIPALS" : "NIPALS";
+        if (facts.r_squared_pred.has_value()) {
+            conclusion.bullets.push_back(
+                "方法（pls_regression_method）：" + pls_method + " + LOO CV；R-Sq(pred) = "
+                + std::to_string(*facts.r_squared_pred) + "。");
+        } else {
+            conclusion.bullets.push_back(
+                "方法（pls_regression_method）：" + pls_method
+                + "；未做留一交叉验证，R-Sq(pred) 不可用，R-Sq 只反映训练拟合。");
+        }
+        limitations.bullets.push_back(
+            "范围（pls_regression_scope）：非 linear/stepwise 对话框。");
+    }
+    if (page.facts.orthogonal_regression.has_value()) {
+        const auto& facts = *page.facts.orthogonal_regression;
+        conclusion.bullets.push_back(
+            "正交回归（orthogonal_regression_summary）：N = "
+            + std::to_string(facts.observation_count)
+            + (facts.slope.has_value()
+                   ? ("，斜率 ≈ " + std::to_string(*facts.slope)) : "")
+            + (facts.intercept.has_value()
+                   ? ("，截距 ≈ " + std::to_string(*facts.intercept)) : "")
+            + "。");
+        conclusion.bullets.push_back(
+            "方法（orthogonal_regression_method）：等方差 MLE 斜率；delta 法 SE/CI。");
+        if (facts.slope_ci_lower.has_value() && facts.slope_ci_upper.has_value()) {
+            conclusion.bullets.push_back(
+                "斜率 CI ≈ [" + std::to_string(*facts.slope_ci_lower) + ", "
+                + std::to_string(*facts.slope_ci_upper) + "]。");
+        }
+        limitations.bullets.push_back(
+            "范围（orthogonal_regression_scope）：非 OLS/逐步回归；X 与 Y 均有误差。");
+    }
+    if (page.facts.definitive_screening_design.has_value()) {
+        const auto& facts = *page.facts.definitive_screening_design;
+        conclusion.bullets.push_back(
+            "DSD（definitive_screening_design_summary）：因子 = "
+            + std::to_string(facts.factor_count)
+            + "，Runs = " + std::to_string(facts.run_count)
+            + "，中心复制 = " + std::to_string(facts.center_replicates) + "。");
+        conclusion.bullets.push_back(
+            "方法（definitive_screening_design_method）：会议矩阵 3 水平编码。");
+        limitations.bullets.push_back(
+            "范围（definitive_screening_design_scope）：非 factorial/split_plot 对话框。");
+    }
+    if (page.facts.best_subsets_regression.has_value()
+        && page.analysis_command_id == "best_subsets_regression") {
+        const auto& facts = *page.facts.best_subsets_regression;
+        conclusion.bullets.push_back(
+            "Best Subsets（best_subsets_regression_summary）：N = "
+            + std::to_string(facts.n)
+            + "，候选 = " + std::to_string(facts.candidate_count)
+            + "，模型数 = " + std::to_string(facts.model_count) + "。");
+        conclusion.bullets.push_back(
+            "方法（best_subsets_regression_method）：穷举子集 R²/Cp/s 表。");
+        limitations.bullets.push_back(
+            "范围（best_subsets_regression_scope）：非 stepwise 对话框。");
+    }
+    if (page.analysis_command_id == "parallel_plot") {
+        const auto& graph = page.configuration.graph;
+        conclusion.bullets.push_back(
+            "平行坐标（parallel_plot_summary）：变量 = "
+            + std::to_string(graph.variable_columns.size())
+            + "，y_scale = " + graph.y_scale_mode
+            + "，layout = " + graph.parallel_layout + "。");
+        conclusion.bullets.push_back(
+            "方法（parallel_plot_method）：三 y-scale + 可选变异排序。");
+        limitations.bullets.push_back(
+            "范围（parallel_plot_scope）：专用 parallel_plot_dialog。");
+    }
+    if (page.facts.analyze_definitive_screening.has_value()) {
+        const auto& facts = *page.facts.analyze_definitive_screening;
+        conclusion.bullets.push_back(
+            "Analyze DSD（analyze_definitive_screening_summary）：N = "
+            + std::to_string(facts.observation_count)
+            + "，因子 = " + std::to_string(facts.factor_count)
+            + "，活跃主效应 = " + std::to_string(facts.active_main_effect_count) + "。");
+        conclusion.bullets.push_back(
+            "方法（analyze_definitive_screening_method）：YME/Y2nd + AICc stepwise。");
+        limitations.bullets.push_back(
+            "范围（analyze_definitive_screening_scope）：非 rsm/stepwise 对话框。");
+    }
+    if (page.facts.mixture_extreme_vertices_design.has_value()) {
+        const auto& facts = *page.facts.mixture_extreme_vertices_design;
+        conclusion.bullets.push_back(
+            "Extreme Vertices（mixture_extreme_vertices_design_summary）：q = "
+            + std::to_string(facts.component_count)
+            + "，顶点 = " + std::to_string(facts.vertex_count)
+            + "，Runs = " + std::to_string(facts.run_count) + "。");
+        conclusion.bullets.push_back(
+            "方法（mixture_extreme_vertices_design_method）：XVERT 窄化 + 约束。");
+        limitations.bullets.push_back(
+            "范围（mixture_extreme_vertices_design_scope）：≠ mixture_design 对话框。");
+    }
+    if (page.analysis_command_id == "bubble_plot") {
+        const auto& graph = page.configuration.graph;
+        conclusion.bullets.push_back(
+            "气泡图（bubble_plot_summary）：size_mode = " + graph.bubble_size_mode
+            + "，facet_max = " + std::to_string(graph.facet_max_panels) + "。");
+        conclusion.bullets.push_back(
+            "方法（bubble_plot_method）：面积/半径缩放 + 分组分面。");
+        limitations.bullets.push_back(
+            "范围（bubble_plot_scope）：专用 bubble_plot_dialog。");
+    }
+    if (page.analysis_command_id == "dotplot") {
+        const auto& graph = page.configuration.graph;
+        conclusion.bullets.push_back(
+            "点图（dotplot_summary）：layout = " + graph.dotplot_layout_mode
+            + "，jitter = " + (graph.dotplot_jitter ? "yes" : "no") + "。");
+        conclusion.bullets.push_back(
+            "方法（dotplot_method）：simple/with_groups/stack_groups。");
+        limitations.bullets.push_back(
+            "范围（dotplot_scope）：专用 dotplot_dialog。");
+    }
+    if (page.analysis_command_id == "simplex_design_plot") {
+        const auto& graph = page.configuration.graph;
+        conclusion.bullets.push_back(
+            "混料三角图（simplex_design_plot_summary）：q = "
+            + std::to_string(graph.variable_columns.size())
+            + "，layout = " + graph.simplex_layout_mode + "。");
+        conclusion.bullets.push_back(
+            "方法（simplex_design_plot_method）：重心坐标投影。");
+        limitations.bullets.push_back(
+            "范围（simplex_design_plot_scope）：专用 simplex_design_plot_dialog。");
+    }
+    if (page.analysis_command_id == "mosaic_plot") {
+        const auto& graph = page.configuration.graph;
+        conclusion.bullets.push_back(
+            "马赛克图（mosaic_plot_summary）：列 = "
+            + std::to_string(graph.variable_columns.size())
+            + "，measure = " + graph.mosaic_measure_mode + "。");
+        conclusion.bullets.push_back(
+            "方法（mosaic_plot_method）：面积∝计数/比例。");
+        limitations.bullets.push_back(
+            "范围（mosaic_plot_scope）：专用 mosaic_plot_dialog。");
+    }
+    if (page.analysis_command_id == "graph_gallery") {
+        if (page.facts.graph_gallery.has_value()) {
+            const auto& facts = *page.facts.graph_gallery;
+            conclusion.bullets.push_back(
+                "探索性图形（graph_gallery_summary）：画廊图型 = "
+                + facts.gallery_kind
+                + "，委托 = " + facts.delegated_command_id
+                + "，图数 = " + std::to_string(facts.plot_count) + "。");
+            conclusion.bullets.push_back(
+                "方法（graph_gallery_method）：列角色复用 + GraphService 编排。");
+            limitations.bullets.push_back(
+                "范围（graph_gallery_scope）：专用 graph_gallery_dialog；无拖拽画布。");
+        }
+    }
+    if (page.analysis_command_id == "chi_square_mosaic_link") {
+        if (page.facts.chi_square_mosaic_link.has_value()) {
+            const auto& facts = *page.facts.chi_square_mosaic_link;
+            conclusion.bullets.push_back(
+                "卡方–马赛克联动（chi_square_mosaic_link_summary）：列数 = "
+                + std::to_string(facts.category_column_count)
+                + "，表数 = " + std::to_string(facts.table_count)
+                + "，图数 = " + std::to_string(facts.plot_count)
+                + "，χ² = "
+                + (facts.chi_square_statistic.has_value()
+                       ? std::to_string(*facts.chi_square_statistic) : "*")
+                + "。");
+            conclusion.bullets.push_back(
+                "方法（chi_square_mosaic_link_method）：chi_square 调整残差 + mosaic 同列编排。");
+            limitations.bullets.push_back(
+                "范围（chi_square_mosaic_link_scope）：专用 chi_square_mosaic_link_dialog；"
+                "单元颜色不是假设检验合格判据。");
+            if (facts.max_abs_adjusted_residual.has_value()) {
+                conclusion.bullets.push_back(
+                    "最大 |调整残差| = " + std::to_string(*facts.max_abs_adjusted_residual) + "。");
+            }
+        }
+    }
+    if (page.analysis_command_id == "doe_ccd") {
+        conclusion.bullets.push_back(
+            "方法（doe_ccd_method）：CCD 专用向导 ccd_design_dialog。");
+        limitations.bullets.push_back(
+            "范围（doe_ccd_scope）：≠ analysis_setup_dialog。");
+    }
+    if (page.analysis_command_id == "doe_bbd") {
+        conclusion.bullets.push_back(
+            "方法（doe_bbd_method）：BBD 专用向导 bbd_design_dialog。");
+        limitations.bullets.push_back(
+            "范围（doe_bbd_scope）：≠ ccd_design_dialog 文件。");
+    }
+    if (page.analysis_command_id == "doe_d_optimal") {
+        conclusion.bullets.push_back(
+            "方法（doe_d_optimal_method）：Fedorov 交换 D-optimal；专用 doe_d_optimal_dialog。");
+        limitations.bullets.push_back(
+            "范围（doe_d_optimal_scope）：2^k 候选 + 截距/主效应/可选 2FI；≠ vendor_oracle。");
+        if (page.facts.doe_d_optimal.has_value()) {
+            const auto& facts = *page.facts.doe_d_optimal;
+            conclusion.bullets.push_back(
+                "D-optimal：因子 = " + std::to_string(facts.factor_count)
+                + "，候选 = " + std::to_string(facts.candidate_count)
+                + "，运行 = " + std::to_string(facts.run_count)
+                + "，log|det(X'X)| = " + std::to_string(facts.log_det)
+                + "，交换迭代 = " + std::to_string(facts.exchange_iterations) + "。");
+        }
+    }
+    if (page.analysis_command_id == "response_optimization") {
+        conclusion.bullets.push_back(
+            "方法（response_optimization_method）：专用向导 response_optimization_dialog；"
+            "Derringer–Suich desirability 几何平均。");
+        limitations.bullets.push_back(
+            "范围（response_optimization_scope）：调用 domain optimize_response_desirability；"
+            "≠ analysis_setup_dialog / rsm_response 对话框。");
+        if (page.facts.doe.has_value() && page.facts.doe->best_overall_desirability.has_value()) {
+            conclusion.bullets.push_back(
+                "最佳总体 Desirability D = "
+                + std::to_string(*page.facts.doe->best_overall_desirability) + "。");
+        }
+    }
     if (page.facts.design_generation.has_value()) {
         const auto& facts = *page.facts.design_generation;
-        if (facts.design_kind == "bbd") {
+        if (facts.design_kind == "d_optimal") {
+            conclusion.bullets.push_back(
+                "D-optimal 设计：因子 = " + std::to_string(facts.factor_count)
+                + "，运行 = " + std::to_string(facts.run_count) + "。");
+            limitations.bullets.push_back(
+                "证据类型 formula_reference；Fedorov 交换最大化 det(X'X)；非 Minitab 种子对齐。");
+        } else         if (facts.design_kind == "bbd") {
             conclusion.bullets.push_back(
                 "Box–Behnken：因子 = " + std::to_string(facts.factor_count)
                 + "，边中点 = " + std::to_string(facts.edge_count)
@@ -2135,6 +2518,12 @@ void InterpretationService::enrich(domain::OutputPage& page)
                 + "。不包含所有因子同时极端的角点。");
             limitations.bullets.push_back(
                 "证据类型 formula_reference；未宣称全域预测最优；非 vendor_oracle。");
+        } else if (facts.design_kind == "d_optimal") {
+            conclusion.bullets.push_back(
+                "D-optimal：因子 = " + std::to_string(facts.factor_count)
+                + "，总运行 = " + std::to_string(facts.run_count) + "。");
+            limitations.bullets.push_back(
+                "证据类型 formula_reference；Fedorov 交换最大化 det(X'X)；非 Minitab 种子对齐。");
         } else {
             conclusion.bullets.push_back(
                 "CCD（" + facts.ccd_variant + "）：因子 = "
@@ -2279,7 +2668,7 @@ void InterpretationService::enrich(domain::OutputPage& page)
             limitations.bullets.push_back(
                 "本方法假设测量近似正态且未在本页验证（assumption_status="
                 + facts.assumption_status
-                + "）；单侧使用 Natrella 近似，双侧使用 Howe 近似。");
+                + "）；单侧容差因子用非中心 t 分布求解，双侧容差因子用精确积分求解。");
         }
         if (facts.missing_count > 0) {
             limitations.bullets.push_back(
@@ -2721,6 +3110,20 @@ void InterpretationService::enrich(domain::OutputPage& page)
             "发现 " + std::to_string(out_of_control) + " 个控制图超限点。");
         advice.bullets.push_back("建议回查对应原始行并确认特殊原因。");
     }
+    if (page.facts.spc.has_value() && page.facts.spc->estimation_point_count > 0) {
+        const auto& spc = *page.facts.spc;
+        conclusion.bullets.push_back(
+            "控制限只用前 " + std::to_string(spc.estimation_point_count)
+            + " 个点估计，其后的点只做监控。监控阶段「单点超出 3σ 控制限」触发 "
+            + std::to_string(spc.monitoring_out_of_control_count)
+            + " 个点，任一已启用规则触发 "
+            + std::to_string(spc.monitoring_special_cause_count)
+            + " 个点。触发是统计信号提示，需要结合工艺调查。");
+        if (spc.monitoring_special_cause_count > 0) {
+            advice.bullets.push_back(
+                "监控阶段出现信号：先看估计用的那一段数据里有没有触发点，再回查监控阶段触发点对应的原始行。");
+        }
+    }
     if (page.facts.spc.has_value() && !page.facts.spc->rule_policy.empty()) {
         const auto& policy = page.facts.spc->rule_policy;
         conclusion.bullets.push_back(
@@ -2841,9 +3244,10 @@ void InterpretationService::enrich(domain::OutputPage& page)
     }
     if (page.facts.outlier_test.has_value()) {
         const auto& facts = *page.facts.outlier_test;
-        const bool dixon = facts.method == "dixon_r10";
+        const bool dixon = facts.method.size() == 9 && facts.method.rfind("dixon_r", 0) == 0;
+        const std::string dixon_name = dixon ? "Dixon " + facts.method.substr(6) : std::string{};
         std::ostringstream text;
-        text << (dixon ? "Dixon r10 异常值检验" : "Grubbs 异常值检验");
+        text << (dixon ? dixon_name + " 异常值检验" : std::string{"Grubbs 异常值检验"});
         if (dixon && facts.dixon_r.has_value()) {
             text << " r = " << *facts.dixon_r;
         } else if (facts.g_statistic.has_value()) {
@@ -2861,7 +3265,7 @@ void InterpretationService::enrich(domain::OutputPage& page)
         conclusion.bullets.push_back(text.str());
         if (dixon) {
             limitations.bullets.push_back(
-                "Dixon r10 要求近似正态、至多一个异常值，且 P 可能为临界值插值近似"
+                dixon_name + " 要求近似正态、至多一个异常值，P 值由统计量的精确分布经数值积分得到"
                 "（assumption_status=" + facts.assumption_status + "）。");
         } else {
             limitations.bullets.push_back(
@@ -2888,8 +3292,28 @@ void InterpretationService::enrich(domain::OutputPage& page)
                 "偏相关在控制其余变量后给出 Pearson 偏系数；不能写成已排除混杂或已证明因果。");
         }
     }
+    if (page.facts.oc_curve.has_value()) {
+        const auto& facts = *page.facts.oc_curve;
+        if (!facts.in_control_arls.empty() && !facts.false_alarm_probabilities.empty()) {
+            const double arl = facts.in_control_arls.front();
+            conclusion.bullets.push_back(
+                "受控时一个点误报的概率 α = "
+                + std::to_string(facts.false_alarm_probabilities.front())
+                + (std::isfinite(arl)
+                       ? "，平均每 " + std::to_string(arl) + " 个点出现一次误报。"
+                       : "，这组控制限下受控时不会报警（控制限覆盖了全部可能的取值）。")
+                + "OC 曲线越陡、ARL 降得越快，图对这种变化越灵敏。");
+        }
+        limitations.bullets.push_back(
+            "OC / ARL 只考虑“单点超出控制限”一条规则，并假定各点独立、参数已知；"
+            "用样本估计控制限或启用其他规则时，实际的 ARL 会不同。");
+    }
     if (page.facts.acceptance_sampling.has_value()) {
         const auto& facts = *page.facts.acceptance_sampling;
+        if (facts.designed) {
+            limitations.bullets.push_back(
+                "n、c 是程序按二项分布搜索出的最小样本量方案；不同软件的搜索和取整规则可能不同。");
+        }
         conclusion.bullets.push_back(
             "二项 OC 曲线描述在 n=" + std::to_string(facts.sample_size)
             + "、c=" + std::to_string(facts.acceptance_number)
@@ -2921,6 +3345,25 @@ void InterpretationService::enrich(domain::OutputPage& page)
         limitations.bullets.push_back(
             "决策限方法 = " + facts.decision_limit_method
             + "（正态近似）；二项/泊松计数不适用本命令。");
+        if (facts.outside_count > 0) {
+            raise_severity(conclusion.severity, Severity::warning);
+        }
+    }
+    if (page.facts.anom_attribute.has_value()) {
+        const auto& facts = *page.facts.anom_attribute;
+        const std::string center_label = facts.distribution == "poisson" ? "λ̄" : "p̄";
+        conclusion.bullets.push_back(
+            "属性 ANOM（" + facts.distribution + "）在 α="
+            + std::to_string(facts.alpha) + " 下比较各组与总体 "
+            + center_label + "；超出 UDL/LDL 的组数 = "
+            + std::to_string(facts.outside_count)
+            + "。这标记值得进一步调查的组，不能写成组间无差异或应剔除该组。");
+        limitations.bullets.push_back(
+            "决策限方法 = " + facts.decision_limit_method
+            + "（Minitab 正态近似）；≠ 正态均值 anom 命令。");
+        if (!facts.normal_approx_valid) {
+            limitations.bullets.push_back("正态近似前提未满足或计算失败；解读需谨慎。");
+        }
         if (facts.outside_count > 0) {
             raise_severity(conclusion.severity, Severity::warning);
         }
@@ -3077,7 +3520,7 @@ void InterpretationService::enrich(domain::OutputPage& page)
             + " 个；这是统计信号提示，需要调查特殊原因，"
             "不能将统计信号直接等同于过程失控判定或稳定结论。");
         limitations.bullets.push_back(
-            "区域图采用 Jaehn 1/2/4 计分（formula_reference），"
+            "区域图采用 Jaehn 0/2/4/8 计分（formula_reference），"
             "不是完整 Shewhart 特殊原因规则（beyond_control_limit 等）的替代品。");
         raise_severity(limitations.severity, Severity::warning);
     }

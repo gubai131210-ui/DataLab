@@ -50,7 +50,7 @@ OlsFit fit_ols_no_intercept(const Matrix& design, const std::vector<double>& res
     }
     const std::size_t n = response.size();
     const std::size_t p = design.front().size();
-    if (p == 0 || n <= p) {
+    if (p == 0 || n < p) {
         return result;
     }
 
@@ -120,16 +120,54 @@ OlsFit fit_ols_no_intercept(const Matrix& design, const std::vector<double>& res
     }
     result.error_df = n > rank ? n - rank : 0;
     result.mse = result.error_df > 0 ? result.rss / static_cast<double>(result.error_df) : 0.0;
+
+    std::vector<std::size_t> active_cols;
+    active_cols.reserve(rank);
+    for (std::size_t col = 0; col < p; ++col) {
+        if (r[col][col] >= tolerance) {
+            active_cols.push_back(col);
+        }
+    }
+    const std::size_t k = active_cols.size();
+    result.covariance.assign(p, std::vector<double>(p, 0.0));
+    if (k > 0) {
+        Matrix r_inv(k, std::vector<double>(k, 0.0));
+        for (std::size_t col = 0; col < k; ++col) {
+            const std::size_t orig_col = active_cols[col];
+            r_inv[col][col] = 1.0 / r[orig_col][orig_col];
+            for (std::size_t row = col; row-- > 0;) {
+                const std::size_t orig_row = active_cols[row];
+                double sum = 0.0;
+                for (std::size_t m = row + 1; m <= col; ++m) {
+                    sum += r[orig_row][active_cols[m]] * r_inv[m][col];
+                }
+                r_inv[row][col] = -sum / r[orig_row][orig_row];
+            }
+        }
+        for (std::size_t i = 0; i < k; ++i) {
+            for (std::size_t j = i; j < k; ++j) {
+                double sum = 0.0;
+                for (std::size_t m = j; m < k; ++m) {
+                    sum += r_inv[i][m] * r_inv[j][m];
+                }
+                result.covariance[active_cols[i]][active_cols[j]] = sum;
+                result.covariance[active_cols[j]][active_cols[i]] = sum;
+            }
+        }
+    }
     result.ok = true;
     return result;
 }
 
 Matrix build_design(
     const std::vector<std::vector<double>>& components,
+    const std::vector<double>& process_variable,
     MixtureModelOrder order,
+    bool include_pv_interaction,
     std::vector<std::string>& term_names)
 {
     const std::size_t q = components.empty() ? 0 : components.front().size();
+    const bool has_process_variable = !process_variable.empty();
     term_names.clear();
     for (std::size_t i = 0; i < q; ++i) {
         term_names.push_back("x" + std::to_string(i + 1));
@@ -140,6 +178,15 @@ Matrix build_design(
                 term_names.push_back(
                     "x" + std::to_string(i + 1) + "*x" + std::to_string(j + 1));
             }
+        }
+    }
+    if (has_process_variable) {
+        if (include_pv_interaction) {
+            for (std::size_t i = 0; i < q; ++i) {
+                term_names.push_back("x" + std::to_string(i + 1) + "*X1");
+            }
+        } else {
+            term_names.push_back("X1");
         }
     }
     Matrix design(components.size(), std::vector<double>(term_names.size(), 0.0));
@@ -153,6 +200,15 @@ Matrix build_design(
                 for (std::size_t j = i + 1; j < q; ++j) {
                     design[row][col++] = components[row][i] * components[row][j];
                 }
+            }
+        }
+        if (has_process_variable) {
+            if (include_pv_interaction) {
+                for (std::size_t i = 0; i < q; ++i) {
+                    design[row][col++] = components[row][i] * process_variable[row];
+                }
+            } else {
+                design[row][col++] = process_variable[row];
             }
         }
     }
@@ -180,13 +236,15 @@ MixtureAnalyzeResult analyze_mixture_scheffe(
     const std::vector<double>& response,
     const std::vector<std::string>& component_names,
     const std::vector<std::size_t>& source_rows,
-    const MixtureAnalyzeOptions& options)
+    const MixtureAnalyzeOptions& options,
+    const std::vector<double>& process_variable)
 {
     MixtureAnalyzeResult result;
     result.model_order = mixture_model_order_name(options.model_order);
     result.component_names = component_names;
     result.component_count = component_names.size();
     result.observation_count = components.size();
+    result.has_process_variable = !process_variable.empty();
 
     if (components.empty() || response.empty() || components.size() != response.size()) {
         add_diagnostic(result.diagnostics, DiagnosticMessage::Severity::error,
@@ -221,9 +279,26 @@ MixtureAnalyzeResult analyze_mixture_scheffe(
                                + "）；未自动归一化。");
         }
     }
+    if (!process_variable.empty()) {
+        if (process_variable.size() != components.size()) {
+            add_diagnostic(result.diagnostics, DiagnosticMessage::Severity::error,
+                           "inconsistent_process_variable",
+                           "过程变量行数与观测不一致。");
+            return result;
+        }
+        for (double value : process_variable) {
+            if (!std::isfinite(value)) {
+                add_diagnostic(result.diagnostics, DiagnosticMessage::Severity::error,
+                               "non_finite_process_variable", "过程变量含非有限值。");
+                return result;
+            }
+        }
+    }
 
     std::vector<std::string> term_names;
-    const Matrix design = build_design(components, options.model_order, term_names);
+    const Matrix design = build_design(
+        components, process_variable, options.model_order,
+        options.include_pv_interaction, term_names);
     const OlsFit fit = fit_ols_no_intercept(design, response);
     if (!fit.ok || fit.rank < term_names.size()) {
         add_diagnostic(result.diagnostics, DiagnosticMessage::Severity::warning,
@@ -242,7 +317,7 @@ MixtureAnalyzeResult analyze_mixture_scheffe(
                    2.0)
             * static_cast<double>(response.size());
     result.r_squared = tss > 0.0 ? 1.0 - fit.rss / tss : 0.0;
-    if (fit.error_df > 0 && response.size() > fit.rank) {
+    if (tss > 0.0 && fit.error_df > 0 && response.size() > 1 && response.size() > fit.rank) {
         const double adj = 1.0 - (fit.rss / static_cast<double>(fit.error_df))
             / (tss / static_cast<double>(response.size() - 1));
         result.adjusted_r_squared = adj;
@@ -252,30 +327,34 @@ MixtureAnalyzeResult analyze_mixture_scheffe(
         MixtureCoefficient coef;
         coef.term = term_names[i];
         coef.coefficient = i < fit.coefficients.size() ? fit.coefficients[i] : 0.0;
-        if (fit.error_df > 0 && fit.mse > 0.0) {
-            coef.standard_error = std::sqrt(fit.mse);
+        if (fit.error_df > 0 && fit.mse > 0.0
+            && i < fit.covariance.size() && i < fit.covariance[i].size()
+            && fit.covariance[i][i] > 0.0) {
+            coef.standard_error = std::sqrt(fit.mse * fit.covariance[i][i]);
             if (coef.standard_error > 0.0) {
                 coef.t_statistic = coef.coefficient / coef.standard_error;
-                coef.p_value = 2.0 * (1.0 - student_t_cdf(
+                coef.p_value = 2.0 * (student_t_upper_tail(
                     std::abs(*coef.t_statistic),
                     static_cast<double>(fit.error_df)));
             }
         }
         result.coefficients.push_back(coef);
     }
+    result.term_count = result.coefficients.size();
 
+    const std::size_t model_df = fit.rank > 1 ? fit.rank - 1 : 0;
     MixtureAnovaEffect model_effect;
     model_effect.term = "Model";
     model_effect.sequential_sum_of_squares = std::max(0.0, tss - fit.rss);
     model_effect.adjusted_sum_of_squares = model_effect.sequential_sum_of_squares;
-    model_effect.degrees_of_freedom = fit.rank;
-    if (fit.error_df > 0 && fit.rank > 0) {
+    model_effect.degrees_of_freedom = model_df;
+    if (fit.error_df > 0 && model_df > 0) {
         model_effect.mean_square =
-            *model_effect.adjusted_sum_of_squares / static_cast<double>(fit.rank);
+            *model_effect.adjusted_sum_of_squares / static_cast<double>(model_df);
         if (fit.mse > 0.0) {
             model_effect.f_statistic = *model_effect.mean_square / fit.mse;
             model_effect.p_value = f_right_tail(
-                *model_effect.f_statistic, static_cast<double>(fit.rank),
+                *model_effect.f_statistic, static_cast<double>(model_df),
                 static_cast<double>(fit.error_df));
         }
     }
@@ -291,13 +370,15 @@ MixtureAnalyzeResult analyze_mixture_scheffe(
     }
     result.anova_effects.push_back(error_effect);
 
-    for (std::size_t i = 0; i < response.size(); ++i) {
-        MixtureFitRow row;
-        row.source_row = i < source_rows.size() ? source_rows[i] : i;
-        row.observed = response[i];
-        row.fitted = fit.fitted[i];
-        row.residual = fit.residuals[i];
-        result.fits.push_back(row);
+    if (fit.fitted.size() == response.size()) {
+        for (std::size_t i = 0; i < response.size(); ++i) {
+            MixtureFitRow row;
+            row.source_row = i < source_rows.size() ? source_rows[i] : i;
+            row.observed = response[i];
+            row.fitted = fit.fitted[i];
+            row.residual = fit.residuals[i];
+            result.fits.push_back(row);
+        }
     }
 
     return result;

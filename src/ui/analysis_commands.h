@@ -51,6 +51,7 @@ struct InputSpec {
     QString help;
     bool advanced = false;
     std::vector<std::pair<QString, QString>> choices;
+    QString option_set_id;
 
     InputSpec() = default;
     InputSpec(QString input_id, QString input_label, QString input_placeholder);
@@ -90,5 +91,16 @@ const std::vector<AnalysisCommand>& all();
 
 // 按 id 查找命令（未找到返回 nullptr；返回的指针指向静态存储，长期有效）。
 const AnalysisCommand* find(const QString& id);
+
+InputSpec catalog_input(
+    QString input_id,
+    QString input_label,
+    const QString& option_set_id);
+
+InputSpec hypothesis_alternative_input();
+
+AnalysisApplyResult apply_hypothesis_alternative(
+    std::string& target,
+    const datalab::application::AnalysisIntent& intent);
 
 }  // namespace analysis_commands

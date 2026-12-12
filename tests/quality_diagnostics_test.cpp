@@ -154,10 +154,8 @@ void QualityDiagnosticsTest::regressionSourceRowsAndErrorDf()
         {"X"}, 0.95, {10, 11, 12, 13, 14});
     QCOMPARE(ok.observations.size(), std::size_t{5});
     QCOMPARE(ok.observations.front().source_row, std::size_t{10});
-    QVERIFY(std::abs(ok.observations.front().internally_standardized_residual
-                   - ok.observations.front().studentized_residual) > 1.0e-12);
-    QVERIFY(std::abs(ok.observations.front().studentized_residual
-                   - ok.observations.front().deleted_studentized_residual) > 1.0e-12);
+    QCOMPARE(ok.observations.front().studentized_residual,
+             ok.observations.front().internally_standardized_residual);
     QVERIFY(!ok.diagnostics_summary.residual_vs_fitted_x.empty());
 
     const auto no_df = datalab::domain::statistics::fit_linear_regression(
@@ -170,7 +168,7 @@ void QualityDiagnosticsTest::tukeyIntervalContainsZeroIsNotSignificant()
 {
     const auto tukey = datalab::domain::statistics::tukey_multiple_comparisons(
         {{1.0, 1.1, 0.9}, {1.05, 0.95, 1.0}}, {"A", "B"}, 0.95);
-    QCOMPARE(tukey.method.find("approximation") != std::string::npos, true);
+    QCOMPARE(tukey.method, std::string("tukey_kramer_studentized_range"));
     QVERIFY(!tukey.comparisons.empty());
     QCOMPARE(tukey.comparisons.front().significant, false);
 }
@@ -207,8 +205,9 @@ void QualityDiagnosticsTest::gageReportsInteractionAndRawVariance()
         {"A", "A", "A", "A", "A", "A", "A", "A", "A",
          "B", "B", "B", "B", "B", "B", "B", "B", "B"},
         6.0);
-    QCOMPARE(gage.interaction_retained, true);
     QVERIFY(gage.interaction_p_value.has_value());
+    QVERIFY(*gage.interaction_p_value > 0.25);
+    QCOMPARE(gage.interaction_retained, false);
     bool found_raw = false;
     for (const auto& component : gage.variance_components) {
         if (component.truncated) {
@@ -268,7 +267,12 @@ void QualityDiagnosticsTest::xbarRejectsUnequalSubgroups()
 {
     const auto unequal = datalab::domain::statistics::ControlCharts::xbar_range_dual(
         {{1.0, 2.0}, {3.0, 4.0, 5.0}});
-    QVERIFY(has_diagnostic_code(unequal.diagnostics, "unbalanced_design"));
+    // 子组大小不等不再被拒绝：按各子组实际大小给出逐点控制限（Minitab 口径）。
+    QVERIFY(!has_diagnostic_code(unequal.diagnostics, "unbalanced_design"));
+    QVERIFY(has_diagnostic_code(unequal.diagnostics, "unequal_subgroup_sizes"));
+    QCOMPARE(unequal.primary.plotted_values.size(), std::size_t{2});
+    QVERIFY(unequal.primary.upper_control_limit[0] - unequal.primary.center_line[0]
+            > unequal.primary.upper_control_limit[1] - unequal.primary.center_line[1]);
 }
 
 void QualityDiagnosticsTest::oldJsonKeepsSafeDefaults()

@@ -42,9 +42,14 @@ void ImrRsTest::individualsMatchImrOnSubgroupMeans()
         QVERIFY(std::abs(triple.individuals.plotted_values[index]
                          - dual.primary.plotted_values[index])
                 < 1.0e-12);
-        QVERIFY(std::abs(triple.moving_range.plotted_values[index]
-                         - dual.secondary.plotted_values[index])
-                < 1.0e-12);
+        // 第一个位置没有移动极差，两边都应留空（NaN）。
+        const double triple_range = triple.moving_range.plotted_values[index];
+        const double dual_range = dual.secondary.plotted_values[index];
+        if (std::isnan(dual_range)) {
+            QVERIFY(std::isnan(triple_range));
+            continue;
+        }
+        QVERIFY(std::abs(triple_range - dual_range) < 1.0e-12);
     }
     QVERIFY(std::abs(triple.sigma_xbar - dual.sigma) < 1.0e-12);
 }

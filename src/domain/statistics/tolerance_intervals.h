@@ -28,6 +28,15 @@ struct ToleranceIntervalResult {
     std::string assumption_status = "not_verified";
 };
 
+// 正态单侧容差因子的精确解：k = t'(γ; n−1, z_P·√n) / √n（非中心 t 分位数）。
+// 无法求解时返回 NaN。
+double normal_tolerance_factor_one_sided(std::size_t n, double coverage, double confidence_level);
+
+// 正态双侧容差因子的精确解：求 k 使
+// 2·√(n/2π) ∫₀^∞ P(χ²_{n−1} > (n−1)·r(z)²/k²)·e^{−n z²/2} dz = γ，
+// 其中 r(z) 满足 Φ(z+r) − Φ(z−r) = P。无法求解时返回 NaN。
+double normal_tolerance_factor_two_sided(std::size_t n, double coverage, double confidence_level);
+
 ToleranceIntervalResult normal_tolerance_interval(
     const std::vector<double>& values,
     const std::vector<std::size_t>& source_rows = {},

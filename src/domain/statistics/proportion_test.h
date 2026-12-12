@@ -14,7 +14,10 @@ enum class ProportionMethod {
     exact,
     normal,
     wilson,
-    agresti_coull
+    agresti_coull,
+    // 调整的 Blaker 精确法（Klaschka & Reiczigel 2021），Minitab 新版本双侧备择的默认方法。
+    // 单侧备择时与 exact 相同（Clopper-Pearson）。
+    blaker
 };
 
 struct OneProportionResult {

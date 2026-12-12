@@ -21,7 +21,14 @@ struct MsaType1Result {
     double cg = 0.0;
     double cgk = 0.0;
     double percent_tolerance = 0.0;
+    // When false (zero repeatability), t_statistic, p_value and the bias CI hold
+    // placeholders only and must be reported as missing, never as T = 0 / P = 1.
     bool inference_available = false;
+    // False when the tolerance is missing or the repeatability is zero; cg and cgk
+    // are then placeholders and must be reported as missing.
+    bool capability_available = false;
+    // False when no positive tolerance was supplied; percent_tolerance is a placeholder.
+    bool percent_tolerance_available = false;
     std::vector<RuleEvidence> rules;
     std::vector<DiagnosticMessage> diagnostics;
 };

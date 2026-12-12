@@ -1,6 +1,8 @@
 #include "domain/statistics/quality_extensions.h"
 
+#include "domain/statistics/discrete_probability.h"
 #include "domain/statistics/normal_distribution.h"
+#include "domain/statistics/special_functions.h"
 
 #include <algorithm>
 #include <cmath>
@@ -21,40 +23,9 @@ void add_warning(std::vector<DiagnosticMessage>& d, const char* code, const char
     d.push_back({DiagnosticMessage::Severity::warning, code, msg});
 }
 
-double log_combination(std::size_t n, std::size_t k)
-{
-    if (k > n) {
-        return -std::numeric_limits<double>::infinity();
-    }
-    k = std::min(k, n - k);
-    double sum = 0.0;
-    for (std::size_t i = 1; i <= k; ++i) {
-        sum += std::log(static_cast<double>(n - k + i)) - std::log(static_cast<double>(i));
-    }
-    return sum;
-}
-
-double binomial_pmf(std::size_t x, std::size_t n, double p)
-{
-    if (p <= 0.0) {
-        return x == 0 ? 1.0 : 0.0;
-    }
-    if (p >= 1.0) {
-        return x == n ? 1.0 : 0.0;
-    }
-    return std::exp(log_combination(n, x)
-                    + static_cast<double>(x) * std::log(p)
-                    + static_cast<double>(n - x) * std::log1p(-p));
-}
-
 double binomial_cdf_le(std::size_t x, std::size_t n, double p)
 {
-    double sum = 0.0;
-    const std::size_t upper = std::min(x, n);
-    for (std::size_t i = 0; i <= upper; ++i) {
-        sum += binomial_pmf(i, n, p);
-    }
-    return std::clamp(sum, 0.0, 1.0);
+    return binomial_cdf_accurate(std::min(x, n), n, p);
 }
 
 double chi_square_right_tail(double value, double df)
@@ -83,20 +54,76 @@ double chi_square_right_tail(double value, double df)
         const double lower = sum * std::exp(-x + shape * std::log(x) - std::lgamma(shape));
         return std::clamp(1.0 - lower, 0.0, 1.0);
     }
-    double factor = 1.0;
-    double sum = 1.0;
-    for (int i = 1; i <= max_iter; ++i) {
-        factor *= (shape - static_cast<double>(i)) / x;
-        sum += factor;
-        if (std::abs(factor) < std::abs(sum) * eps) {
-            break;
-        }
-    }
-    return std::clamp(
-        std::exp(-x + shape * std::log(x) - std::lgamma(shape)) * sum, 0.0, 1.0);
+    return upper_regularized_gamma(shape, x);
 }
 
 }  // namespace
+
+AcceptancePlanDesign design_acceptance_plan_binomial(
+    double aql,
+    double rql,
+    double alpha,
+    double beta,
+    std::size_t max_sample_size)
+{
+    AcceptancePlanDesign design;
+    design.aql = aql;
+    design.rql = rql;
+    design.alpha = alpha;
+    design.beta = beta;
+    if (!(aql > 0.0) || !(rql < 1.0) || !(aql < rql)) {
+        add_error(design.diagnostics, "acceptance_design_quality_levels",
+                  "设计抽样方案需要 0 < AQL < RQL < 1。");
+        return design;
+    }
+    if (!(alpha > 0.0) || !(beta > 0.0) || !(alpha + beta < 1.0)) {
+        add_error(design.diagnostics, "acceptance_design_risks",
+                  "生产方风险 α 和使用方风险 β 必须大于 0，且 α + β < 1。");
+        return design;
+    }
+
+    // 固定 c 时 Pa(RQL) 随 n 单调下降，所以每个 c 只需看满足 Pa(RQL) ≤ β 的最小 n：
+    // 它也是该 c 下 Pa(AQL) 最大的可行 n。最小 n 随 c 递增，第一个通过 AQL 条件的就是整体最小 n。
+    std::size_t lower = 1;
+    for (std::size_t c = 0; lower <= max_sample_size; ++c) {
+        lower = std::max(lower, c + 1);
+        // 相邻两个 c 的最小 n 只差 1 / RQL 左右，从上一个结果起按 1、2、4…的步长往上找上界。
+        std::size_t upper = lower;
+        std::size_t stride = 1;
+        while (upper <= max_sample_size && binomial_cdf_accurate(c, upper, rql) > beta) {
+            lower = upper + 1;
+            upper += stride;
+            stride *= 2;
+        }
+        if (upper > max_sample_size) {
+            upper = max_sample_size;
+            if (binomial_cdf_accurate(c, upper, rql) > beta) {
+                break;
+            }
+        }
+        while (lower < upper) {
+            const std::size_t middle = lower + (upper - lower) / 2;
+            if (binomial_cdf_accurate(c, middle, rql) <= beta) {
+                upper = middle;
+            } else {
+                lower = middle + 1;
+            }
+        }
+        const double pa_at_aql = binomial_cdf_accurate(c, lower, aql);
+        if (pa_at_aql >= 1.0 - alpha) {
+            design.found = true;
+            design.sample_size = lower;
+            design.acceptance_number = c;
+            design.pa_at_aql = pa_at_aql;
+            design.pa_at_rql = binomial_cdf_accurate(c, lower, rql);
+            return design;
+        }
+        ++lower;
+    }
+    add_error(design.diagnostics, "acceptance_design_not_found",
+              "在样本量上限内找不到同时满足 α、β 的方案：AQL 与 RQL 太接近，或风险要求太严。");
+    return design;
+}
 
 AcceptanceSamplingResult acceptance_sampling_binomial(
     std::size_t sample_size,
@@ -211,6 +238,144 @@ AnomResult analysis_of_means(
     }
     for (auto& group : result.groups) {
         group.outside_limits = group.mean > result.udl || group.mean < result.ldl;
+    }
+    return result;
+}
+
+namespace {
+
+AnomAttributeResult make_attribute_limits(
+    const std::string& distribution,
+    const std::vector<double>& values,
+    const std::vector<std::size_t>& sample_sizes,
+    const std::vector<std::string>& labels,
+    double alpha,
+    double center,
+    double scale)
+{
+    AnomAttributeResult result;
+    result.distribution = distribution;
+    result.alpha = (alpha > 0.0 && alpha < 1.0) ? alpha : 0.05;
+    const std::size_t k = values.size();
+    if (k < 2) {
+        add_error(result.diagnostics, "anom_attribute_need_two_groups",
+                  "属性 ANOM 至少需要两个组。");
+        return result;
+    }
+    if (!sample_sizes.empty() && sample_sizes.size() != k) {
+        add_error(result.diagnostics, "anom_attribute_size_mismatch",
+                  "比例与样本量向量长度不一致。");
+        return result;
+    }
+    result.groups.reserve(k);
+    for (std::size_t index = 0; index < k; ++index) {
+        AnomAttributeGroup row;
+        row.label = (index < labels.size() && !labels[index].empty())
+            ? labels[index] : std::to_string(index + 1);
+        row.value = values[index];
+        row.n = sample_sizes.empty() ? 1 : sample_sizes[index];
+        result.groups.push_back(row);
+    }
+    if (!(scale > 0.0) || !std::isfinite(center)) {
+        add_error(result.diagnostics, "anom_attribute_degenerate",
+                  "无法计算决策限（中心或尺度无效）。");
+        return result;
+    }
+    const double k_d = static_cast<double>(k);
+    const double z = standard_normal_quantile(1.0 - result.alpha / (2.0 * k_d));
+    const double half = z * scale * std::sqrt((k_d - 1.0) / k_d);
+    result.center = center;
+    result.scale = scale;
+    result.udl = center + half;
+    result.ldl = center - half;
+    result.decision_limit_method = "minitab_normal_approx";
+    add_warning(result.diagnostics, "anom_attribute_limits_approx",
+                "决策限采用 Minitab 正态近似（formula_reference），不是 exact h 表 golden。");
+    for (auto& group : result.groups) {
+        group.outside_limits = group.value > result.udl || group.value < result.ldl;
+    }
+    return result;
+}
+
+}  // namespace
+
+AnomAttributeResult anom_attribute_binomial(
+    const std::vector<double>& proportions,
+    const std::vector<std::size_t>& sample_sizes,
+    const std::vector<std::string>& labels,
+    double alpha)
+{
+    AnomAttributeResult result;
+    result.distribution = "binomial";
+    if (proportions.size() < 2) {
+        add_error(result.diagnostics, "anom_attribute_need_two_groups",
+                  "属性 ANOM 至少需要两个组。");
+        return result;
+    }
+    if (sample_sizes.size() != proportions.size()) {
+        add_error(result.diagnostics, "anom_attribute_size_mismatch",
+                  "比例与样本量向量长度不一致。");
+        return result;
+    }
+    const std::size_t ref_n = sample_sizes.front();
+    for (std::size_t index = 0; index < sample_sizes.size(); ++index) {
+        if (sample_sizes[index] == 0) {
+            add_error(result.diagnostics, "anom_attribute_zero_n",
+                      "样本量必须 ≥ 1。");
+            return result;
+        }
+        if (sample_sizes[index] != ref_n) {
+            add_error(result.diagnostics, "anom_attribute_unequal_n",
+                      "二项 ANOM 要求各组样本量相等。");
+            return result;
+        }
+        const double p = proportions[index];
+        if (!std::isfinite(p) || p < 0.0 || p > 1.0) {
+            add_error(result.diagnostics, "anom_attribute_invalid_proportion",
+                      "比例必须在 [0, 1] 内。");
+            return result;
+        }
+    }
+    const double k = static_cast<double>(proportions.size());
+    const double p_bar = std::accumulate(proportions.begin(), proportions.end(), 0.0) / k;
+    const double n = static_cast<double>(ref_n);
+    result.equal_sample_size = ref_n;
+    if (n * p_bar <= 5.0 || n * (1.0 - p_bar) <= 5.0) {
+        add_warning(result.diagnostics, "anom_attribute_binomial_np",
+                    "np 或 n(1−p) ≤ 5；正态近似可能不可靠。");
+    }
+    const double scale = std::sqrt(p_bar * (1.0 - p_bar) / n);
+    return make_attribute_limits(
+        "binomial", proportions, sample_sizes, labels, alpha, p_bar, scale);
+}
+
+AnomAttributeResult anom_attribute_poisson(
+    const std::vector<double>& counts,
+    const std::vector<std::string>& labels,
+    double alpha)
+{
+    AnomAttributeResult early;
+    early.distribution = "poisson";
+    if (counts.size() < 2) {
+        add_error(early.diagnostics, "anom_attribute_need_two_groups",
+                  "属性 ANOM 至少需要两个组。");
+        return early;
+    }
+    for (double value : counts) {
+        if (!std::isfinite(value) || value < 0.0) {
+            add_error(early.diagnostics, "anom_attribute_invalid_count",
+                      "泊松计数必须为非负有限值。");
+            return early;
+        }
+    }
+    const double k = static_cast<double>(counts.size());
+    const double c_bar = std::accumulate(counts.begin(), counts.end(), 0.0) / k;
+    std::vector<std::size_t> unit_sizes(counts.size(), 1);
+    auto result = make_attribute_limits(
+        "poisson", counts, unit_sizes, labels, alpha, c_bar, std::sqrt(std::max(c_bar, 0.0)));
+    if (c_bar < 5.0) {
+        add_warning(result.diagnostics, "anom_attribute_poisson_small_lambda",
+                    "组均值 λ̄ < 5；正态近似可能不可靠。");
     }
     return result;
 }

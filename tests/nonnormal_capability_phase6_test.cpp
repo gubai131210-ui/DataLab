@@ -17,6 +17,7 @@ using datalab::application::AnalysisService;
 using datalab::application::InterpretationService;
 using datalab::domain::AnalysisConfiguration;
 using datalab::domain::DataTable;
+using datalab::domain::OutputPage;
 using datalab::domain::SpecificationLimits;
 using datalab::domain::statistics::box_cox_apply;
 using datalab::domain::statistics::box_cox_limits_order_ok;
@@ -203,7 +204,7 @@ private slots:
         configuration.variable_columns = {0};
         configuration.specifications.lower = 1.0;
         configuration.specifications.upper = 20.0;
-        const auto page = AnalysisService::capability(table, configuration);
+        auto page = AnalysisService::capability(table, configuration);
         QVERIFY(page.facts.capability.has_value());
         QCOMPARE(page.facts.capability->pass_fail_judgment_allowed, false);
         // Must not silently open commercial-style pass/fail without golden.
@@ -301,7 +302,7 @@ private slots:
         configuration.variable_columns = {0};
         configuration.specifications.lower = 5.0;
         configuration.specifications.upper = 15.0;
-        const auto page = AnalysisService::capability(table, configuration);
+        auto page = AnalysisService::capability(table, configuration);
         QVERIFY(page.facts.capability.has_value());
         QCOMPARE(page.facts.capability->pass_fail_judgment_allowed, false);
         QCOMPARE(QString::fromStdString(page.facts.capability->stability_screen_status),
@@ -629,7 +630,7 @@ private slots:
         configuration.variable_columns = {0};
         configuration.specifications.lower = -10.0;
         configuration.specifications.upper = 10.0;
-        const auto page = AnalysisService::capability(table, configuration);
+        auto page = AnalysisService::capability(table, configuration);
         QVERIFY(page.facts.capability.has_value());
         QCOMPARE(page.facts.capability->pass_fail_judgment_allowed, false);
         QCOMPARE(QString::fromStdString(page.facts.capability->mixture_evidence_type),

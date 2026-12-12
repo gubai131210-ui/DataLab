@@ -56,6 +56,8 @@ GageRrResult crossed_gage_rr(
     const std::vector<double>& measurements,
     const std::vector<std::string>& parts,
     const std::vector<std::string>& operators,
-    double tolerance = 0.0);
+    double tolerance = 0.0,
+    // Pool only for P > alpha. A threshold of 1 keeps the full model.
+    double interaction_removal_alpha = 0.25);
 
 }  // namespace datalab::domain::statistics

@@ -3,6 +3,7 @@
 #include <QMainWindow>
 
 #include <QList>
+#include <map>
 #include <string>
 
 #include "application/learning/worksheet_registry.h"
@@ -18,6 +19,7 @@ class ProjectNavigator;
 class WorksheetView;
 class WorksheetModel;
 namespace datalab::ui { class WorksheetSortFilterProxyModel; }
+class QCloseEvent;
 class QDockWidget;
 class QLabel;
 class QLineEdit;
@@ -49,6 +51,11 @@ private:
     void apply_license_gate();
     void refresh_license_status();
     void save_project();
+    bool confirm_save_before_close();
+    void closeEvent(QCloseEvent* event) override;
+    void set_project_modified(bool modified);
+    bool project_modified_ = false;
+    std::map<std::string, std::vector<datalab::domain::CleaningOperation>> worksheet_cleaning_;
     void export_pdf();
     void exclude_selected_row();
     void clear_exclusions();
@@ -110,6 +117,9 @@ private:
     CommandRegistry* commands_ = nullptr;
     QUndoStack* undo_stack_ = nullptr;
     bool import_in_progress_ = false;
+    bool project_change_blocked();
+    quint64 project_revision_ = 0;
+    quint64 import_revision_ = 0;
     bool suppress_table_edit_undo_ = false;
     AlgorithmHelpDialog* algorithm_help_dialog_ = nullptr;
     FormulaRegistryDialog* formula_registry_dialog_ = nullptr;

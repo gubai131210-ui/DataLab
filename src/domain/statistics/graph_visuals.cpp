@@ -136,25 +136,40 @@ BubblePlotResult bubble_plot(
     const std::vector<double>& sizes,
     const std::vector<std::size_t>& source_rows,
     const std::vector<std::string>& point_groups,
-    const std::vector<std::string>& point_labels)
+    const std::vector<std::string>& point_labels,
+    const BubblePlotOptions& options)
 {
     BubblePlotResult result;
+    result.size_mode = options.size_mode;  // bubble_size_mode
     const std::size_t count =
         std::min({x_values.size(), y_values.size(), sizes.size(), source_rows.size()});
+    double max_size = 0.0;
     for (std::size_t index = 0; index < count; ++index) {
         if (!std::isfinite(x_values[index]) || !std::isfinite(y_values[index])
             || !std::isfinite(sizes[index])) {
             continue;
         }
-        if (sizes[index] < 0.0) {
+        if (sizes[index] <= 0.0) {
             add_error(result.diagnostics, "negative_bubble_size",
-                      "气泡大小不能为负数。");
+                      "气泡大小必须为正数。");
             continue;
+        }
+        max_size = std::max(max_size, sizes[index]);
+    }
+    for (std::size_t index = 0; index < count; ++index) {
+        if (!std::isfinite(x_values[index]) || !std::isfinite(y_values[index])
+            || !std::isfinite(sizes[index]) || sizes[index] <= 0.0) {
+            continue;
+        }
+        double scaled = sizes[index];
+        if (max_size > 0.0) {
+            const double ratio = sizes[index] / max_size;
+            scaled = options.size_mode == "radius" ? std::sqrt(ratio) : ratio;
         }
         result.points.x_values.push_back(x_values[index]);
         result.points.y_values.push_back(y_values[index]);
         result.points.source_rows.push_back(source_rows[index]);
-        result.sizes.push_back(sizes[index]);
+        result.sizes.push_back(scaled);
         if (point_groups.size() == count) {
             result.points.point_groups.push_back(point_groups[index]);
         }
@@ -167,6 +182,52 @@ BubblePlotResult bubble_plot(
                   "气泡图没有可用于绘制的完整观测行。");
     }
     result.points.diagnostics = result.diagnostics;
+    return result;
+}
+
+DotplotResult dotplot(
+    const std::vector<double>& values,
+    const std::vector<std::size_t>& source_rows,
+    const std::vector<std::string>& groups,
+    const DotplotOptions& options)
+{
+    DotplotResult result;
+    result.layout_mode = options.layout_mode;  // dotplot_layout_mode
+    result.jitter = options.jitter;
+    const std::size_t count = std::min(values.size(), source_rows.size());
+    const bool has_groups = groups.size() == count && !groups.empty();
+    std::set<std::string> panel_set;
+    for (std::size_t index = 0; index < count; ++index) {
+        if (!std::isfinite(values[index])) {
+            continue;
+        }
+        result.values.push_back(values[index]);
+        result.source_rows.push_back(source_rows[index]);
+        const std::string group = has_groups ? groups[index] : "";
+        result.groups.push_back(group);
+        if (!group.empty()) {
+            panel_set.insert(group);
+        }
+        double position = 1.0;
+        if (options.layout_mode == "with_groups" && has_groups) {
+            std::vector<std::string> panels(panel_set.begin(), panel_set.end());
+            std::sort(panels.begin(), panels.end());
+            const auto it = std::find(panels.begin(), panels.end(), group);
+            position = 1.0 + static_cast<double>(std::distance(panels.begin(), it));
+            result.panel_labels = panels;
+        }
+        result.positions.push_back(position);
+        double jitter = 0.0;
+        if (options.jitter) {
+            const double seed = static_cast<double>(source_rows[index] % 97) / 97.0;
+            jitter = (seed - 0.5) * options.jitter_amount;
+        }
+        result.jitter_offsets.push_back(jitter);
+    }
+    if (result.values.empty()) {
+        add_error(result.diagnostics, "no_valid_dotplot_values",
+                  "点图没有可用于绘制的数值。");
+    }
     return result;
 }
 
@@ -326,9 +387,13 @@ ParallelPlotResult parallel_plot(
     const std::vector<std::vector<double>>& columns,
     const std::vector<std::string>& labels,
     const std::vector<std::size_t>& source_rows,
-    const std::vector<std::string>& groups)
+    const std::vector<std::string>& groups,
+    const ParallelPlotOptions& options)
 {
     ParallelPlotResult result;
+    result.y_scale_mode = options.y_scale_mode;
+    result.sort_by_variation = options.sort_by_variation;
+    result.parallel_layout = options.parallel_layout;
     result.labels = labels;
     if (columns.size() < 2) {
         add_error(result.diagnostics, "insufficient_variables",
@@ -336,30 +401,88 @@ ParallelPlotResult parallel_plot(
         return result;
     }
     const std::size_t row_count = columns.front().size();
-    result.minima.assign(columns.size(), 0.0);
-    result.maxima.assign(columns.size(), 1.0);
-    for (std::size_t column = 0; column < columns.size(); ++column) {
+    const std::size_t var_count = columns.size();
+
+    std::vector<double> minima(var_count, 0.0);
+    std::vector<double> maxima(var_count, 1.0);
+    std::vector<double> means(var_count, 0.0);
+    std::vector<double> stddevs(var_count, 1.0);
+    std::vector<double> variations(var_count, 0.0);
+
+    for (std::size_t column = 0; column < var_count; ++column) {
         double minimum = std::numeric_limits<double>::infinity();
         double maximum = -std::numeric_limits<double>::infinity();
+        double sum = 0.0;
+        std::size_t count = 0;
         for (const double value : columns[column]) {
             if (!std::isfinite(value)) {
                 continue;
             }
             minimum = std::min(minimum, value);
             maximum = std::max(maximum, value);
+            sum += value;
+            ++count;
         }
-        if (!std::isfinite(minimum) || !std::isfinite(maximum)) {
+        if (!std::isfinite(minimum) || !std::isfinite(maximum) || count == 0) {
             continue;
         }
-        result.minima[column] = minimum;
-        result.maxima[column] = maximum <= minimum ? minimum + 1.0 : maximum;
+        if (maximum <= minimum) {
+            maximum = minimum + 1.0;
+        }
+        minima[column] = minimum;
+        maxima[column] = maximum;
+        means[column] = sum / static_cast<double>(count);
+        double var = 0.0;
+        for (const double value : columns[column]) {
+            if (!std::isfinite(value)) {
+                continue;
+            }
+            const double centered = value - means[column];
+            var += centered * centered;
+        }
+        const double sd = std::sqrt(var / static_cast<double>(count > 1 ? count - 1 : 1));
+        stddevs[column] = sd > 0.0 ? sd : 1.0;
+        variations[column] = options.y_scale_mode == "standard_units"
+            ? stddevs[column]
+            : maximum - minimum;
     }
+
+    std::vector<std::size_t> axis_order(var_count);
+    std::iota(axis_order.begin(), axis_order.end(), 0);
+    if (options.sort_by_variation) {
+        std::sort(axis_order.begin(), axis_order.end(),
+                  [&](std::size_t left, std::size_t right) {
+                      return variations[left] > variations[right];
+                  });
+    }
+
+    std::vector<std::string> ordered_labels;
+    ordered_labels.reserve(var_count);
+    for (std::size_t axis : axis_order) {
+        ordered_labels.push_back(labels[axis]);
+    }
+    result.labels = ordered_labels;
+
+    result.minima.assign(var_count, 0.0);
+    result.maxima.assign(var_count, 1.0);
+
     for (std::size_t row = 0; row < row_count; ++row) {
         std::vector<double> observation;
-        observation.reserve(columns.size());
-        for (const std::vector<double>& column : columns) {
-            observation.push_back(row < column.size() ? column[row]
-                                                      : std::numeric_limits<double>::quiet_NaN());
+        observation.reserve(var_count);
+        for (std::size_t axis = 0; axis < var_count; ++axis) {
+            const std::size_t column = axis_order[axis];
+            const double raw = row < columns[column].size()
+                ? columns[column][row]
+                : std::numeric_limits<double>::quiet_NaN();
+            double scaled = raw;
+            if (std::isfinite(raw)) {
+                if (options.y_scale_mode == "percent_range") {
+                    scaled = (raw - minima[column]) / (maxima[column] - minima[column]);
+                } else if (options.y_scale_mode == "standard_units") {
+                    scaled = (raw - means[column]) / stddevs[column];
+                }
+            }
+            observation.push_back(scaled);
         }
         result.rows.push_back(std::move(observation));
         if (row < source_rows.size()) {
@@ -624,6 +747,220 @@ PiePlotResult pie_plot(
         result.values.push_back(other);
         result.percents.push_back(100.0 * other / total);
         result.member_source_rows.push_back(std::move(other_members));
+    }
+    return result;
+}
+
+namespace {
+
+constexpr double kSimplexSqrt3Half = 0.8660254037844386;
+
+void project_simplex_point(
+    const std::vector<double>& comps,
+    double* out_x,
+    double* out_y)
+{
+    const double x2 = comps.size() > 1 ? comps[1] : 0.0;
+    const double x3 = comps.size() > 2 ? comps[2] : 0.0;
+    *out_x = x2 + 0.5 * x3;
+    *out_y = kSimplexSqrt3Half * x3;
+}
+
+std::vector<double> normalize_three_components(
+    const std::vector<double>& row,
+    std::size_t drop_index)
+{
+    std::vector<double> kept;
+    for (std::size_t index = 0; index < row.size(); ++index) {
+        if (index != drop_index) {
+            kept.push_back(row[index]);
+        }
+    }
+    double sum = 0.0;
+    for (const double value : kept) {
+        sum += value;
+    }
+    if (sum <= 0.0) {
+        return kept;
+    }
+    for (double& value : kept) {
+        value /= sum;
+    }
+    return kept;
+}
+
+}  // namespace
+
+SimplexDesignPlotResult simplex_design_plot(
+    const std::vector<std::vector<double>>& component_rows,
+    const std::vector<std::size_t>& source_rows,
+    const std::vector<std::string>& point_labels,
+    const SimplexDesignPlotOptions& options)
+{
+    SimplexDesignPlotResult result;
+    result.layout_mode = options.layout_mode;
+    result.unit_mode = options.unit_mode;
+    const std::size_t row_count = std::min(component_rows.size(), source_rows.size());
+    if (row_count == 0) {
+        add_error(result.diagnostics, "no_rows", "混料三角图没有可用行。");
+        return result;
+    }
+    const std::size_t q = component_rows.front().size();
+    if (q < 3 || q > 4) {
+        add_error(result.diagnostics, "invalid_component_count",
+                  "混料三角图仅支持 3～4 个分量列。");
+        return result;
+    }
+  result.component_count = q;
+    for (std::size_t row_index = 0; row_index < row_count; ++row_index) {
+        if (component_rows[row_index].size() != q) {
+            add_error(result.diagnostics, "ragged_components",
+                      "分量列行宽不一致。");
+            return result;
+        }
+    }
+
+    if (q == 4 && options.layout_mode != "matrix") {
+        add_error(result.diagnostics, "q4_requires_matrix",
+                  "4 分量须使用矩阵布局。");
+        return result;
+    }
+
+    const bool use_matrix = options.layout_mode == "matrix" && q == 4;
+    const std::size_t panel_count = use_matrix ? 4 : 1;
+    result.panels.resize(panel_count);
+    for (std::size_t panel = 0; panel < panel_count; ++panel) {
+        const std::size_t drop = use_matrix ? panel : 0;
+        result.panels[panel].dropped_component_index = drop;
+        result.panels[panel].title = use_matrix
+            ? "omit component " + std::to_string(drop + 1)
+            : "simplex";
+    }
+
+    constexpr double kSumTolerance = 1e-3;
+    for (std::size_t row_index = 0; row_index < row_count; ++row_index) {
+        const auto& row = component_rows[row_index];
+        double sum = 0.0;
+        for (const double value : row) {
+            if (!std::isfinite(value) || value < 0.0) {
+                add_error(result.diagnostics, "invalid_proportions",
+                          "分量须为非负有限数。");
+                continue;
+            }
+            sum += value;
+        }
+        if (std::abs(sum - 1.0) > kSumTolerance) {
+            add_error(result.diagnostics, "row_sum_not_one",
+                      "分量行和须约等于 1（proportions）。");
+            continue;
+        }
+        const std::string label =
+            options.label_mode == "label_column" && row_index < point_labels.size()
+                ? point_labels[row_index]
+                : (options.label_mode == "run_order"
+                       ? std::to_string(row_index + 1)
+                       : std::string{});
+        for (std::size_t panel = 0; panel < panel_count; ++panel) {
+            std::vector<double> comps = use_matrix
+                ? normalize_three_components(row, panel)
+                : (q == 3 ? row : normalize_three_components(row, 0));
+            if (comps.size() < 3) {
+                continue;
+            }
+            double px = 0.0;
+            double py = 0.0;
+            project_simplex_point(comps, &px, &py);
+            auto& points = result.panels[panel].points;
+            points.x_values.push_back(px);
+            points.y_values.push_back(py);
+            points.source_rows.push_back(source_rows[row_index]);
+            if (!label.empty()) {
+                points.point_labels.push_back(label);
+            }
+        }
+    }
+
+    for (auto& panel : result.panels) {
+        if (panel.points.x_values.empty()) {
+            add_error(result.diagnostics, "no_valid_simplex_points",
+                      "混料三角图没有可绘制的点。");
+        }
+    }
+    return result;
+}
+
+MosaicPlotResult mosaic_plot(
+    const std::vector<std::vector<std::string>>& categories_by_column,
+    const std::vector<std::size_t>& source_rows,
+    const MosaicPlotOptions& options)
+{
+    MosaicPlotResult result;
+    result.measure_mode = options.measure_mode;
+    const std::size_t column_count = categories_by_column.size();
+    if (column_count < 2 || column_count > 3) {
+        add_error(result.diagnostics, "invalid_column_count",
+                  "马赛克图需要 2～3 个分类列。");
+        return result;
+    }
+    const std::size_t row_count = source_rows.size();
+    for (const auto& column : categories_by_column) {
+        if (column.size() != row_count) {
+            add_error(result.diagnostics, "ragged_categories",
+                      "分类列行数与 source_row 不一致。");
+            return result;
+        }
+    }
+
+    std::map<std::string, std::vector<std::size_t>> combos;
+    for (std::size_t row_index = 0; row_index < row_count; ++row_index) {
+        std::string key;
+        for (std::size_t col = 0; col < column_count; ++col) {
+            const std::string value = categories_by_column[col][row_index].empty()
+                ? "(空)"
+                : categories_by_column[col][row_index];
+            if (col > 0) {
+                key += "|";
+            }
+            key += value;
+        }
+        combos[key].push_back(source_rows[row_index]);
+    }
+
+    result.combination_count = combos.size();
+    if (combos.size() > options.max_combinations) {
+        add_error(result.diagnostics, "too_many_combinations",
+                  "分类组合数超过上限；请减少列或筛选数据。");
+        return result;
+    }
+    if (combos.empty()) {
+        add_error(result.diagnostics, "no_combinations", "马赛克图没有有效分类组合。");
+        return result;
+    }
+
+    std::vector<std::pair<std::string, std::vector<std::size_t>>> ordered;
+    for (const auto& entry : combos) {
+        ordered.push_back(entry);
+    }
+    if (options.sort_mode == "alphabetical") {
+        std::sort(ordered.begin(), ordered.end(),
+                  [](const auto& left, const auto& right) {
+                      return left.first < right.first;
+                  });
+    } else {
+        std::sort(ordered.begin(), ordered.end(),
+                  [](const auto& left, const auto& right) {
+                      return left.second.size() > right.second.size();
+                  });
+    }
+
+    const double total = static_cast<double>(row_count);
+    for (const auto& entry : ordered) {
+        result.combination_labels.push_back(entry.first);
+        const double count = static_cast<double>(entry.second.size());
+        result.values.push_back(options.measure_mode == "proportion" && total > 0.0
+            ? count / total
+            : count);
+        result.member_source_rows.push_back(entry.second);
     }
     return result;
 }

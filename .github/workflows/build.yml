@@ -3,27 +3,49 @@ name: DataLab build
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   windows:
-    runs-on: windows-latest
+    runs-on: windows-2022
+    timeout-minutes: 100
+    defaults:
+      run:
+        shell: pwsh
     steps:
-      - uses: actions/checkout@v4
-      - name: Install Qt
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install Qt and matching MinGW
         uses: jurplel/install-qt-action@v4
         with:
           version: "6.8.3"
           arch: win64_mingw
-          modules: qtsvg qtserialport
-      - name: Configure
-        shell: pwsh
-        run: cmake -S . -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
+          setup-python: "false"
+          # SVG ships in the base archive. Request only optional modules here.
+          modules: qtserialport
+          tools: tools_mingw1310,qt.tools.win64_mingw1310
+          add-tools-to-path: "true"
+      - name: Configure standalone Release
+        run: |
+          $bin = Join-Path $env:QT_ROOT_DIR "../../Tools/mingw1310_64/bin"
+          $compiler = (Resolve-Path -LiteralPath $bin -ErrorAction Stop).Path
+          $env:PATH = "$compiler;$env:PATH"
+          $compiler | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDATALAB_ANALYTICS_ONLY=ON `
+            "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR" "-DCMAKE_C_COMPILER=$compiler/gcc.exe" `
+            "-DCMAKE_CXX_COMPILER=$compiler/g++.exe"
       - name: Build
-        shell: pwsh
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel 2
       - name: Layering check
-        shell: pwsh
         run: ./tools/check_layering.ps1
       - name: Test
-        shell: pwsh
-        run: ctest --test-dir build --output-on-failure
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --test-dir build --no-tests=error --output-on-failure --timeout 300 --output-junit results.xml
+      - name: Verify portable Release package
+        run: cmake --build build --target package_dist

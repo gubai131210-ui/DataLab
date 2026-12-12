@@ -2,6 +2,8 @@
 
 #include "domain/statistics/hypothesis_tests.h"
 #include "domain/statistics/normal_distribution.h"
+#include "domain/statistics/special_functions.h"
+#include "domain/statistics/studentized_range.h"
 
 #include "domain/statistics/model_scale.h"
 
@@ -110,43 +112,13 @@ double fisher_two_sided(
     return std::clamp(probability, 0.0, 1.0);
 }
 
-double regularized_gamma_q(double shape, double value)
+std::optional<double> chi_square_p_value(double statistic, double degrees_of_freedom)
 {
-    if (!(shape > 0.0) || value < 0.0) {
-        return std::numeric_limits<double>::quiet_NaN();
+    const double p_value = chi_square_survival(statistic, degrees_of_freedom);
+    if (!std::isfinite(p_value)) {
+        return std::nullopt;
     }
-    if (value == 0.0) {
-        return 1.0;
-    }
-    constexpr int max_iterations = 200;
-    constexpr double epsilon = 3.0e-14;
-    constexpr double tiny = 1.0e-300;
-    if (value < shape + 1.0) {
-        double term = 1.0 / shape;
-        double sum = term;
-        for (int index = 1; index <= max_iterations; ++index) {
-            term *= value / (shape + static_cast<double>(index));
-            sum += term;
-            if (std::abs(term) < std::abs(sum) * epsilon) {
-                break;
-            }
-        }
-        return 1.0 - sum * std::exp(-value + shape * std::log(value)
-            - std::lgamma(shape));
-    }
-    double inverse = 1.0 / value;
-    double factor = 1.0;
-    double sum = 1.0;
-    for (int index = 1; index <= max_iterations; ++index) {
-        factor *= (shape - static_cast<double>(index)) * inverse;
-        sum += factor;
-        if (std::abs(factor) < std::abs(sum) * epsilon) {
-            break;
-        }
-    }
-    const double continued = std::exp(-value + shape * std::log(value)
-        - std::lgamma(shape)) * sum;
-    return std::clamp(continued, 0.0, 1.0);
+    return p_value;
 }
 
 }  // namespace
@@ -210,7 +182,7 @@ PairedTTestResult paired_t_test(
             ? cdf
             : alternative == TestAlternative::greater
                 ? 1.0 - cdf
-                : std::clamp(2.0 * (1.0 - student_t_cdf(
+                : std::clamp(2.0 * (student_t_upper_tail(
                     std::abs(result.t_statistic), result.degrees_of_freedom)), 0.0, 1.0);
     }
     const double alpha = 1.0 - confidence_level;
@@ -281,13 +253,18 @@ TukeyResult tukey_multiple_comparisons(
     }
     result.error_mean_square = moments.scale.square(mse);
     result.error_degrees_of_freedom = static_cast<double>(error_df);
-    const std::size_t comparison_count = groups.size() * (groups.size() - 1) / 2;
-    const double alpha = 1.0 - confidence_level;
-    result.method = "bonferroni_t_approximation";
-    result.individual_confidence_level =
-        1.0 - alpha / static_cast<double>(comparison_count);
-    const double critical = std::sqrt(2.0) * student_t_quantile(
-        1.0 - alpha / static_cast<double>(comparison_count * 2), result.error_degrees_of_freedom);
+    // Tukey-Kramer：临界值取学生化极差分布 q(1-α; k, 误差 DF)，
+    // 区间为 差值 ± q / √2 × SE(差值)，SE(差值) = sqrt(MSE (1/ni + 1/nj))。
+    const double group_count = static_cast<double>(groups.size());
+    const double critical = studentized_range_quantile(
+        confidence_level, group_count, result.error_degrees_of_freedom);
+    if (!std::isfinite(critical)) {
+        add_error(result.diagnostics, "tukey_critical_unavailable",
+                  "无法计算学生化极差分布的临界值。");
+        return result;
+    }
+    result.individual_confidence_level = 1.0 - 2.0 * student_t_cdf(
+        -critical / std::sqrt(2.0), result.error_degrees_of_freedom);
     for (std::size_t first = 0; first < groups.size(); ++first) {
         for (std::size_t second = first + 1; second < groups.size(); ++second) {
             TukeyComparison comparison;
@@ -309,16 +286,12 @@ TukeyResult tukey_multiple_comparisons(
             const auto half_width = critical * se / std::sqrt(2.0L);
             comparison.confidence_lower = moments.scale.distance(difference - half_width);
             comparison.confidence_upper = moments.scale.distance(difference + half_width);
-            comparison.adjusted_p_value = std::clamp(
-                static_cast<double>(comparison_count) * 2.0
-                    * student_t_cdf(-t, result.error_degrees_of_freedom),
-                0.0, 1.0);
+            comparison.adjusted_p_value = studentized_range_upper_tail(
+                comparison.q_statistic, group_count, result.error_degrees_of_freedom);
             comparison.significant = std::abs(difference) > half_width;
             result.comparisons.push_back(comparison);
         }
     }
-    add_warning(result.diagnostics, "tukey_studentized_range_approximation",
-                "成对比较采用 Bonferroni 校正的 t 分布近似。");
     result.rules.push_back({
         "family_error_rate", "not_triggered",
         "Tukey 同时置信水平 = "
@@ -475,7 +448,7 @@ TwoProportionsResult two_proportions_test(
         ? cdf
         : alternative == TestAlternative::greater
             ? 1.0 - cdf
-            : std::clamp(2.0 * (1.0 - standard_normal_cdf(
+            : std::clamp(2.0 * (standard_normal_upper_tail(
                 std::abs(result.z_statistic))), 0.0, 1.0);
     const double critical = alternative == TestAlternative::two_sided
         ? normal_quantile(0.5 + confidence_level / 2.0)
@@ -631,11 +604,10 @@ ChiSquareResult chi_square_association(
     }
     result.degrees_of_freedom = static_cast<double>(
         (result.rows - 1) * (result.columns - 1));
-    result.p_value = regularized_gamma_q(
-        result.degrees_of_freedom / 2.0, result.pearson_statistic / 2.0);
-    result.likelihood_ratio_p_value = regularized_gamma_q(
-        result.degrees_of_freedom / 2.0,
-        result.likelihood_ratio_statistic / 2.0);
+    result.p_value = chi_square_p_value(
+        result.pearson_statistic, result.degrees_of_freedom);
+    result.likelihood_ratio_p_value = chi_square_p_value(
+        result.likelihood_ratio_statistic, result.degrees_of_freedom);
     for (const ChiSquareCell& cell : result.cells) {
         if (cell.expected < 1.0) {
             add_warning(result.diagnostics, "expected_count_below_one",
@@ -715,8 +687,8 @@ ChiSquareGofResult chi_square_goodness_of_fit(
         }
         result.categories.push_back(row);
     }
-    result.p_value = regularized_gamma_q(
-        result.degrees_of_freedom / 2.0, result.pearson_statistic / 2.0);
+    result.p_value = chi_square_p_value(
+        result.pearson_statistic, result.degrees_of_freedom);
     double min_expected = std::numeric_limits<double>::infinity();
     for (const auto& row : result.categories) {
         min_expected = std::min(min_expected, row.expected);

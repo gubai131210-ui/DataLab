@@ -10,6 +10,14 @@ public:
         const domain::DataTable& table,
         const domain::AnalysisConfiguration& configuration);
 
+    static domain::OutputPage graph_gallery(
+        const domain::DataTable& table,
+        const domain::AnalysisConfiguration& configuration);
+
+    static domain::OutputPage chi_square_mosaic_link(
+        const domain::DataTable& table,
+        const domain::AnalysisConfiguration& configuration);
+
     static domain::OutputPage scatter(
         const domain::DataTable& table,
         const domain::AnalysisConfiguration& configuration);
@@ -37,6 +45,9 @@ public:
     static domain::OutputPage parallel(
         const domain::DataTable& table,
         const domain::AnalysisConfiguration& configuration);
+    static domain::OutputPage dotplot(
+        const domain::DataTable& table,
+        const domain::AnalysisConfiguration& configuration);
     static domain::OutputPage heatmap(
         const domain::DataTable& table,
         const domain::AnalysisConfiguration& configuration);
@@ -62,6 +73,18 @@ public:
         const domain::DataTable& table,
         const domain::AnalysisConfiguration& configuration);
     static domain::OutputPage bar(
+        const domain::DataTable& table,
+        const domain::AnalysisConfiguration& configuration);
+    static domain::OutputPage simplex_design_plot(
+        const domain::DataTable& table,
+        const domain::AnalysisConfiguration& configuration);
+    static domain::OutputPage mosaic(
+        const domain::DataTable& table,
+        const domain::AnalysisConfiguration& configuration);
+    static domain::OutputPage histogram(
+        const domain::DataTable& table,
+        const domain::AnalysisConfiguration& configuration);
+    static domain::OutputPage box(
         const domain::DataTable& table,
         const domain::AnalysisConfiguration& configuration);
 };

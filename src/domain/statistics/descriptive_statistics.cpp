@@ -45,7 +45,8 @@ std::optional<DescriptiveStatisticsResult> DescriptiveStatistics::calculate(
     // plotting and source-row mapping still see the original measurement order.
     std::vector<double> scratch = observations;
     const auto percentile = [&](double position) {
-        const double rank = position * (scratch.size() - 1.0);
+        // One-based p(n+1) rank, clamped at the sample endpoints.
+        const double rank = position * (scratch.size() + 1.0) - 1.0;
         if (rank <= 0.0) {
             return result.minimum;
         }

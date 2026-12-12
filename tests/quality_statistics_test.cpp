@@ -336,9 +336,10 @@ void QualityStatisticsTest::calculatesExpandedDescriptiveStatistics()
     QVERIFY(result.has_value());
     QCOMPARE(result->sum, 15.0);
     QCOMPARE(result->range, 7.0);
-    QCOMPARE(result->first_quartile, 1.75);
-    QCOMPARE(result->third_quartile, 5.0);
-    QCOMPARE(result->interquartile_range, 3.25);
+    // Minitab 口径：四分位数的位置是 p(n+1)。
+    QCOMPARE(result->first_quartile, 1.25);
+    QCOMPARE(result->third_quartile, 7.0);
+    QCOMPARE(result->interquartile_range, 5.75);
     QVERIFY(qAbs(result->variance - 28.75 / 3.0) < 1.0e-12);
 }
 
@@ -371,8 +372,14 @@ void QualityStatisticsTest::enforcesStrictSubgroups()
     table.rows.push_back({"5", "B"});
     const auto invalid = datalab::application::AnalysisService::xbar_range(
         table, configuration);
-    QVERIFY(!invalid.diagnostics.empty());
-    QVERIFY(invalid.tables.empty());
+    // 子组大小不等时按各子组实际大小计算控制限（Minitab 口径），并给出提示。
+    QVERIFY(!invalid.tables.empty());
+    const bool notes_unequal_sizes = std::any_of(
+        invalid.diagnostics.cbegin(), invalid.diagnostics.cend(),
+        [](const datalab::domain::DiagnosticMessage& diagnostic) {
+            return diagnostic.code == "unequal_subgroup_sizes";
+        });
+    QVERIFY(notes_unequal_sizes);
 }
 
 void QualityStatisticsTest::buildsSubgroupChartOutput()
@@ -430,7 +437,14 @@ void QualityStatisticsTest::detectsTestEightWithoutAlternation()
         {20, 20, 20, 20, 20, 20, 20, 20},
         {100, 100, 100, 100, 100, 100, 100, 100},
         options);
-    QVERIFY(!result.special_cause_points[7].empty());
+    // 计数型（含 Laney）控制图只适用检验 1–4：检验 8 被忽略并给出诊断。
+    QVERIFY(result.special_cause_points.size() < 8 || result.special_cause_points[7].empty());
+    const bool ignored = std::any_of(
+        result.diagnostics.cbegin(), result.diagnostics.cend(),
+        [](const datalab::domain::DiagnosticMessage& diagnostic) {
+            return diagnostic.code == "test_not_applicable";
+        });
+    QVERIFY(ignored);
 }
 
 void QualityStatisticsTest::laneyPhaseLabelsBreakTestTwo()
@@ -1893,8 +1907,21 @@ void QualityStatisticsTest::calculatesGageRrAndNonparametric()
     }
 
     // # source: formula_reference — Steel-Dwass pairwise Wilcoxon + asymptotic TK
-    const auto steel = datalab::domain::statistics::steel_dwass_pairwise(
+    // 每组 3 个时完全分离的两组 |Z| = 4.5/√5.25 = 1.96，低于临界值
+    // z(1 − 0.05/6) = 2.394，不可能显著；旧断言只在正态分位数上尾符号
+    // 取反（临界值为负）时才成立。
+    const auto steel_small = datalab::domain::statistics::steel_dwass_pairwise(
         {{1.0, 2.0, 3.0}, {4.0, 5.0, 6.0}, {7.0, 8.0, 9.0}},
+        {"A", "B", "C"}, 0.05);
+    QCOMPARE(steel_small.size(), std::size_t{3});
+    for (const auto& comparison : steel_small) {
+        QVERIFY(!comparison.significant);
+    }
+    // 每组 6 个时 |Z| = 18/√39 = 2.88 ≥ 2.394，应显著。
+    const auto steel = datalab::domain::statistics::steel_dwass_pairwise(
+        {{1.0, 2.0, 3.0, 4.0, 5.0, 6.0},
+         {7.0, 8.0, 9.0, 10.0, 11.0, 12.0},
+         {13.0, 14.0, 15.0, 16.0, 17.0, 18.0}},
         {"A", "B", "C"}, 0.05);
     QCOMPARE(steel.size(), std::size_t{3});
     bool saw_steel_ac = false;
@@ -3347,7 +3374,7 @@ void QualityStatisticsTest::johnsonAndNonnormalCapability()
     }
     const SpecificationLimits weibull_specs{5.0, 20.0, std::nullopt};
     const auto nonnormal = ProcessCapability::calculate_nonnormal(
-        weibull_sample, weibull_specs, "weibull");
+        weibull_sample, weibull_specs, "weibull", "z_score");
     QVERIFY(nonnormal.pp.has_value());
     QVERIFY(nonnormal.ppk.has_value());
     QVERIFY(!nonnormal.cp.has_value());
@@ -3356,8 +3383,36 @@ void QualityStatisticsTest::johnsonAndNonnormalCapability()
     const double expected_pp =
         (datalab::domain::statistics::standard_normal_quantile(f_usl)
          - datalab::domain::statistics::standard_normal_quantile(f_lsl)) / 6.0;
-    QVERIFY(qAbs(*nonnormal.pp - (*nonnormal.z_usl - *nonnormal.z_lsl) / 6.0) < 1.0e-12);
+    QVERIFY(nonnormal.z_lsl.has_value() && *nonnormal.z_lsl > 0.0);
+    QVERIFY(qAbs(*nonnormal.pp - (*nonnormal.z_usl + *nonnormal.z_lsl) / 6.0) < 1.0e-12);
     QVERIFY(qAbs(*nonnormal.pp - expected_pp) / std::abs(expected_pp) < 0.05);
+
+    // 默认的 ISO 百分位法：Pp = (USL − LSL) / (X0.99865 − X0.00135)，真值用 Weibull(2, 10)。
+    const auto iso = ProcessCapability::calculate_nonnormal(
+        weibull_sample, weibull_specs, "weibull");
+    QCOMPARE(iso.nonnormal_method, std::string("iso"));
+    const auto weibull_quantile = [](double probability) {
+        return 10.0 * std::sqrt(-std::log(1.0 - probability));
+    };
+    const double expected_iso_pp =
+        (20.0 - 5.0) / (weibull_quantile(0.99865) - weibull_quantile(0.00135));
+    QVERIFY(iso.pp.has_value());
+    QVERIFY(qAbs(*iso.pp - expected_iso_pp) / expected_iso_pp < 0.05);
+    QVERIFY(iso.overall_standard_deviation > 0.0);
+
+    // 非正观测被剔除时要报数，N 只计参与拟合的观测。
+    std::vector<double> with_non_positive = weibull_sample;
+    with_non_positive.push_back(0.0);
+    with_non_positive.push_back(-1.0);
+    const auto trimmed = ProcessCapability::calculate_nonnormal(
+        with_non_positive, weibull_specs, "weibull");
+    QCOMPARE(trimmed.sample_size, weibull_sample.size());
+    const bool reports_removed = std::any_of(
+        trimmed.diagnostics.cbegin(), trimmed.diagnostics.cend(),
+        [](const datalab::domain::DiagnosticMessage& diagnostic) {
+            return diagnostic.code == "non_positive_observations_removed";
+        });
+    QVERIFY(reports_removed);
 
     datalab::domain::DataTable table;
     table.columns = {"Value"};
@@ -3534,13 +3589,16 @@ void QualityStatisticsTest::acceptanceAnomPoissonCorrelationDeepen()
         }
     }
 
-    // # source: formula_reference — constant Poisson counts yield large p.
+    // # source: hand calculation — λ̂ = 3，类别 2/3/4 的观测 1/3/1，期望
+    // 1.120/1.120/2.760（未用概率并入末类），χ² = 4.291，df = 1，
+    // P = erfc(√(χ²/2)) ≈ 0.038。旧断言 p > 0.5 只在卡方右尾公式出错
+    // （被截断成 1）时才成立。
     {
         const auto gof = datalab::domain::statistics::poisson_goodness_of_fit(
             {3.0, 3.0, 4.0, 2.0, 3.0});
         QCOMPARE(gof.n, std::size_t{5});
         QVERIFY(gof.p_value.has_value());
-        QVERIFY(*gof.p_value > 0.5);
+        QVERIFY(std::abs(*gof.p_value - 0.0383) < 0.002);
 
         datalab::domain::DataTable table;
         table.columns = {"Count"};

@@ -30,8 +30,9 @@ void DescriptiveStatisticsTest::calculatesMeanAndRange()
     QCOMPARE(result->minimum, 1.0);
     QCOMPARE(result->maximum, 4.0);
     QCOMPARE(result->median, 2.5);
-    QCOMPARE(result->first_quartile, 1.75);
-    QCOMPARE(result->third_quartile, 3.25);
+    // Minitab 口径：四分位数的位置是 p(n+1)。
+    QCOMPARE(result->first_quartile, 1.25);
+    QCOMPARE(result->third_quartile, 3.75);
 }
 
 void DescriptiveStatisticsTest::calculatesPopulationAndSampleStandardDeviation()

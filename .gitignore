@@ -15,3 +15,12 @@ __pycache__/
 /test-results.xml
 
 dist/
+
+# Local builds, delivery packages and administrator state
+/dist/
+/dist-license-admin/
+/build/
+/build-*/
+/License.zip
+**/license_private.key
+**/license_admin.db*

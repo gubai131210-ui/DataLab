@@ -52,7 +52,7 @@ MsaType1Result msa_type1(const std::vector<double>& measurements,
     r.degrees_of_freedom = static_cast<double>(r.count - 1);
     if (r.standard_deviation > 0.0 && r.bias_standard_error > 0.0) {
         r.inference_available = true;
-        r.p_value = std::clamp(2.0 * (1.0 - student_t_cdf(
+        r.p_value = std::clamp(2.0 * (student_t_upper_tail(
               std::abs(r.t_statistic), r.degrees_of_freedom)), 0.0, 1.0);
         const double critical = student_t_quantile(
             0.5 + confidence_level / 2.0, r.degrees_of_freedom);
@@ -71,12 +71,16 @@ MsaType1Result msa_type1(const std::vector<double>& measurements,
             "不要把 p=1 或缺失推断解释为“无偏倚”。"});
     }
     if (tolerance > 0.0 && r.standard_deviation > 0.0) {
-        r.cg = tolerance / (6.0 * r.standard_deviation);
-        const double half_tolerance = tolerance / 2.0;
-        r.cgk = std::min(half_tolerance - r.bias, half_tolerance + r.bias)
+        // Type 1 量具研究只允许量具占用公差的 K%（通行默认 K = 20，研究变异 6s）：
+        // Cg = (K/100 · Tol) / (6s)，Cgk = (K/200 · Tol − |偏倚|) / (3s)。
+        constexpr double kTolerancePercent = 20.0;
+        r.cg = (kTolerancePercent / 100.0 * tolerance) / (6.0 * r.standard_deviation);
+        r.cgk = (kTolerancePercent / 200.0 * tolerance - std::abs(r.bias))
             / (3.0 * r.standard_deviation);
+        r.capability_available = true;
     }
-    r.percent_tolerance = tolerance > 0.0
+    r.percent_tolerance_available = tolerance > 0.0;
+    r.percent_tolerance = r.percent_tolerance_available
         ? 6.0 * r.standard_deviation / tolerance * 100.0 : 0.0;
     if (tolerance <= 0.0) {
         r.rules.push_back({
@@ -146,7 +150,7 @@ BiasLinearityResult bias_linearity(const std::vector<double>& references,
         if (r.slope_standard_error > 0.0) {
             const double t_statistic = r.slope / r.slope_standard_error;
             r.slope_p_value = std::clamp(
-                2.0 * (1.0 - student_t_cdf(
+                2.0 * (student_t_upper_tail(
                     std::abs(t_statistic), degrees_of_freedom)),
                 0.0, 1.0);
         }
@@ -187,7 +191,7 @@ BiasLinearityResult bias_linearity(const std::vector<double>& references,
         if (r.intercept_standard_error > 0.0) {
             const double intercept_t = r.intercept / *r.intercept_standard_error;
             r.intercept_p_value = std::clamp(
-                2.0 * (1.0 - student_t_cdf(
+                2.0 * (student_t_upper_tail(
                     std::abs(intercept_t), degrees_of_freedom)),
                 0.0, 1.0);
         }
@@ -219,7 +223,7 @@ BiasLinearityResult bias_linearity(const std::vector<double>& references,
                     / std::sqrt(static_cast<double>(level.valid_count));
                 level.t_statistic = level.bias / *level.standard_error;
                 level.p_value = std::clamp(
-                    2.0 * (1.0 - student_t_cdf(
+                    2.0 * (student_t_upper_tail(
                         std::abs(*level.t_statistic), level_df)),
                     0.0, 1.0);
             }
@@ -227,18 +231,16 @@ BiasLinearityResult bias_linearity(const std::vector<double>& references,
         r.levels.push_back(level);
     }
     r.average_bias = ybar;
-    if (references.size() >= 2) {
-        const double overall_std = std::sqrt(std::max(0.0, variance(bias, ybar)));
-        if (overall_std > 0.0) {
-            const double overall_df = static_cast<double>(references.size() - 1);
-            const double overall_se = overall_std
-                / std::sqrt(static_cast<double>(references.size()));
-            r.average_bias_t = ybar / overall_se;
-            r.average_bias_p = std::clamp(
-                2.0 * (1.0 - student_t_cdf(
-                    std::abs(*r.average_bias_t), overall_df)),
-                0.0, 1.0);
-        }
+    // Minitab / AIAG 偏倚与线性口径：平均偏倚 t 检验使用回归残差标准差 s = sqrt(MSE)
+    // 及自由度 df = n - 2，避免把线性斜率引起的水平间差异混入误差项。
+    if (degrees_of_freedom > 0.0 && r.residual_s.has_value() && *r.residual_s > 0.0) {
+        const double avg_bias_se = *r.residual_s
+            / std::sqrt(static_cast<double>(references.size()));
+        r.average_bias_t = ybar / avg_bias_se;
+        r.average_bias_p = std::clamp(
+            2.0 * (student_t_upper_tail(
+                std::abs(*r.average_bias_t), degrees_of_freedom)),
+            0.0, 1.0);
     }
     if (process_variation.has_value()) {
         if (!std::isfinite(*process_variation) || *process_variation <= 0.0) {

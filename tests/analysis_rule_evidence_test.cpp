@@ -114,8 +114,11 @@ void AnalysisRuleEvidenceTest::gageKeepsInteractionAndNdcEvidence()
          "B", "B", "B", "B", "B", "B", "B", "B", "B"},
         5.0);
     QCOMPARE(gage.design_balanced, true);
-    QCOMPARE(gage.interaction_retained, true);
+    // 这组数据的交互 P 值大于 0.25：按项目默认规则并入重复性，但仍回显交互 P 值。
     QVERIFY(gage.interaction_p_value.has_value());
+    QVERIFY(*gage.interaction_p_value > 0.25);
+    QCOMPARE(gage.interaction_retained, false);
+    QCOMPARE(gage.interaction_reduction_recommended, true);
     QVERIFY(gage.variance_components.size() >= 7);
     bool has_operator_part = false;
     for (const auto& component : gage.variance_components) {

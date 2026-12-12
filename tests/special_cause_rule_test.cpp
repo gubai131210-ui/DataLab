@@ -72,8 +72,9 @@ void SpecialCauseRuleTest::applicableRulesMatchChartKind()
 {
     QCOMPARE(applicable_special_cause_tests(ControlChartKind::individuals),
              (std::vector<int>{1, 2, 3, 4, 5, 6, 7, 8}));
+    // Minitab 的计数型控制图只提供检验 1–4。
     QCOMPARE(applicable_special_cause_tests(ControlChartKind::attribute),
-             (std::vector<int>{1, 2, 3, 4, 5, 6, 7, 8}));
+             (std::vector<int>{1, 2, 3, 4}));
     QCOMPARE(applicable_special_cause_tests(ControlChartKind::range),
              (std::vector<int>{1, 2, 3, 4}));
     QCOMPARE(applicable_special_cause_tests(ControlChartKind::moving_range),
@@ -82,7 +83,8 @@ void SpecialCauseRuleTest::applicableRulesMatchChartKind()
              (std::vector<int>{1}));
     QVERIFY(applicable_special_cause_tests(ControlChartKind::cusum).empty());
     QVERIFY(applicable_special_cause_tests(ControlChartKind::zone).empty());
-    QCOMPARE(default_special_cause_tests(ControlChartKind::xbar).size(), std::size_t{8});
+    // 默认只启用检验 1（Minitab 默认）。
+    QCOMPARE(default_special_cause_tests(ControlChartKind::xbar), (std::vector<int>{1}));
 }
 
 void SpecialCauseRuleTest::parsesLegacyTextAndNone()
@@ -142,38 +144,40 @@ void SpecialCauseRuleTest::detectsEachMinitabRule()
     only.enabled_tests = {2};
     auto t2 = synthetic({1, 1, 1, 1, 1, 1, 1, 1, 1});
     apply_special_cause_tests(t2, ControlChartKind::individuals, only);
-    QCOMPARE(t2.special_cause_points[1].size(), std::size_t{9});
+    // Minitab 口径：只标记完成该模式的那个点；整段窗口另存于 window_points。
+    QCOMPARE(t2.special_cause_points[1], (std::vector<std::size_t>{8}));
+    QCOMPARE(t2.special_cause_window_points[1].size(), std::size_t{9});
 
     only.enabled_tests = {3};
     auto t3 = synthetic({0, 1, 2, 3, 4, 5});
     apply_special_cause_tests(t3, ControlChartKind::individuals, only);
-    QCOMPARE(t3.special_cause_points[2].size(), std::size_t{6});
+    QCOMPARE(t3.special_cause_points[2], (std::vector<std::size_t>{5}));
 
     only.enabled_tests = {4};
     auto t4 = synthetic({1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1});
     apply_special_cause_tests(t4, ControlChartKind::individuals, only);
-    QCOMPARE(t4.special_cause_points[3].size(), std::size_t{14});
+    QCOMPARE(t4.special_cause_points[3], (std::vector<std::size_t>{13}));
 
     only.enabled_tests = {5};
     auto t5 = synthetic({2.1, 2.2, 0});
     apply_special_cause_tests(t5, ControlChartKind::individuals, only);
-    QCOMPARE(t5.special_cause_points[4].size(), std::size_t{3});
+    QCOMPARE(t5.special_cause_points[4], (std::vector<std::size_t>{1}));
 
     only.enabled_tests = {6};
     auto t6 = synthetic({1.1, 1.2, 1.3, 1.4, 0});
     apply_special_cause_tests(t6, ControlChartKind::individuals, only);
-    QCOMPARE(t6.special_cause_points[5].size(), std::size_t{5});
+    QCOMPARE(t6.special_cause_points[5], (std::vector<std::size_t>{3}));
 
     only.enabled_tests = {7};
     auto t7 = synthetic({
         0.1, -0.2, 0.3, -0.4, 0.0, 0.2, -0.1, 0.4, -0.3, 0.1, -0.2, 0.3, -0.4, 0.2, 0.0});
     apply_special_cause_tests(t7, ControlChartKind::individuals, only);
-    QCOMPARE(t7.special_cause_points[6].size(), std::size_t{15});
+    QCOMPARE(t7.special_cause_points[6], (std::vector<std::size_t>{14}));
 
     only.enabled_tests = {8};
     auto t8 = synthetic({1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8});
     apply_special_cause_tests(t8, ControlChartKind::individuals, only);
-    QCOMPARE(t8.special_cause_points[7].size(), std::size_t{8});
+    QCOMPARE(t8.special_cause_points[7], (std::vector<std::size_t>{7}));
 }
 
 void SpecialCauseRuleTest::testSevenBoundaryExcludesExactSigma()
@@ -183,7 +187,7 @@ void SpecialCauseRuleTest::testSevenBoundaryExcludesExactSigma()
     auto inside = synthetic({
         0.1, -0.2, 0.3, -0.4, 0.0, 0.2, -0.1, 0.4, -0.3, 0.1, -0.2, 0.3, -0.4, 0.2, 0.0});
     apply_special_cause_tests(inside, ControlChartKind::individuals, only);
-    QCOMPARE(inside.special_cause_points[6].size(), std::size_t{15});
+    QCOMPARE(inside.special_cause_points[6], (std::vector<std::size_t>{14}));
 
     auto on_boundary = synthetic({
         1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
@@ -198,7 +202,7 @@ void SpecialCauseRuleTest::testSevenXbarBoundaryExcludesExactSigma()
     auto inside = synthetic({
         0.1, -0.2, 0.3, -0.4, 0.0, 0.2, -0.1, 0.4, -0.3, 0.1, -0.2, 0.3, -0.4, 0.2, 0.0});
     apply_special_cause_tests(inside, ControlChartKind::xbar, only);
-    QCOMPARE(inside.special_cause_points[6].size(), std::size_t{15});
+    QCOMPARE(inside.special_cause_points[6], (std::vector<std::size_t>{14}));
 
     auto on_boundary = synthetic({
         1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
@@ -217,7 +221,7 @@ void SpecialCauseRuleTest::imrHistoricalExactSigmaDoesNotTriggerTestSeven()
     std::vector<double> inside(15, 0.4);
     const auto inside_chart =
         ControlCharts::individuals_moving_range_dual(inside, options);
-    QCOMPARE(inside_chart.primary.special_cause_points[6].size(), std::size_t{15});
+    QCOMPARE(inside_chart.primary.special_cause_points[6], (std::vector<std::size_t>{14}));
 
     std::vector<double> on_boundary(15, 0.4);
     on_boundary[0] = 1.0;
@@ -307,7 +311,7 @@ void SpecialCauseRuleTest::testTwoBoundaryEightSameSideNoTrigger()
 
     auto nine = synthetic({1, 1, 1, 1, 1, 1, 1, 1, 1});
     apply_special_cause_tests(nine, ControlChartKind::individuals, only);
-    QCOMPARE(nine.special_cause_points[1].size(), std::size_t{9});
+    QCOMPARE(nine.special_cause_points[1], (std::vector<std::size_t>{8}));
 
     auto reset = synthetic({1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1});
     apply_special_cause_tests(reset, ControlChartKind::individuals, only);
@@ -324,7 +328,7 @@ void SpecialCauseRuleTest::testFourBoundaryThirteenAlternatingFails()
 
     auto strict = synthetic({1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1});
     apply_special_cause_tests(strict, ControlChartKind::individuals, only);
-    QCOMPARE(strict.special_cause_points[3].size(), std::size_t{14});
+    QCOMPARE(strict.special_cause_points[3], (std::vector<std::size_t>{13}));
 }
 
 void SpecialCauseRuleTest::testFiveBoundaryExactTwoSigmaAndSinglePoint()
@@ -341,7 +345,7 @@ void SpecialCauseRuleTest::testFiveBoundaryExactTwoSigmaAndSinglePoint()
 
     auto triggers = synthetic({2.1, 2.2, 0.0});
     apply_special_cause_tests(triggers, ControlChartKind::individuals, only);
-    QCOMPARE(triggers.special_cause_points[4].size(), std::size_t{3});
+    QCOMPARE(triggers.special_cause_points[4], (std::vector<std::size_t>{1}));
 }
 
 void SpecialCauseRuleTest::testSixBoundaryExactOneSigmaAndThreePoints()
@@ -358,7 +362,7 @@ void SpecialCauseRuleTest::testSixBoundaryExactOneSigmaAndThreePoints()
 
     auto triggers = synthetic({1.1, 1.2, 1.3, 1.4, 0.0});
     apply_special_cause_tests(triggers, ControlChartKind::individuals, only);
-    QCOMPARE(triggers.special_cause_points[5].size(), std::size_t{5});
+    QCOMPARE(triggers.special_cause_points[5], (std::vector<std::size_t>{3}));
 }
 
 void SpecialCauseRuleTest::testEightBoundaryExactOneSigmaNoTrigger()
@@ -376,9 +380,9 @@ void SpecialCauseRuleTest::testEightSameSideAllAboveOneSigma()
     SpecialCauseSelection only{{8}, "explicit"};
     auto same_side = synthetic({1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8});
     apply_special_cause_tests(same_side, ControlChartKind::individuals, only);
-    QCOMPARE(same_side.special_cause_points[7].size(), std::size_t{8});
+    QCOMPARE(same_side.special_cause_points[7], (std::vector<std::size_t>{7}));
     apply_special_cause_tests(same_side, ControlChartKind::xbar, only);
-    QCOMPARE(same_side.special_cause_points[7].size(), std::size_t{8});
+    QCOMPARE(same_side.special_cause_points[7], (std::vector<std::size_t>{7}));
 }
 
 void SpecialCauseRuleTest::imrAndXbarServiceTestTwoBoundary()
@@ -399,12 +403,13 @@ void SpecialCauseRuleTest::imrAndXbarServiceTestTwoBoundary()
     };
 
     std::vector<std::string> baseline;
+    // 基线在中心线两侧交替，且最后一点在中心线下方，保证后面的 10.6 是一段新的同侧游程。
     for (int index = 0; index < 10; ++index) {
-        baseline.push_back(index % 2 == 0 ? "10.0" : "10.2");
+        baseline.push_back(index % 2 == 0 ? "10.7" : "10.3");
     }
     auto eight_above = baseline;
     for (int index = 0; index < 8; ++index) {
-        eight_above.push_back("10.5");
+        eight_above.push_back("10.6");
     }
     const auto eight_page = build_imr(eight_above);
     QVERIFY(!eight_page.plots.empty());
@@ -412,13 +417,20 @@ void SpecialCauseRuleTest::imrAndXbarServiceTestTwoBoundary()
 
     auto nine_above = baseline;
     for (int index = 0; index < 9; ++index) {
-        nine_above.push_back("10.5");
+        nine_above.push_back("10.6");
     }
     const auto nine_page = build_imr(nine_above);
     QVERIFY(plot_triggered_test(nine_page.plots.front(), 2));
 
     datalab::domain::DataTable xbar_table;
     xbar_table.columns = {"Y"};
+    // 先放 10 个在中心线两侧交替的子组（最后一个在下方），再放均值 10.6 的子组，
+    // 这样后面的子组才构成一段位于中心线上方的新游程。
+    for (int subgroup = 0; subgroup < 10; ++subgroup) {
+        const bool high = subgroup % 2 == 0;
+        xbar_table.rows.push_back({high ? "10.6" : "10.2"});
+        xbar_table.rows.push_back({high ? "10.8" : "10.4"});
+    }
     for (int subgroup = 0; subgroup < 8; ++subgroup) {
         xbar_table.rows.push_back({"10.5"});
         xbar_table.rows.push_back({"10.7"});
@@ -542,14 +554,18 @@ void SpecialCauseRuleTest::overlappingWindowsMergeTriggeredTests()
     SpecialCauseSelection both{{1, 5}, "explicit"};
     auto result = synthetic({3.1, 2.2, 0.0});
     apply_special_cause_tests(result, ControlChartKind::individuals, both);
-    QCOMPARE(result.triggered_tests[0], (std::vector<int>{1, 5}));
+    // 检验 5 只标记完成“3 点中 2 点”的第 2 个点；第 1 个点只触发检验 1。
+    QCOMPARE(result.triggered_tests[0], (std::vector<int>{1}));
     QCOMPARE(result.primary_test_by_point[0], 1);
     QCOMPARE(result.triggered_tests[1], (std::vector<int>{5}));
+    QVERIFY(result.triggered_tests[2].empty());
 
     SpecialCauseSelection run{{2}, "explicit"};
     auto longer = synthetic({1, 1, 1, 1, 1, 1, 1, 1, 1, 1});
     apply_special_cause_tests(longer, ControlChartKind::individuals, run);
-    QCOMPARE(longer.special_cause_points[1].size(), std::size_t{10});
+    // 游程继续延长时，第 9 点之后的每个点都完成一次检验 2。
+    QCOMPARE(longer.special_cause_points[1], (std::vector<std::size_t>{8, 9}));
+    QCOMPARE(longer.special_cause_window_points[1].size(), std::size_t{10});
     QCOMPARE(longer.triggered_tests[9], (std::vector<int>{2}));
 }
 
@@ -593,11 +609,25 @@ void SpecialCauseRuleTest::dialogDefaultsSelectAllApplicable()
     AnalysisSetupDialog dialog(QStringLiteral("测试"), {QStringLiteral("C1")});
     analysis_commands::InputSpec spec{
         QStringLiteral("tests"), QStringLiteral("特殊原因测试"), QStringLiteral("individuals")};
+    spec.kind = analysis_commands::InputKind::special_cause_tests;
     dialog.add_input(spec);
-    QCOMPARE(dialog.line_text(QStringLiteral("tests")), QStringLiteral("1 2 3 4 5 6 7 8"));
+    // 默认只勾选检验 1（Minitab 默认）。勾选与默认一致时文本为空，
+    // 表示交给「规则默认策略」决定，而不是显式列出检验编号。
+    const auto checked_tests = [&dialog]() {
+        QStringList checked;
+        for (const auto* check : dialog.findChildren<QCheckBox*>()) {
+            if (check->isChecked()) {
+                checked.append(QString::number(check->property("testNumber").toInt()));
+            }
+        }
+        return checked.join(QLatin1Char(' '));
+    };
     QVERIFY(dialog.findChild<QCheckBox*>() != nullptr);
+    QCOMPARE(checked_tests(), QStringLiteral("1"));
+    QCOMPARE(dialog.line_text(QStringLiteral("tests")), QString());
     dialog.reset_defaults();
-    QCOMPARE(dialog.line_text(QStringLiteral("tests")), QStringLiteral("1 2 3 4 5 6 7 8"));
+    QCOMPARE(checked_tests(), QStringLiteral("1"));
+    QCOMPARE(dialog.line_text(QStringLiteral("tests")), QString());
 }
 
 void SpecialCauseRuleTest::dialogGraysInapplicableRules()
@@ -610,21 +640,25 @@ void SpecialCauseRuleTest::dialogGraysInapplicableRules()
         return enabled;
     };
 
+    const auto tests_input = [](const QString& chart_kind) {
+        analysis_commands::InputSpec spec{
+            QStringLiteral("tests"), QStringLiteral("特殊原因测试"), chart_kind};
+        spec.kind = analysis_commands::InputKind::special_cause_tests;
+        return spec;
+    };
+
     AnalysisSetupDialog range_dialog(QStringLiteral("测试"), {QStringLiteral("C1")});
-    range_dialog.add_input({
-        QStringLiteral("tests"), QStringLiteral("特殊原因测试"), QStringLiteral("range")});
+    range_dialog.add_input(tests_input(QStringLiteral("range")));
     QCOMPARE(enabled_count(range_dialog), 4);
-    QCOMPARE(range_dialog.line_text(QStringLiteral("tests")), QStringLiteral("1 2 3 4"));
+    QCOMPARE(range_dialog.line_text(QStringLiteral("tests")), QString());
 
     AnalysisSetupDialog ewma_dialog(QStringLiteral("测试"), {QStringLiteral("C1")});
-    ewma_dialog.add_input({
-        QStringLiteral("tests"), QStringLiteral("特殊原因测试"), QStringLiteral("ewma")});
+    ewma_dialog.add_input(tests_input(QStringLiteral("ewma")));
     QCOMPARE(enabled_count(ewma_dialog), 1);
-    QCOMPARE(ewma_dialog.line_text(QStringLiteral("tests")), QStringLiteral("1"));
+    QCOMPARE(ewma_dialog.line_text(QStringLiteral("tests")), QString());
 
     AnalysisSetupDialog cusum_dialog(QStringLiteral("测试"), {QStringLiteral("C1")});
-    cusum_dialog.add_input({
-        QStringLiteral("tests"), QStringLiteral("特殊原因测试"), QStringLiteral("cusum")});
+    cusum_dialog.add_input(tests_input(QStringLiteral("cusum")));
     QCOMPARE(enabled_count(cusum_dialog), 0);
     QCOMPARE(cusum_dialog.line_text(QStringLiteral("tests")), QStringLiteral("none"));
 }

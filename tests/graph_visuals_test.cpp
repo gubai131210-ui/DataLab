@@ -126,8 +126,10 @@ void GraphVisualsTest::heatmapFixesCorrelationColorRange()
 
 void GraphVisualsTest::tukeyBoxplotMarksOutliers()
 {
-    const auto result = datalab::domain::statistics::box_plot_summary({1.0, 2.0, 3.0, 4.0, 100.0});
-    QCOMPARE(result.count, std::size_t{5});
+    // 四分位数按 Minitab 的 p(n+1) 位置计算；样本要足够多，离群点才不会落进 Q3。
+    const auto result = datalab::domain::statistics::box_plot_summary(
+        {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 100.0});
+    QCOMPARE(result.count, std::size_t{8});
     QCOMPARE(result.whisker_low, 1.0);
     QVERIFY(result.whisker_high < 100.0);
     QCOMPARE(result.outliers, std::vector<double>({100.0}));

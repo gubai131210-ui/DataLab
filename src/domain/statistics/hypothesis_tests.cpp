@@ -27,7 +27,8 @@ bool valid_confidence(double confidence_level)
 
 double beta_continued_fraction(double a, double b, double x)
 {
-    constexpr int max_iterations = 200;
+    // 收敛所需的迭代次数大约随 sqrt(max(a, b)) 增长，自由度到 1e6 量级时 200 次不够。
+    constexpr int max_iterations = 20000;
     constexpr double epsilon = 3.0e-14;
     constexpr double tiny = 1.0e-300;
     const double qab = a + b;
@@ -163,6 +164,11 @@ double student_t_cdf(double value, double degrees_of_freedom)
         }
     }
     return value > 0.0 ? 1.0 - tail : tail;
+}
+
+double student_t_upper_tail(double value, double degrees_of_freedom)
+{
+    return student_t_cdf(-value, degrees_of_freedom);
 }
 
 double student_t_quantile(double probability, double degrees_of_freedom)

@@ -78,7 +78,7 @@ std::vector<std::string> to_strings(const QJsonArray& array)
 }
 
 std::vector<double> to_numbers(
-    const QJsonArray& array, double missing = 0.0)
+    const QJsonArray& array, double missing = std::numeric_limits<double>::quiet_NaN())
 {
     std::vector<double> values;
     values.reserve(array.size());
@@ -387,6 +387,14 @@ void write_interpretation_facts(
                    facts.spc->historical_parameters_used);
         spc.insert(QStringLiteral("stage_count"),
                    static_cast<int>(facts.spc->stage_count));
+        if (facts.spc->estimation_point_count > 0) {
+            spc.insert(QStringLiteral("estimation_point_count"),
+                       static_cast<qint64>(facts.spc->estimation_point_count));
+            spc.insert(QStringLiteral("monitoring_out_of_control_count"),
+                       static_cast<qint64>(facts.spc->monitoring_out_of_control_count));
+            spc.insert(QStringLiteral("monitoring_special_cause_count"),
+                       static_cast<qint64>(facts.spc->monitoring_special_cause_count));
+        }
         serialized.insert(QStringLiteral("spc"), spc);
     }
     if (facts.multivariate_spc.has_value()) {
@@ -1224,9 +1232,42 @@ void write_interpretation_facts(
                          optional_number(facts.bootstrap_mean->ci_lower));
         bootstrap.insert(QStringLiteral("ci_upper"),
                          optional_number(facts.bootstrap_mean->ci_upper));
+        bootstrap.insert(QStringLiteral("bca_z0"),
+                         optional_number(facts.bootstrap_mean->bca_z0));
+        bootstrap.insert(QStringLiteral("bca_a"),
+                         optional_number(facts.bootstrap_mean->bca_a));
         bootstrap.insert(QStringLiteral("confidence_level"),
                          facts.bootstrap_mean->confidence_level);
         serialized.insert(QStringLiteral("bootstrap_mean"), bootstrap);
+    }
+    if (facts.trend_analysis.has_value()) {
+        QJsonObject trend;
+        trend.insert(QStringLiteral("algorithm_id"),
+                     QString::fromStdString(facts.trend_analysis->algorithm_id));
+        trend.insert(QStringLiteral("n"), static_cast<int>(facts.trend_analysis->n));
+        trend.insert(QStringLiteral("used_sequential_time_index"),
+                     facts.trend_analysis->used_sequential_time_index);
+        trend.insert(QStringLiteral("mann_kendall_requested"),
+                     facts.trend_analysis->mann_kendall_requested);
+        trend.insert(QStringLiteral("intercept"),
+                     optional_number(facts.trend_analysis->intercept));
+        trend.insert(QStringLiteral("slope"),
+                     optional_number(facts.trend_analysis->slope));
+        trend.insert(QStringLiteral("slope_standard_error"),
+                     optional_number(facts.trend_analysis->slope_standard_error));
+        trend.insert(QStringLiteral("slope_t_statistic"),
+                     optional_number(facts.trend_analysis->slope_t_statistic));
+        trend.insert(QStringLiteral("slope_p_value"),
+                     optional_number(facts.trend_analysis->slope_p_value));
+        trend.insert(QStringLiteral("r_squared"),
+                     optional_number(facts.trend_analysis->r_squared));
+        trend.insert(QStringLiteral("mann_kendall_s"),
+                     optional_number(facts.trend_analysis->mann_kendall_s));
+        trend.insert(QStringLiteral("mann_kendall_z"),
+                     optional_number(facts.trend_analysis->mann_kendall_z));
+        trend.insert(QStringLiteral("mann_kendall_p_value"),
+                     optional_number(facts.trend_analysis->mann_kendall_p_value));
+        serialized.insert(QStringLiteral("trend_analysis"), trend);
     }
     if (facts.bootstrap_two_sample.has_value()) {
         QJsonObject bootstrap;
@@ -1248,9 +1289,86 @@ void write_interpretation_facts(
                          optional_number(facts.bootstrap_two_sample->ci_lower));
         bootstrap.insert(QStringLiteral("ci_upper"),
                          optional_number(facts.bootstrap_two_sample->ci_upper));
+        bootstrap.insert(QStringLiteral("bca_z0"),
+                         optional_number(facts.bootstrap_two_sample->bca_z0));
+        bootstrap.insert(QStringLiteral("bca_a"),
+                         optional_number(facts.bootstrap_two_sample->bca_a));
         bootstrap.insert(QStringLiteral("confidence_level"),
                          facts.bootstrap_two_sample->confidence_level);
         serialized.insert(QStringLiteral("bootstrap_two_sample"), bootstrap);
+    }
+    if (facts.randomization_test.has_value()) {
+        QJsonObject randomization;
+        randomization.insert(QStringLiteral("n_first"),
+                             static_cast<int>(facts.randomization_test->n_first));
+        randomization.insert(QStringLiteral("n_second"),
+                             static_cast<int>(facts.randomization_test->n_second));
+        randomization.insert(QStringLiteral("permutations"),
+                             static_cast<int>(facts.randomization_test->permutations));
+        randomization.insert(QStringLiteral("extreme_count"),
+                             static_cast<int>(facts.randomization_test->extreme_count));
+        randomization.insert(QStringLiteral("exact_enumeration"),
+                             facts.randomization_test->exact_enumeration);
+        randomization.insert(QStringLiteral("algorithm_id"),
+                             QString::fromStdString(facts.randomization_test->algorithm_id));
+        randomization.insert(QStringLiteral("mean_first"),
+                             optional_number(facts.randomization_test->mean_first));
+        randomization.insert(QStringLiteral("mean_second"),
+                             optional_number(facts.randomization_test->mean_second));
+        randomization.insert(QStringLiteral("mean_difference"),
+                             optional_number(facts.randomization_test->mean_difference));
+        randomization.insert(QStringLiteral("p_value"),
+                             optional_number(facts.randomization_test->p_value));
+        serialized.insert(QStringLiteral("randomization_test"), randomization);
+    }
+    if (facts.graph_gallery.has_value()) {
+        QJsonObject gallery;
+        gallery.insert(QStringLiteral("gallery_kind"),
+                       QString::fromStdString(facts.graph_gallery->gallery_kind));
+        gallery.insert(QStringLiteral("delegated_command_id"),
+                       QString::fromStdString(facts.graph_gallery->delegated_command_id));
+        gallery.insert(QStringLiteral("plot_count"),
+                       static_cast<int>(facts.graph_gallery->plot_count));
+        gallery.insert(QStringLiteral("evidence_type"),
+                       QString::fromStdString(facts.graph_gallery->evidence_type));
+        gallery.insert(QStringLiteral("algorithm_id"),
+                       QString::fromStdString(facts.graph_gallery->algorithm_id));
+        serialized.insert(QStringLiteral("graph_gallery"), gallery);
+    }
+    if (facts.chi_square_mosaic_link.has_value()) {
+        QJsonObject link;
+        link.insert(QStringLiteral("algorithm_id"),
+                    QString::fromStdString(facts.chi_square_mosaic_link->algorithm_id));
+        link.insert(QStringLiteral("evidence_type"),
+                    QString::fromStdString(facts.chi_square_mosaic_link->evidence_type));
+        link.insert(QStringLiteral("delegated_chi_command"),
+                    QString::fromStdString(facts.chi_square_mosaic_link->delegated_chi_command));
+        link.insert(QStringLiteral("delegated_mosaic_command"),
+                    QString::fromStdString(
+                        facts.chi_square_mosaic_link->delegated_mosaic_command));
+        link.insert(QStringLiteral("category_column_count"),
+                    static_cast<int>(facts.chi_square_mosaic_link->category_column_count));
+        link.insert(QStringLiteral("table_count"),
+                    static_cast<int>(facts.chi_square_mosaic_link->table_count));
+        link.insert(QStringLiteral("plot_count"),
+                    static_cast<int>(facts.chi_square_mosaic_link->plot_count));
+        link.insert(QStringLiteral("chi_square_statistic"),
+                    optional_number(facts.chi_square_mosaic_link->chi_square_statistic));
+        link.insert(QStringLiteral("chi_square_p_value"),
+                    optional_number(facts.chi_square_mosaic_link->chi_square_p_value));
+        link.insert(QStringLiteral("max_abs_adjusted_residual"),
+                    optional_number(facts.chi_square_mosaic_link->max_abs_adjusted_residual));
+        link.insert(QStringLiteral("mosaic_combination_count"),
+                    static_cast<int>(facts.chi_square_mosaic_link->mosaic_combination_count));
+        link.insert(QStringLiteral("chi_square_available"),
+                    facts.chi_square_mosaic_link->chi_square_available);
+        link.insert(QStringLiteral("mosaic_available"),
+                    facts.chi_square_mosaic_link->mosaic_available);
+        link.insert(QStringLiteral("residual_heatmap_available"),
+                    facts.chi_square_mosaic_link->residual_heatmap_available);
+        link.insert(QStringLiteral("table_mode"),
+                    QString::fromStdString(facts.chi_square_mosaic_link->table_mode));
+        serialized.insert(QStringLiteral("chi_square_mosaic_link"), link);
     }
     if (facts.probit_reliability.has_value()) {
         QJsonObject probit;
@@ -1455,6 +1573,87 @@ void write_interpretation_facts(
         }
         cox.insert(QStringLiteral("coefficients"), coefficients);
         serialized.insert(QStringLiteral("cox_regression"), cox);
+    }
+    if (facts.cox_counting_process.has_value()) {
+        QJsonObject cp;
+        cp.insert(QStringLiteral("interval_count"),
+                  static_cast<int>(facts.cox_counting_process->interval_count));
+        cp.insert(QStringLiteral("subject_count"),
+                  static_cast<int>(facts.cox_counting_process->subject_count));
+        cp.insert(QStringLiteral("events"), static_cast<int>(facts.cox_counting_process->events));
+        cp.insert(QStringLiteral("censored"),
+                  static_cast<int>(facts.cox_counting_process->censored));
+        cp.insert(QStringLiteral("converged"), facts.cox_counting_process->converged);
+        cp.insert(QStringLiteral("robust_variance"), facts.cox_counting_process->robust_variance);
+        cp.insert(QStringLiteral("log_likelihood"),
+                  optional_number(facts.cox_counting_process->log_likelihood));
+        cp.insert(QStringLiteral("evidence_type"),
+                  QString::fromStdString(facts.cox_counting_process->evidence_type));
+        cp.insert(QStringLiteral("algorithm_id"),
+                  QString::fromStdString(facts.cox_counting_process->algorithm_id));
+        cp.insert(QStringLiteral("ties_method"),
+                  QString::fromStdString(facts.cox_counting_process->ties_method));
+        QJsonArray coefficients;
+        for (const auto& term : facts.cox_counting_process->coefficients) {
+            QJsonObject item;
+            item.insert(QStringLiteral("term"), QString::fromStdString(term.term));
+            item.insert(QStringLiteral("beta"), optional_number(term.beta));
+            item.insert(QStringLiteral("se"), optional_number(term.se));
+            item.insert(QStringLiteral("z"), optional_number(term.z));
+            item.insert(QStringLiteral("p_value"), optional_number(term.p_value));
+            item.insert(QStringLiteral("hazard_ratio"), optional_number(term.hazard_ratio));
+            item.insert(QStringLiteral("ci_lower"), optional_number(term.ci_lower));
+            item.insert(QStringLiteral("ci_upper"), optional_number(term.ci_upper));
+            coefficients.push_back(item);
+        }
+        cp.insert(QStringLiteral("coefficients"), coefficients);
+        serialized.insert(QStringLiteral("cox_counting_process"), cp);
+    }
+    if (facts.fine_gray_regression.has_value()) {
+        QJsonObject fg;
+        fg.insert(QStringLiteral("algorithm_id"),
+                  QString::fromStdString(facts.fine_gray_regression->algorithm_id));
+        fg.insert(QStringLiteral("evidence_type"),
+                  QString::fromStdString(facts.fine_gray_regression->evidence_type));
+        fg.insert(QStringLiteral("kind"),
+                  QString::fromStdString(facts.fine_gray_regression->kind));
+        fg.insert(QStringLiteral("target_failure_mode"),
+                  QString::fromStdString(facts.fine_gray_regression->target_failure_mode));
+        fg.insert(QStringLiteral("covariate_name"),
+                  QString::fromStdString(facts.fine_gray_regression->covariate_name));
+        fg.insert(QStringLiteral("group_level_0"),
+                  QString::fromStdString(facts.fine_gray_regression->group_level_0));
+        fg.insert(QStringLiteral("group_level_1"),
+                  QString::fromStdString(facts.fine_gray_regression->group_level_1));
+        fg.insert(QStringLiteral("converged"), facts.fine_gray_regression->converged);
+        fg.insert(QStringLiteral("covariate_mean"),
+                  optional_number(facts.fine_gray_regression->covariate_mean));
+        fg.insert(QStringLiteral("beta"), optional_number(facts.fine_gray_regression->beta));
+        fg.insert(QStringLiteral("se"), optional_number(facts.fine_gray_regression->se));
+        fg.insert(QStringLiteral("hazard_ratio"),
+                  optional_number(facts.fine_gray_regression->hazard_ratio));
+        fg.insert(QStringLiteral("p_value"),
+                  optional_number(facts.fine_gray_regression->p_value));
+        fg.insert(QStringLiteral("not_computed_reason"),
+                  QString::fromStdString(facts.fine_gray_regression->not_computed_reason));
+        fg.insert(QStringLiteral("n"), static_cast<int>(facts.fine_gray_regression->n));
+        fg.insert(QStringLiteral("target_failures"),
+                  static_cast<int>(facts.fine_gray_regression->target_failures));
+        fg.insert(QStringLiteral("competing_failures"),
+                  static_cast<int>(facts.fine_gray_regression->competing_failures));
+        QJsonArray terms;
+        for (const auto& term : facts.fine_gray_regression->terms) {
+            QJsonObject item;
+            item.insert(QStringLiteral("name"), QString::fromStdString(term.name));
+            item.insert(QStringLiteral("mean"), optional_number(term.mean));
+            item.insert(QStringLiteral("beta"), optional_number(term.beta));
+            item.insert(QStringLiteral("se"), optional_number(term.se));
+            item.insert(QStringLiteral("hazard_ratio"), optional_number(term.hazard_ratio));
+            item.insert(QStringLiteral("p_value"), optional_number(term.p_value));
+            terms.push_back(item);
+        }
+        fg.insert(QStringLiteral("terms"), terms);
+        serialized.insert(QStringLiteral("fine_gray_regression"), fg);
     }
     if (facts.accelerated_life.has_value()) {
         QJsonObject alt;
@@ -1715,6 +1914,10 @@ void write_interpretation_facts(
                   QString::fromStdString(facts.mixture_analyze->model_order));
         ma.insert(QStringLiteral("r_squared"),
                   optional_number(facts.mixture_analyze->r_squared));
+        ma.insert(QStringLiteral("term_count"),
+                  static_cast<int>(facts.mixture_analyze->term_count));
+        ma.insert(QStringLiteral("has_process_variable"),
+                  facts.mixture_analyze->has_process_variable);
         ma.insert(QStringLiteral("evidence_type"),
                   QString::fromStdString(facts.mixture_analyze->evidence_type));
         ma.insert(QStringLiteral("algorithm_id"),
@@ -1952,6 +2155,8 @@ void write_interpretation_facts(
                    static_cast<int>(facts.mixed_effects_reml->observation_count));
         mer.insert(QStringLiteral("random_level_count"),
                    static_cast<int>(facts.mixed_effects_reml->random_level_count));
+        mer.insert(QStringLiteral("random_factor_count"),
+                   static_cast<int>(facts.mixed_effects_reml->random_factor_count));
         mer.insert(QStringLiteral("fixed_term_count"),
                    static_cast<int>(facts.mixed_effects_reml->fixed_term_count));
         mer.insert(QStringLiteral("converged"), facts.mixed_effects_reml->converged);
@@ -1959,6 +2164,8 @@ void write_interpretation_facts(
                    facts.mixed_effects_reml->residual_variance);
         mer.insert(QStringLiteral("random_variance"),
                    facts.mixed_effects_reml->random_variance);
+        mer.insert(QStringLiteral("random_variance_b"),
+                   facts.mixed_effects_reml->random_variance_b);
         mer.insert(QStringLiteral("reml_method"),
                    QString::fromStdString(facts.mixed_effects_reml->reml_method));
         mer.insert(QStringLiteral("evidence_type"),
@@ -2079,6 +2286,133 @@ void write_interpretation_facts(
         spd.insert(QStringLiteral("algorithm_id"),
                    QString::fromStdString(facts.split_plot_design->algorithm_id));
         serialized.insert(QStringLiteral("split_plot_design"), spd);
+    }
+    if (facts.doe_d_optimal.has_value()) {
+        QJsonObject dopt;
+        dopt.insert(QStringLiteral("factor_count"),
+                    static_cast<int>(facts.doe_d_optimal->factor_count));
+        dopt.insert(QStringLiteral("candidate_count"),
+                    static_cast<int>(facts.doe_d_optimal->candidate_count));
+        dopt.insert(QStringLiteral("run_count"),
+                    static_cast<int>(facts.doe_d_optimal->run_count));
+        dopt.insert(QStringLiteral("model_term_count"),
+                    static_cast<int>(facts.doe_d_optimal->model_term_count));
+        dopt.insert(QStringLiteral("include_interactions"),
+                    facts.doe_d_optimal->include_interactions);
+        dopt.insert(QStringLiteral("log_det"), facts.doe_d_optimal->log_det);
+        dopt.insert(QStringLiteral("exchange_iterations"),
+                    static_cast<int>(facts.doe_d_optimal->exchange_iterations));
+        dopt.insert(QStringLiteral("random_starts_used"),
+                    static_cast<int>(facts.doe_d_optimal->random_starts_used));
+        dopt.insert(QStringLiteral("randomized"), facts.doe_d_optimal->randomized);
+        dopt.insert(QStringLiteral("random_seed"),
+                    static_cast<qint64>(facts.doe_d_optimal->random_seed));
+        dopt.insert(QStringLiteral("evidence_type"),
+                    QString::fromStdString(facts.doe_d_optimal->evidence_type));
+        dopt.insert(QStringLiteral("algorithm_id"),
+                    QString::fromStdString(facts.doe_d_optimal->algorithm_id));
+        serialized.insert(QStringLiteral("doe_d_optimal"), dopt);
+    }
+    if (facts.pls_regression.has_value()) {
+        QJsonObject pls;
+        pls.insert(QStringLiteral("observation_count"),
+                   static_cast<int>(facts.pls_regression->observation_count));
+        pls.insert(QStringLiteral("predictor_count"),
+                   static_cast<int>(facts.pls_regression->predictor_count));
+        pls.insert(QStringLiteral("response_count"),
+                   static_cast<int>(facts.pls_regression->response_count));
+        pls.insert(QStringLiteral("selected_component_count"),
+                   static_cast<int>(facts.pls_regression->selected_component_count));
+        pls.insert(QStringLiteral("r_squared"), facts.pls_regression->r_squared);
+        pls.insert(QStringLiteral("press"), optional_number(facts.pls_regression->press));
+        pls.insert(QStringLiteral("r_squared_pred"),
+                   optional_number(facts.pls_regression->r_squared_pred));
+        pls.insert(QStringLiteral("evidence_type"),
+                   QString::fromStdString(facts.pls_regression->evidence_type));
+        pls.insert(QStringLiteral("algorithm_id"),
+                   QString::fromStdString(facts.pls_regression->algorithm_id));
+        serialized.insert(QStringLiteral("pls_regression"), pls);
+    }
+    if (facts.orthogonal_regression.has_value()) {
+        QJsonObject orth;
+        orth.insert(QStringLiteral("observation_count"),
+                    static_cast<int>(facts.orthogonal_regression->observation_count));
+        orth.insert(QStringLiteral("fit_intercept"), facts.orthogonal_regression->fit_intercept);
+        orth.insert(QStringLiteral("slope"),
+                    optional_number(facts.orthogonal_regression->slope));
+        orth.insert(QStringLiteral("intercept"),
+                    optional_number(facts.orthogonal_regression->intercept));
+        orth.insert(QStringLiteral("slope_standard_error"),
+                    optional_number(facts.orthogonal_regression->slope_standard_error));
+        orth.insert(QStringLiteral("slope_ci_lower"),
+                    optional_number(facts.orthogonal_regression->slope_ci_lower));
+        orth.insert(QStringLiteral("slope_ci_upper"),
+                    optional_number(facts.orthogonal_regression->slope_ci_upper));
+        orth.insert(QStringLiteral("s_xx"), facts.orthogonal_regression->s_xx);
+        orth.insert(QStringLiteral("s_yy"), facts.orthogonal_regression->s_yy);
+        orth.insert(QStringLiteral("s_xy"), facts.orthogonal_regression->s_xy);
+        orth.insert(QStringLiteral("confidence_level"),
+                    facts.orthogonal_regression->confidence_level);
+        orth.insert(QStringLiteral("evidence_type"),
+                    QString::fromStdString(facts.orthogonal_regression->evidence_type));
+        orth.insert(QStringLiteral("algorithm_id"),
+                    QString::fromStdString(facts.orthogonal_regression->algorithm_id));
+        serialized.insert(QStringLiteral("orthogonal_regression"), orth);
+    }
+    if (facts.definitive_screening_design.has_value()) {
+        QJsonObject dsd;
+        dsd.insert(QStringLiteral("factor_count"),
+                   static_cast<int>(facts.definitive_screening_design->factor_count));
+        dsd.insert(QStringLiteral("run_count"),
+                   static_cast<int>(facts.definitive_screening_design->run_count));
+        dsd.insert(QStringLiteral("center_replicates"),
+                   static_cast<int>(facts.definitive_screening_design->center_replicates));
+        dsd.insert(QStringLiteral("randomized"), facts.definitive_screening_design->randomized);
+        dsd.insert(QStringLiteral("random_seed"),
+                   static_cast<qint64>(facts.definitive_screening_design->random_seed));
+        dsd.insert(QStringLiteral("evidence_type"),
+                   QString::fromStdString(facts.definitive_screening_design->evidence_type));
+        dsd.insert(QStringLiteral("algorithm_id"),
+                   QString::fromStdString(facts.definitive_screening_design->algorithm_id));
+        serialized.insert(QStringLiteral("definitive_screening_design"), dsd);
+    }
+    if (facts.analyze_definitive_screening.has_value()) {
+        QJsonObject ads;
+        ads.insert(QStringLiteral("observation_count"),
+                   static_cast<int>(facts.analyze_definitive_screening->observation_count));
+        ads.insert(QStringLiteral("factor_count"),
+                   static_cast<int>(facts.analyze_definitive_screening->factor_count));
+        ads.insert(QStringLiteral("active_main_effect_count"),
+                   static_cast<int>(facts.analyze_definitive_screening->active_main_effect_count));
+        ads.insert(QStringLiteral("active_second_order_count"),
+                   static_cast<int>(facts.analyze_definitive_screening->active_second_order_count));
+        ads.insert(QStringLiteral("evidence_type"),
+                   QString::fromStdString(facts.analyze_definitive_screening->evidence_type));
+        ads.insert(QStringLiteral("algorithm_id"),
+                   QString::fromStdString(facts.analyze_definitive_screening->algorithm_id));
+        serialized.insert(QStringLiteral("analyze_definitive_screening"), ads);
+    }
+    if (facts.mixture_extreme_vertices_design.has_value()) {
+        QJsonObject mev;
+        mev.insert(QStringLiteral("component_count"),
+                   static_cast<int>(facts.mixture_extreme_vertices_design->component_count));
+        mev.insert(QStringLiteral("vertex_count"),
+                   static_cast<int>(facts.mixture_extreme_vertices_design->vertex_count));
+        mev.insert(QStringLiteral("run_count"),
+                   static_cast<int>(facts.mixture_extreme_vertices_design->run_count));
+        mev.insert(QStringLiteral("degree"),
+                   static_cast<int>(facts.mixture_extreme_vertices_design->degree));
+        mev.insert(QStringLiteral("constraint_count"),
+                   static_cast<int>(facts.mixture_extreme_vertices_design->constraint_count));
+        mev.insert(QStringLiteral("randomized"),
+                   facts.mixture_extreme_vertices_design->randomized);
+        mev.insert(QStringLiteral("random_seed"),
+                   static_cast<qint64>(facts.mixture_extreme_vertices_design->random_seed));
+        mev.insert(QStringLiteral("evidence_type"),
+                   QString::fromStdString(facts.mixture_extreme_vertices_design->evidence_type));
+        mev.insert(QStringLiteral("algorithm_id"),
+                   QString::fromStdString(facts.mixture_extreme_vertices_design->algorithm_id));
+        serialized.insert(QStringLiteral("mixture_extreme_vertices_design"), mev);
     }
     if (facts.design_generation.has_value()) {
         QJsonObject dg;
@@ -2580,7 +2914,29 @@ void write_interpretation_facts(
                           optional_number(facts.acceptance_sampling->pa_at_rql));
         acceptance.insert(QStringLiteral("oc_point_count"),
                           static_cast<int>(facts.acceptance_sampling->oc_point_count));
+        if (facts.acceptance_sampling->designed) {
+            acceptance.insert(QStringLiteral("designed"), true);
+            acceptance.insert(QStringLiteral("alpha"),
+                              optional_number(facts.acceptance_sampling->alpha));
+            acceptance.insert(QStringLiteral("beta"),
+                              optional_number(facts.acceptance_sampling->beta));
+        }
         serialized.insert(QStringLiteral("acceptance_sampling"), acceptance);
+    }
+    if (facts.oc_curve.has_value()) {
+        QJsonObject oc;
+        oc.insert(QStringLiteral("kind"), QString::fromStdString(facts.oc_curve->kind));
+        oc.insert(QStringLiteral("sigma_multiplier"), facts.oc_curve->sigma_multiplier);
+        oc.insert(QStringLiteral("in_control_value"),
+                  optional_number(facts.oc_curve->in_control_value));
+        oc.insert(QStringLiteral("subgroup_sizes"), size_array(facts.oc_curve->subgroup_sizes));
+        oc.insert(QStringLiteral("false_alarm_probabilities"),
+                  number_array(facts.oc_curve->false_alarm_probabilities));
+        oc.insert(QStringLiteral("in_control_arls"),
+                  number_array(facts.oc_curve->in_control_arls));
+        oc.insert(QStringLiteral("point_count"),
+                  static_cast<qint64>(facts.oc_curve->point_count));
+        serialized.insert(QStringLiteral("oc_curve"), oc);
     }
     if (facts.anom.has_value()) {
         QJsonObject anom;
@@ -2597,6 +2953,27 @@ void write_interpretation_facts(
         anom.insert(QStringLiteral("decision_limit_method"),
                       QString::fromStdString(facts.anom->decision_limit_method));
         serialized.insert(QStringLiteral("anom"), anom);
+    }
+    if (facts.anom_attribute.has_value()) {
+        QJsonObject anom_attribute;
+        anom_attribute.insert(QStringLiteral("distribution"),
+                              QString::fromStdString(facts.anom_attribute->distribution));
+        anom_attribute.insert(QStringLiteral("center"), facts.anom_attribute->center);
+        anom_attribute.insert(QStringLiteral("scale"), facts.anom_attribute->scale);
+        anom_attribute.insert(QStringLiteral("udl"), facts.anom_attribute->udl);
+        anom_attribute.insert(QStringLiteral("ldl"), facts.anom_attribute->ldl);
+        anom_attribute.insert(QStringLiteral("alpha"), facts.anom_attribute->alpha);
+        anom_attribute.insert(QStringLiteral("group_count"),
+                              static_cast<int>(facts.anom_attribute->group_count));
+        anom_attribute.insert(QStringLiteral("equal_sample_size"),
+                              static_cast<int>(facts.anom_attribute->equal_sample_size));
+        anom_attribute.insert(QStringLiteral("outside_count"),
+                              static_cast<int>(facts.anom_attribute->outside_count));
+        anom_attribute.insert(QStringLiteral("decision_limit_method"),
+                              QString::fromStdString(facts.anom_attribute->decision_limit_method));
+        anom_attribute.insert(QStringLiteral("normal_approx_valid"),
+                              facts.anom_attribute->normal_approx_valid);
+        serialized.insert(QStringLiteral("anom_attribute"), anom_attribute);
     }
     if (facts.run_chart.has_value()) {
         QJsonObject run_chart;
@@ -2851,6 +3228,12 @@ void read_interpretation_facts(
             spc.value(QStringLiteral("historical_parameters_used")).toBool(false);
         facts.spc->stage_count = static_cast<std::size_t>(
             spc.value(QStringLiteral("stage_count")).toInt(0));
+        facts.spc->estimation_point_count = static_cast<std::size_t>(std::max<qint64>(
+            0, spc.value(QStringLiteral("estimation_point_count")).toInteger(0)));
+        facts.spc->monitoring_out_of_control_count = static_cast<std::size_t>(std::max<qint64>(
+            0, spc.value(QStringLiteral("monitoring_out_of_control_count")).toInteger(0)));
+        facts.spc->monitoring_special_cause_count = static_cast<std::size_t>(std::max<qint64>(
+            0, spc.value(QStringLiteral("monitoring_special_cause_count")).toInteger(0)));
     }
     const QJsonObject multivariate_spc =
         serialized.value(QStringLiteral("multivariate_spc")).toObject();
@@ -3728,9 +4111,41 @@ void read_interpretation_facts(
             read_optional(bootstrap_mean.value(QStringLiteral("sample_mean")));
         value.ci_lower = read_optional(bootstrap_mean.value(QStringLiteral("ci_lower")));
         value.ci_upper = read_optional(bootstrap_mean.value(QStringLiteral("ci_upper")));
+        value.bca_z0 = read_optional(bootstrap_mean.value(QStringLiteral("bca_z0")));
+        value.bca_a = read_optional(bootstrap_mean.value(QStringLiteral("bca_a")));
         value.confidence_level =
             bootstrap_mean.value(QStringLiteral("confidence_level")).toDouble(0.95);
         facts.bootstrap_mean = std::move(value);
+    }
+    const QJsonObject trend_analysis =
+        serialized.value(QStringLiteral("trend_analysis")).toObject();
+    if (!trend_analysis.isEmpty()) {
+        domain::TrendAnalysisFacts value;
+        value.algorithm_id = trend_analysis.value(QStringLiteral("algorithm_id"))
+                                 .toString(QStringLiteral("trend_analysis_linear_ols"))
+                                 .toStdString();
+        value.n = static_cast<std::size_t>(
+            trend_analysis.value(QStringLiteral("n")).toInt(0));
+        value.used_sequential_time_index =
+            trend_analysis.value(QStringLiteral("used_sequential_time_index")).toBool(false);
+        value.mann_kendall_requested =
+            trend_analysis.value(QStringLiteral("mann_kendall_requested")).toBool(false);
+        value.intercept = read_optional(trend_analysis.value(QStringLiteral("intercept")));
+        value.slope = read_optional(trend_analysis.value(QStringLiteral("slope")));
+        value.slope_standard_error =
+            read_optional(trend_analysis.value(QStringLiteral("slope_standard_error")));
+        value.slope_t_statistic =
+            read_optional(trend_analysis.value(QStringLiteral("slope_t_statistic")));
+        value.slope_p_value =
+            read_optional(trend_analysis.value(QStringLiteral("slope_p_value")));
+        value.r_squared = read_optional(trend_analysis.value(QStringLiteral("r_squared")));
+        value.mann_kendall_s =
+            read_optional(trend_analysis.value(QStringLiteral("mann_kendall_s")));
+        value.mann_kendall_z =
+            read_optional(trend_analysis.value(QStringLiteral("mann_kendall_z")));
+        value.mann_kendall_p_value =
+            read_optional(trend_analysis.value(QStringLiteral("mann_kendall_p_value")));
+        facts.trend_analysis = std::move(value);
     }
     const QJsonObject bootstrap_two_sample =
         serialized.value(QStringLiteral("bootstrap_two_sample")).toObject();
@@ -3754,9 +4169,100 @@ void read_interpretation_facts(
             read_optional(bootstrap_two_sample.value(QStringLiteral("ci_lower")));
         value.ci_upper =
             read_optional(bootstrap_two_sample.value(QStringLiteral("ci_upper")));
+        value.bca_z0 =
+            read_optional(bootstrap_two_sample.value(QStringLiteral("bca_z0")));
+        value.bca_a =
+            read_optional(bootstrap_two_sample.value(QStringLiteral("bca_a")));
         value.confidence_level =
             bootstrap_two_sample.value(QStringLiteral("confidence_level")).toDouble(0.95);
         facts.bootstrap_two_sample = std::move(value);
+    }
+    const QJsonObject randomization_test =
+        serialized.value(QStringLiteral("randomization_test")).toObject();
+    if (!randomization_test.isEmpty()) {
+        domain::RandomizationTestFacts value;
+        value.n_first = static_cast<std::size_t>(
+            randomization_test.value(QStringLiteral("n_first")).toInt(0));
+        value.n_second = static_cast<std::size_t>(
+            randomization_test.value(QStringLiteral("n_second")).toInt(0));
+        value.permutations = static_cast<std::size_t>(
+            randomization_test.value(QStringLiteral("permutations")).toInt(0));
+        value.extreme_count = static_cast<std::size_t>(
+            randomization_test.value(QStringLiteral("extreme_count")).toInt(0));
+        value.exact_enumeration =
+            randomization_test.value(QStringLiteral("exact_enumeration")).toBool(false);
+        value.algorithm_id = randomization_test.value(QStringLiteral("algorithm_id"))
+                                 .toString(QStringLiteral("randomization_test_two_sample_mean"))
+                                 .toStdString();
+        value.mean_first =
+            read_optional(randomization_test.value(QStringLiteral("mean_first")));
+        value.mean_second =
+            read_optional(randomization_test.value(QStringLiteral("mean_second")));
+        value.mean_difference =
+            read_optional(randomization_test.value(QStringLiteral("mean_difference")));
+        value.p_value =
+            read_optional(randomization_test.value(QStringLiteral("p_value")));
+        facts.randomization_test = std::move(value);
+    }
+    const QJsonObject graph_gallery =
+        serialized.value(QStringLiteral("graph_gallery")).toObject();
+    if (!graph_gallery.isEmpty()) {
+        domain::GraphGalleryFacts value;
+        value.gallery_kind = graph_gallery.value(QStringLiteral("gallery_kind"))
+                                 .toString().toStdString();
+        value.delegated_command_id =
+            graph_gallery.value(QStringLiteral("delegated_command_id")).toString().toStdString();
+        value.plot_count = static_cast<std::size_t>(
+            graph_gallery.value(QStringLiteral("plot_count")).toInt(0));
+        value.evidence_type = graph_gallery.value(QStringLiteral("evidence_type"))
+                                  .toString(QStringLiteral("graph_reference")).toStdString();
+        value.algorithm_id = graph_gallery.value(QStringLiteral("algorithm_id"))
+                                 .toString(QStringLiteral("graph_gallery")).toStdString();
+        facts.graph_gallery = std::move(value);
+    }
+    const QJsonObject chi_square_mosaic_link =
+        serialized.value(QStringLiteral("chi_square_mosaic_link")).toObject();
+    if (!chi_square_mosaic_link.isEmpty()) {
+        domain::ChiSquareMosaicLinkFacts value;
+        value.algorithm_id = chi_square_mosaic_link.value(QStringLiteral("algorithm_id"))
+                                 .toString(QStringLiteral("chi_square_mosaic_link"))
+                                 .toStdString();
+        value.evidence_type = chi_square_mosaic_link.value(QStringLiteral("evidence_type"))
+                                  .toString(QStringLiteral("orchestration"))
+                                  .toStdString();
+        value.delegated_chi_command =
+            chi_square_mosaic_link.value(QStringLiteral("delegated_chi_command"))
+                .toString(QStringLiteral("chi_square"))
+                .toStdString();
+        value.delegated_mosaic_command =
+            chi_square_mosaic_link.value(QStringLiteral("delegated_mosaic_command"))
+                .toString(QStringLiteral("mosaic_plot"))
+                .toStdString();
+        value.category_column_count = static_cast<std::size_t>(
+            chi_square_mosaic_link.value(QStringLiteral("category_column_count")).toInt(0));
+        value.table_count = static_cast<std::size_t>(
+            chi_square_mosaic_link.value(QStringLiteral("table_count")).toInt(0));
+        value.plot_count = static_cast<std::size_t>(
+            chi_square_mosaic_link.value(QStringLiteral("plot_count")).toInt(0));
+        value.chi_square_statistic =
+            read_optional(chi_square_mosaic_link.value(QStringLiteral("chi_square_statistic")));
+        value.chi_square_p_value =
+            read_optional(chi_square_mosaic_link.value(QStringLiteral("chi_square_p_value")));
+        value.max_abs_adjusted_residual = read_optional(
+            chi_square_mosaic_link.value(QStringLiteral("max_abs_adjusted_residual")));
+        value.mosaic_combination_count = static_cast<std::size_t>(
+            chi_square_mosaic_link.value(QStringLiteral("mosaic_combination_count")).toInt(0));
+        value.chi_square_available =
+            chi_square_mosaic_link.value(QStringLiteral("chi_square_available")).toBool(false);
+        value.mosaic_available =
+            chi_square_mosaic_link.value(QStringLiteral("mosaic_available")).toBool(false);
+        value.residual_heatmap_available =
+            chi_square_mosaic_link.value(QStringLiteral("residual_heatmap_available"))
+                .toBool(false);
+        value.table_mode = chi_square_mosaic_link.value(QStringLiteral("table_mode"))
+                               .toString(QStringLiteral("association"))
+                               .toStdString();
+        facts.chi_square_mosaic_link = std::move(value);
     }
     const QJsonObject probit_reliability =
         serialized.value(QStringLiteral("probit_reliability")).toObject();
@@ -3975,6 +4481,98 @@ void read_interpretation_facts(
             value.coefficients.push_back(std::move(term));
         }
         facts.cox_regression = std::move(value);
+    }
+    const QJsonObject cox_counting_process =
+        serialized.value(QStringLiteral("cox_counting_process")).toObject();
+    if (!cox_counting_process.isEmpty()) {
+        domain::CoxCountingProcessFacts value;
+        value.interval_count = static_cast<std::size_t>(
+            cox_counting_process.value(QStringLiteral("interval_count")).toInt(0));
+        value.subject_count = static_cast<std::size_t>(
+            cox_counting_process.value(QStringLiteral("subject_count")).toInt(0));
+        value.events = static_cast<std::size_t>(
+            cox_counting_process.value(QStringLiteral("events")).toInt(0));
+        value.censored = static_cast<std::size_t>(
+            cox_counting_process.value(QStringLiteral("censored")).toInt(0));
+        value.converged = cox_counting_process.value(QStringLiteral("converged")).toBool(false);
+        value.robust_variance =
+            cox_counting_process.value(QStringLiteral("robust_variance")).toBool(true);
+        value.log_likelihood =
+            read_optional(cox_counting_process.value(QStringLiteral("log_likelihood")));
+        value.evidence_type =
+            cox_counting_process.value(QStringLiteral("evidence_type")).toString().toStdString();
+        value.algorithm_id =
+            cox_counting_process.value(QStringLiteral("algorithm_id")).toString().toStdString();
+        value.ties_method =
+            cox_counting_process.value(QStringLiteral("ties_method")).toString().toStdString();
+        for (const QJsonValue& entry :
+             cox_counting_process.value(QStringLiteral("coefficients")).toArray()) {
+            const QJsonObject item = entry.toObject();
+            domain::CoxRegressionCoefficientFacts term;
+            term.term = item.value(QStringLiteral("term")).toString().toStdString();
+            term.beta = read_optional(item.value(QStringLiteral("beta")));
+            term.se = read_optional(item.value(QStringLiteral("se")));
+            term.z = read_optional(item.value(QStringLiteral("z")));
+            term.p_value = read_optional(item.value(QStringLiteral("p_value")));
+            term.hazard_ratio = read_optional(item.value(QStringLiteral("hazard_ratio")));
+            term.ci_lower = read_optional(item.value(QStringLiteral("ci_lower")));
+            term.ci_upper = read_optional(item.value(QStringLiteral("ci_upper")));
+            value.coefficients.push_back(std::move(term));
+        }
+        facts.cox_counting_process = std::move(value);
+    }
+    const QJsonObject fine_gray_regression =
+        serialized.value(QStringLiteral("fine_gray_regression")).toObject();
+    if (!fine_gray_regression.isEmpty()) {
+        domain::FineGrayRegressionFacts value;
+        value.algorithm_id =
+            fine_gray_regression.value(QStringLiteral("algorithm_id")).toString().toStdString();
+        value.evidence_type =
+            fine_gray_regression.value(QStringLiteral("evidence_type"))
+                .toString(QStringLiteral("formula_reference"))
+                .toStdString();
+        value.kind = fine_gray_regression.value(QStringLiteral("kind")).toString().toStdString();
+        value.target_failure_mode =
+            fine_gray_regression.value(QStringLiteral("target_failure_mode"))
+                .toString()
+                .toStdString();
+        value.covariate_name =
+            fine_gray_regression.value(QStringLiteral("covariate_name")).toString().toStdString();
+        value.group_level_0 =
+            fine_gray_regression.value(QStringLiteral("group_level_0")).toString().toStdString();
+        value.group_level_1 =
+            fine_gray_regression.value(QStringLiteral("group_level_1")).toString().toStdString();
+        value.converged = fine_gray_regression.value(QStringLiteral("converged")).toBool(false);
+        value.covariate_mean =
+            read_optional(fine_gray_regression.value(QStringLiteral("covariate_mean")));
+        value.beta = read_optional(fine_gray_regression.value(QStringLiteral("beta")));
+        value.se = read_optional(fine_gray_regression.value(QStringLiteral("se")));
+        value.hazard_ratio =
+            read_optional(fine_gray_regression.value(QStringLiteral("hazard_ratio")));
+        value.p_value = read_optional(fine_gray_regression.value(QStringLiteral("p_value")));
+        value.not_computed_reason =
+            fine_gray_regression.value(QStringLiteral("not_computed_reason"))
+                .toString()
+                .toStdString();
+        value.n = static_cast<std::size_t>(
+            fine_gray_regression.value(QStringLiteral("n")).toInt(0));
+        value.target_failures = static_cast<std::size_t>(
+            fine_gray_regression.value(QStringLiteral("target_failures")).toInt(0));
+        value.competing_failures = static_cast<std::size_t>(
+            fine_gray_regression.value(QStringLiteral("competing_failures")).toInt(0));
+        for (const QJsonValue& entry :
+             fine_gray_regression.value(QStringLiteral("terms")).toArray()) {
+            const QJsonObject item = entry.toObject();
+            domain::FineGrayRegressionTermFacts term;
+            term.name = item.value(QStringLiteral("name")).toString().toStdString();
+            term.mean = read_optional(item.value(QStringLiteral("mean")));
+            term.beta = read_optional(item.value(QStringLiteral("beta")));
+            term.se = read_optional(item.value(QStringLiteral("se")));
+            term.hazard_ratio = read_optional(item.value(QStringLiteral("hazard_ratio")));
+            term.p_value = read_optional(item.value(QStringLiteral("p_value")));
+            value.terms.push_back(std::move(term));
+        }
+        facts.fine_gray_regression = std::move(value);
     }
     const QJsonObject accelerated_life =
         serialized.value(QStringLiteral("accelerated_life")).toObject();
@@ -4290,6 +4888,10 @@ void read_interpretation_facts(
                 .toString(QStringLiteral("linear")).toStdString();
         value.r_squared = read_optional(
             mixture_analyze_facts.value(QStringLiteral("r_squared")));
+        value.term_count = static_cast<std::size_t>(
+            mixture_analyze_facts.value(QStringLiteral("term_count")).toInt(0));
+        value.has_process_variable =
+            mixture_analyze_facts.value(QStringLiteral("has_process_variable")).toBool(false);
         value.evidence_type =
             mixture_analyze_facts.value(QStringLiteral("evidence_type"))
                 .toString(QStringLiteral("formula_reference")).toStdString();
@@ -4603,6 +5205,8 @@ void read_interpretation_facts(
             mixed_effects_reml_facts.value(QStringLiteral("observation_count")).toInt(0));
         value.random_level_count = static_cast<std::size_t>(
             mixed_effects_reml_facts.value(QStringLiteral("random_level_count")).toInt(0));
+        value.random_factor_count = static_cast<std::size_t>(
+            mixed_effects_reml_facts.value(QStringLiteral("random_factor_count")).toInt(1));
         value.fixed_term_count = static_cast<std::size_t>(
             mixed_effects_reml_facts.value(QStringLiteral("fixed_term_count")).toInt(0));
         value.converged = mixed_effects_reml_facts.value(QStringLiteral("converged")).toBool(false);
@@ -4610,6 +5214,8 @@ void read_interpretation_facts(
             mixed_effects_reml_facts.value(QStringLiteral("residual_variance")).toDouble(0.0);
         value.random_variance =
             mixed_effects_reml_facts.value(QStringLiteral("random_variance")).toDouble(0.0);
+        value.random_variance_b =
+            mixed_effects_reml_facts.value(QStringLiteral("random_variance_b")).toDouble(0.0);
         value.reml_method =
             mixed_effects_reml_facts.value(QStringLiteral("reml_method"))
                 .toString(QStringLiteral("newton"))
@@ -4779,6 +5385,173 @@ void read_interpretation_facts(
                 .toString(QStringLiteral("split_plot_design_2level"))
                 .toStdString();
         facts.split_plot_design = std::move(value);
+    }
+    const QJsonObject doe_d_optimal_facts =
+        serialized.value(QStringLiteral("doe_d_optimal")).toObject();
+    if (!doe_d_optimal_facts.isEmpty()) {
+        domain::DoeDOptimalFacts value;
+        value.factor_count = static_cast<std::size_t>(
+            doe_d_optimal_facts.value(QStringLiteral("factor_count")).toInt(0));
+        value.candidate_count = static_cast<std::size_t>(
+            doe_d_optimal_facts.value(QStringLiteral("candidate_count")).toInt(0));
+        value.run_count = static_cast<std::size_t>(
+            doe_d_optimal_facts.value(QStringLiteral("run_count")).toInt(0));
+        value.model_term_count = static_cast<std::size_t>(
+            doe_d_optimal_facts.value(QStringLiteral("model_term_count")).toInt(0));
+        value.include_interactions =
+            doe_d_optimal_facts.value(QStringLiteral("include_interactions")).toBool(false);
+        value.log_det = doe_d_optimal_facts.value(QStringLiteral("log_det")).toDouble(0.0);
+        value.exchange_iterations = static_cast<std::size_t>(
+            doe_d_optimal_facts.value(QStringLiteral("exchange_iterations")).toInt(0));
+        value.random_starts_used = static_cast<std::size_t>(
+            doe_d_optimal_facts.value(QStringLiteral("random_starts_used")).toInt(0));
+        value.randomized = doe_d_optimal_facts.value(QStringLiteral("randomized")).toBool(false);
+        value.random_seed = static_cast<std::uint64_t>(
+            doe_d_optimal_facts.value(QStringLiteral("random_seed")).toDouble(0.0));
+        value.evidence_type =
+            doe_d_optimal_facts.value(QStringLiteral("evidence_type"))
+                .toString(QStringLiteral("formula_reference"))
+                .toStdString();
+        value.algorithm_id =
+            doe_d_optimal_facts.value(QStringLiteral("algorithm_id"))
+                .toString(QStringLiteral("doe_d_optimal_fedorov"))
+                .toStdString();
+        facts.doe_d_optimal = std::move(value);
+    }
+    const QJsonObject pls_regression_facts =
+        serialized.value(QStringLiteral("pls_regression")).toObject();
+    if (!pls_regression_facts.isEmpty()) {
+        domain::PlsRegressionFacts value;
+        value.observation_count = static_cast<std::size_t>(
+            pls_regression_facts.value(QStringLiteral("observation_count")).toInt(0));
+        value.predictor_count = static_cast<std::size_t>(
+            pls_regression_facts.value(QStringLiteral("predictor_count")).toInt(0));
+        value.response_count = static_cast<std::size_t>(
+            pls_regression_facts.value(QStringLiteral("response_count")).toInt(1));
+        value.selected_component_count = static_cast<std::size_t>(
+            pls_regression_facts.value(QStringLiteral("selected_component_count")).toInt(0));
+        value.r_squared = pls_regression_facts.value(QStringLiteral("r_squared")).toDouble(0.0);
+        value.press = read_optional(pls_regression_facts.value(QStringLiteral("press")));
+        value.r_squared_pred =
+            read_optional(pls_regression_facts.value(QStringLiteral("r_squared_pred")));
+        value.evidence_type =
+            pls_regression_facts.value(QStringLiteral("evidence_type"))
+                .toString(QStringLiteral("formula_reference"))
+                .toStdString();
+        value.algorithm_id =
+            pls_regression_facts.value(QStringLiteral("algorithm_id"))
+                .toString(QStringLiteral("pls_regression_nipals"))
+                .toStdString();
+        facts.pls_regression = std::move(value);
+    }
+    const QJsonObject orthogonal_regression_facts =
+        serialized.value(QStringLiteral("orthogonal_regression")).toObject();
+    if (!orthogonal_regression_facts.isEmpty()) {
+        domain::OrthogonalRegressionFacts value;
+        value.observation_count = static_cast<std::size_t>(
+            orthogonal_regression_facts.value(QStringLiteral("observation_count")).toInt(0));
+        value.fit_intercept =
+            orthogonal_regression_facts.value(QStringLiteral("fit_intercept")).toBool(true);
+        value.slope = read_optional(
+            orthogonal_regression_facts.value(QStringLiteral("slope")));
+        value.intercept = read_optional(
+            orthogonal_regression_facts.value(QStringLiteral("intercept")));
+        value.slope_standard_error = read_optional(
+            orthogonal_regression_facts.value(QStringLiteral("slope_standard_error")));
+        value.slope_ci_lower = read_optional(
+            orthogonal_regression_facts.value(QStringLiteral("slope_ci_lower")));
+        value.slope_ci_upper = read_optional(
+            orthogonal_regression_facts.value(QStringLiteral("slope_ci_upper")));
+        value.s_xx = orthogonal_regression_facts.value(QStringLiteral("s_xx")).toDouble(0.0);
+        value.s_yy = orthogonal_regression_facts.value(QStringLiteral("s_yy")).toDouble(0.0);
+        value.s_xy = orthogonal_regression_facts.value(QStringLiteral("s_xy")).toDouble(0.0);
+        value.confidence_level =
+            orthogonal_regression_facts.value(QStringLiteral("confidence_level")).toDouble(0.95);
+        value.evidence_type =
+            orthogonal_regression_facts.value(QStringLiteral("evidence_type"))
+                .toString(QStringLiteral("formula_reference"))
+                .toStdString();
+        value.algorithm_id =
+            orthogonal_regression_facts.value(QStringLiteral("algorithm_id"))
+                .toString(QStringLiteral("orthogonal_regression_mle_equal_variance"))
+                .toStdString();
+        facts.orthogonal_regression = std::move(value);
+    }
+    const QJsonObject definitive_screening_design_facts =
+        serialized.value(QStringLiteral("definitive_screening_design")).toObject();
+    if (!definitive_screening_design_facts.isEmpty()) {
+        domain::DefinitiveScreeningDesignFacts value;
+        value.factor_count = static_cast<std::size_t>(
+            definitive_screening_design_facts.value(QStringLiteral("factor_count")).toInt(0));
+        value.run_count = static_cast<std::size_t>(
+            definitive_screening_design_facts.value(QStringLiteral("run_count")).toInt(0));
+        value.center_replicates = static_cast<std::size_t>(
+            definitive_screening_design_facts.value(QStringLiteral("center_replicates")).toInt(0));
+        value.randomized =
+            definitive_screening_design_facts.value(QStringLiteral("randomized")).toBool(false);
+        value.random_seed = static_cast<std::uint64_t>(
+            definitive_screening_design_facts.value(QStringLiteral("random_seed")).toInteger(0));
+        value.evidence_type =
+            definitive_screening_design_facts.value(QStringLiteral("evidence_type"))
+                .toString(QStringLiteral("formula_reference"))
+                .toStdString();
+        value.algorithm_id =
+            definitive_screening_design_facts.value(QStringLiteral("algorithm_id"))
+                .toString(QStringLiteral("definitive_screening_design_conference"))
+                .toStdString();
+        facts.definitive_screening_design = std::move(value);
+    }
+    const QJsonObject analyze_definitive_screening_facts =
+        serialized.value(QStringLiteral("analyze_definitive_screening")).toObject();
+    if (!analyze_definitive_screening_facts.isEmpty()) {
+        domain::AnalyzeDefinitiveScreeningFacts value;
+        value.observation_count = static_cast<std::size_t>(
+            analyze_definitive_screening_facts.value(QStringLiteral("observation_count")).toInt(0));
+        value.factor_count = static_cast<std::size_t>(
+            analyze_definitive_screening_facts.value(QStringLiteral("factor_count")).toInt(0));
+        value.active_main_effect_count = static_cast<std::size_t>(
+            analyze_definitive_screening_facts.value(QStringLiteral("active_main_effect_count"))
+                .toInt(0));
+        value.active_second_order_count = static_cast<std::size_t>(
+            analyze_definitive_screening_facts.value(QStringLiteral("active_second_order_count"))
+                .toInt(0));
+        value.evidence_type =
+            analyze_definitive_screening_facts.value(QStringLiteral("evidence_type"))
+                .toString(QStringLiteral("formula_reference"))
+                .toStdString();
+        value.algorithm_id =
+            analyze_definitive_screening_facts.value(QStringLiteral("algorithm_id"))
+                .toString(QStringLiteral("analyze_definitive_screening_yme_y2nd"))
+                .toStdString();
+        facts.analyze_definitive_screening = std::move(value);
+    }
+    const QJsonObject mixture_extreme_vertices_design_facts =
+        serialized.value(QStringLiteral("mixture_extreme_vertices_design")).toObject();
+    if (!mixture_extreme_vertices_design_facts.isEmpty()) {
+        domain::MixtureExtremeVerticesDesignFacts value;
+        value.component_count = static_cast<std::size_t>(
+            mixture_extreme_vertices_design_facts.value(QStringLiteral("component_count")).toInt(0));
+        value.vertex_count = static_cast<std::size_t>(
+            mixture_extreme_vertices_design_facts.value(QStringLiteral("vertex_count")).toInt(0));
+        value.run_count = static_cast<std::size_t>(
+            mixture_extreme_vertices_design_facts.value(QStringLiteral("run_count")).toInt(0));
+        value.degree = static_cast<std::size_t>(
+            mixture_extreme_vertices_design_facts.value(QStringLiteral("degree")).toInt(0));
+        value.constraint_count = static_cast<std::size_t>(
+            mixture_extreme_vertices_design_facts.value(QStringLiteral("constraint_count")).toInt(0));
+        value.randomized =
+            mixture_extreme_vertices_design_facts.value(QStringLiteral("randomized")).toBool(false);
+        value.random_seed = static_cast<std::uint64_t>(
+            mixture_extreme_vertices_design_facts.value(QStringLiteral("random_seed")).toInteger(0));
+        value.evidence_type =
+            mixture_extreme_vertices_design_facts.value(QStringLiteral("evidence_type"))
+                .toString(QStringLiteral("formula_reference"))
+                .toStdString();
+        value.algorithm_id =
+            mixture_extreme_vertices_design_facts.value(QStringLiteral("algorithm_id"))
+                .toString(QStringLiteral("mixture_extreme_vertices_xvert"))
+                .toStdString();
+        facts.mixture_extreme_vertices_design = std::move(value);
     }
     const QJsonObject design_generation =
         serialized.value(QStringLiteral("design_generation")).toObject();
@@ -5261,7 +6034,25 @@ void read_interpretation_facts(
         value.pa_at_rql = read_optional(acceptance_sampling.value(QStringLiteral("pa_at_rql")));
         value.oc_point_count = static_cast<std::size_t>(
             acceptance_sampling.value(QStringLiteral("oc_point_count")).toInt(0));
+        value.designed = acceptance_sampling.value(QStringLiteral("designed")).toBool(false);
+        value.alpha = read_optional(acceptance_sampling.value(QStringLiteral("alpha")));
+        value.beta = read_optional(acceptance_sampling.value(QStringLiteral("beta")));
         facts.acceptance_sampling = std::move(value);
+    }
+    const QJsonObject oc_curve = serialized.value(QStringLiteral("oc_curve")).toObject();
+    if (!oc_curve.isEmpty()) {
+        domain::OcCurveFacts value;
+        value.kind = oc_curve.value(QStringLiteral("kind")).toString().toStdString();
+        value.sigma_multiplier = oc_curve.value(QStringLiteral("sigma_multiplier")).toDouble(3.0);
+        value.in_control_value = read_optional(oc_curve.value(QStringLiteral("in_control_value")));
+        value.subgroup_sizes = to_sizes(oc_curve.value(QStringLiteral("subgroup_sizes")).toArray());
+        value.false_alarm_probabilities =
+            to_numbers(oc_curve.value(QStringLiteral("false_alarm_probabilities")).toArray());
+        value.in_control_arls =
+            to_numbers(oc_curve.value(QStringLiteral("in_control_arls")).toArray());
+        value.point_count = static_cast<std::size_t>(std::max<qint64>(
+            0, oc_curve.value(QStringLiteral("point_count")).toInteger(0)));
+        facts.oc_curve = std::move(value);
     }
     const QJsonObject anom = serialized.value(QStringLiteral("anom")).toObject();
     if (!anom.isEmpty()) {
@@ -5279,6 +6070,29 @@ void read_interpretation_facts(
         value.decision_limit_method = anom.value(QStringLiteral("decision_limit_method"))
                                           .toString().toStdString();
         facts.anom = std::move(value);
+    }
+    const QJsonObject anom_attribute =
+        serialized.value(QStringLiteral("anom_attribute")).toObject();
+    if (!anom_attribute.isEmpty()) {
+        domain::AnomAttributeFacts value;
+        value.distribution = anom_attribute.value(QStringLiteral("distribution"))
+                                 .toString(QStringLiteral("binomial")).toStdString();
+        value.center = anom_attribute.value(QStringLiteral("center")).toDouble(0.0);
+        value.scale = anom_attribute.value(QStringLiteral("scale")).toDouble(0.0);
+        value.udl = anom_attribute.value(QStringLiteral("udl")).toDouble(0.0);
+        value.ldl = anom_attribute.value(QStringLiteral("ldl")).toDouble(0.0);
+        value.alpha = anom_attribute.value(QStringLiteral("alpha")).toDouble(0.05);
+        value.group_count = static_cast<std::size_t>(
+            anom_attribute.value(QStringLiteral("group_count")).toInt(0));
+        value.equal_sample_size = static_cast<std::size_t>(
+            anom_attribute.value(QStringLiteral("equal_sample_size")).toInt(0));
+        value.outside_count = static_cast<std::size_t>(
+            anom_attribute.value(QStringLiteral("outside_count")).toInt(0));
+        value.decision_limit_method = anom_attribute.value(QStringLiteral("decision_limit_method"))
+                                          .toString().toStdString();
+        value.normal_approx_valid =
+            anom_attribute.value(QStringLiteral("normal_approx_valid")).toBool(true);
+        facts.anom_attribute = std::move(value);
     }
     const QJsonObject run_chart = serialized.value(QStringLiteral("run_chart")).toObject();
     if (!run_chart.isEmpty()) {
@@ -5389,6 +6203,28 @@ QJsonObject output_page_to_json(const domain::OutputPage& page)
     object.insert(QStringLiteral("analysis_command_id"),
                   QString::fromStdString(page.analysis_command_id));
     object.insert(QStringLiteral("parameter_summary"), QString::fromStdString(page.parameter_summary));
+    if (page.dialog_record.has_value()) {
+        const auto& record = *page.dialog_record;
+        QJsonObject roles;
+        for (const auto& [role_id, names] : record.role_columns) {
+            QJsonArray array;
+            for (const auto& name : names) {
+                array.append(QString::fromStdString(name));
+            }
+            roles.insert(QString::fromStdString(role_id), array);
+        }
+        QJsonObject inputs;
+        for (const auto& [input_id, text] : record.input_texts) {
+            inputs.insert(QString::fromStdString(input_id), QString::fromStdString(text));
+        }
+        QJsonObject dialog_record;
+        dialog_record.insert(QStringLiteral("command_id"),
+                             QString::fromStdString(record.command_id));
+        dialog_record.insert(QStringLiteral("roles"), roles);
+        dialog_record.insert(QStringLiteral("inputs"), inputs);
+        dialog_record.insert(QStringLiteral("advanced_expanded"), record.advanced_expanded);
+        object.insert(QStringLiteral("dialog_record"), dialog_record);
+    }
     object.insert(QStringLiteral("method_algorithm"),
                   QString::fromStdString(page.method_metadata.algorithm));
     object.insert(QStringLiteral("method_version"),
@@ -5418,6 +6254,8 @@ QJsonObject output_page_to_json(const domain::OutputPage& page)
                   QString::fromStdString(page.configuration.capability_method));
     object.insert(QStringLiteral("nonnormal_distribution"),
                   QString::fromStdString(page.configuration.nonnormal_distribution));
+    object.insert(QStringLiteral("nonnormal_method"),
+                  QString::fromStdString(page.configuration.nonnormal_method));
     object.insert(QStringLiteral("analysis_name"), QString::fromStdString(page.configuration.analysis_name));
     object.insert(QStringLiteral("graph_kind"),
                   QString::fromStdString(page.configuration.graph.graph_kind));
@@ -5516,6 +6354,10 @@ QJsonObject output_page_to_json(const domain::OutputPage& page)
                   optional_number(page.configuration.control.historical_sigma));
     object.insert(QStringLiteral("historical_sigma_z"),
                   optional_number(page.configuration.control.historical_sigma_z));
+    if (page.configuration.control.estimation_point_count.has_value()) {
+        object.insert(QStringLiteral("estimation_point_count"),
+                      optional_size(page.configuration.control.estimation_point_count));
+    }
     object.insert(QStringLiteral("leave_gaps_for_excluded"),
                   page.configuration.leave_gaps_for_excluded);
     QJsonArray enabled_tests;
@@ -5557,6 +6399,20 @@ QJsonObject output_page_to_json(const domain::OutputPage& page)
                   optional_number(page.configuration.inference.acceptance_rql));
     object.insert(QStringLiteral("acceptance_lot_size"),
                   optional_size(page.configuration.inference.acceptance_lot_size));
+    object.insert(QStringLiteral("acceptance_alpha"),
+                  optional_number(page.configuration.inference.acceptance_alpha));
+    object.insert(QStringLiteral("acceptance_beta"),
+                  optional_number(page.configuration.inference.acceptance_beta));
+    if (!page.configuration.inference.oc_chart_kind.empty()) {
+        object.insert(QStringLiteral("oc_chart_kind"),
+                      QString::fromStdString(page.configuration.inference.oc_chart_kind));
+        object.insert(QStringLiteral("oc_subgroup_sizes"),
+                      size_array(page.configuration.inference.oc_subgroup_sizes));
+        object.insert(QStringLiteral("oc_sigma_multiplier"),
+                      page.configuration.inference.oc_sigma_multiplier);
+        object.insert(QStringLiteral("oc_in_control_value"),
+                      optional_number(page.configuration.inference.oc_in_control_value));
+    }
     object.insert(QStringLiteral("compute_partial_correlation"),
                   page.configuration.inference.compute_partial_correlation);
     object.insert(QStringLiteral("anom_alpha"), page.configuration.inference.anom_alpha);
@@ -5584,6 +6440,7 @@ QJsonObject output_page_to_json(const domain::OutputPage& page)
                   optional_size(page.configuration.msa.gage_measurement_column));
     object.insert(QStringLiteral("gage_part_column"),
                   optional_size(page.configuration.msa.gage_part_column));
+    object.insert(QStringLiteral("gage_keep_interaction"), page.configuration.msa.gage_keep_interaction);
     object.insert(QStringLiteral("gage_operator_column"),
                   optional_size(page.configuration.msa.gage_operator_column));
     object.insert(QStringLiteral("ewma_lambda"), page.configuration.control.ewma_lambda);
@@ -5848,6 +6705,9 @@ QJsonObject output_page_to_json(const domain::OutputPage& page)
         if (!table.rule_ids.empty()) {
             table_object.insert(QStringLiteral("rule_ids"), string_array(table.rule_ids));
         }
+        if (!table.footnotes.empty()) {
+            table_object.insert(QStringLiteral("footnotes"), string_array(table.footnotes));
+        }
         tables.append(table_object);
     }
     object.insert(QStringLiteral("tables"), tables);
@@ -5874,6 +6734,26 @@ QJsonObject output_page_to_json(const domain::OutputPage& page)
         plot_object.insert(QStringLiteral("y_max"), optional_number(plot.y_max));
         plot_object.insert(QStringLiteral("x_min"), optional_number(plot.x_min));
         plot_object.insert(QStringLiteral("view_zoom_factor"), plot.view_zoom_factor);
+        if (plot.show_sigma_zones) {
+            plot_object.insert(QStringLiteral("show_sigma_zones"), true);
+        }
+        if (!plot.show_stage_separators) {
+            plot_object.insert(QStringLiteral("show_stage_separators"), false);
+        }
+        if (plot.estimation_point_count > 0) {
+            plot_object.insert(QStringLiteral("estimation_point_count"),
+                               static_cast<qint64>(plot.estimation_point_count));
+        }
+        if (!plot.point_notes.empty()) {
+            QJsonArray notes;
+            for (const domain::PlotPointNote& note : plot.point_notes) {
+                QJsonObject note_object;
+                note_object.insert(QStringLiteral("point"), static_cast<qint64>(note.point_index));
+                note_object.insert(QStringLiteral("text"), QString::fromStdString(note.text));
+                notes.append(note_object);
+            }
+            plot_object.insert(QStringLiteral("point_notes"), notes);
+        }
         plot_object.insert(QStringLiteral("view_pan_x"), plot.view_pan_x);
         plot_object.insert(QStringLiteral("view_pan_y"), plot.view_pan_y);
         plot_object.insert(QStringLiteral("view_reference_width"), plot.view_reference_width);
@@ -5954,6 +6834,16 @@ QJsonObject output_page_to_json(const domain::OutputPage& page)
             special_points.append(size_array(points));
         }
         plot_object.insert(QStringLiteral("special_cause_points"), special_points);
+        const bool has_pattern_points = std::any_of(
+            plot.special_cause_pattern_points.cbegin(), plot.special_cause_pattern_points.cend(),
+            [](const std::vector<std::size_t>& points) { return !points.empty(); });
+        if (has_pattern_points) {
+            QJsonArray pattern_points;
+            for (const auto& points : plot.special_cause_pattern_points) {
+                pattern_points.append(size_array(points));
+            }
+            plot_object.insert(QStringLiteral("special_cause_pattern_points"), pattern_points);
+        }
         plot_object.insert(QStringLiteral("triggered_tests"),
                            int_rows_array(plot.triggered_tests));
         plot_object.insert(QStringLiteral("primary_test_by_point"),
@@ -6112,6 +7002,30 @@ domain::OutputPage output_page_from_json(const QJsonObject& object)
     page.parameter_summary = object.value(QStringLiteral("parameter_summary")).toString().toStdString();
     page.analysis_command_id =
         object.value(QStringLiteral("analysis_command_id")).toString().toStdString();
+    if (const QJsonValue stored = object.value(QStringLiteral("dialog_record"));
+        stored.isObject()) {
+        const QJsonObject dialog_record = stored.toObject();
+        domain::AnalysisDialogRecord record;
+        record.command_id =
+            dialog_record.value(QStringLiteral("command_id")).toString().toStdString();
+        const QJsonObject roles = dialog_record.value(QStringLiteral("roles")).toObject();
+        for (auto role = roles.constBegin(); role != roles.constEnd(); ++role) {
+            std::vector<std::string>& names = record.role_columns[role.key().toStdString()];
+            for (const QJsonValue& name : role.value().toArray()) {
+                names.push_back(name.toString().toStdString());
+            }
+        }
+        const QJsonObject inputs = dialog_record.value(QStringLiteral("inputs")).toObject();
+        for (auto input = inputs.constBegin(); input != inputs.constEnd(); ++input) {
+            record.input_texts[input.key().toStdString()] =
+                input.value().toString().toStdString();
+        }
+        record.advanced_expanded =
+            dialog_record.value(QStringLiteral("advanced_expanded")).toBool(false);
+        if (!record.command_id.empty()) {
+            page.dialog_record = std::move(record);
+        }
+    }
     page.method_metadata.algorithm =
         object.value(QStringLiteral("method_algorithm")).toString().toStdString();
     page.method_metadata.version =
@@ -6145,6 +7059,9 @@ domain::OutputPage output_page_from_json(const QJsonObject& object)
     page.configuration.nonnormal_distribution =
         object.value(QStringLiteral("nonnormal_distribution"))
             .toString(QStringLiteral("weibull")).toStdString();
+    page.configuration.nonnormal_method =
+        object.value(QStringLiteral("nonnormal_method"))
+            .toString(QStringLiteral("iso")).toStdString();
     page.configuration.analysis_name = object.value(QStringLiteral("analysis_name")).toString().toStdString();
     page.configuration.graph.graph_kind =
         object.value(QStringLiteral("graph_kind")).toString().toStdString();
@@ -6266,6 +7183,8 @@ domain::OutputPage output_page_from_json(const QJsonObject& object)
         read_optional(object.value(QStringLiteral("historical_sigma")));
     page.configuration.control.historical_sigma_z =
         read_optional(object.value(QStringLiteral("historical_sigma_z")));
+    page.configuration.control.estimation_point_count =
+        read_optional_size(object.value(QStringLiteral("estimation_point_count")));
     page.configuration.leave_gaps_for_excluded =
         object.value(QStringLiteral("leave_gaps_for_excluded")).toBool(false);
     page.configuration.control.enabled_special_cause_tests.clear();
@@ -6314,7 +7233,10 @@ domain::OutputPage output_page_from_json(const QJsonObject& object)
         std::string outlier_method =
             object.value(QStringLiteral("outlier_method"))
                 .toString(QStringLiteral("grubbs")).toStdString();
-        if (outlier_method != "dixon_r10") {
+        const bool dixon = outlier_method.size() == 9 && outlier_method.rfind("dixon_r", 0) == 0
+            && (outlier_method[7] == '1' || outlier_method[7] == '2')
+            && outlier_method[8] >= '0' && outlier_method[8] <= '2';
+        if (!dixon) {
             outlier_method = "grubbs";
         }
         page.configuration.inference.outlier_method = std::move(outlier_method);
@@ -6340,6 +7262,18 @@ domain::OutputPage output_page_from_json(const QJsonObject& object)
         read_optional(object.value(QStringLiteral("acceptance_rql")));
     page.configuration.inference.acceptance_lot_size =
         read_optional_size(object.value(QStringLiteral("acceptance_lot_size")));
+    page.configuration.inference.acceptance_alpha =
+        read_optional(object.value(QStringLiteral("acceptance_alpha")));
+    page.configuration.inference.acceptance_beta =
+        read_optional(object.value(QStringLiteral("acceptance_beta")));
+    page.configuration.inference.oc_chart_kind =
+        object.value(QStringLiteral("oc_chart_kind")).toString().toStdString();
+    page.configuration.inference.oc_subgroup_sizes =
+        to_sizes(object.value(QStringLiteral("oc_subgroup_sizes")).toArray());
+    page.configuration.inference.oc_sigma_multiplier =
+        object.value(QStringLiteral("oc_sigma_multiplier")).toDouble(3.0);
+    page.configuration.inference.oc_in_control_value =
+        read_optional(object.value(QStringLiteral("oc_in_control_value")));
     page.configuration.inference.compute_partial_correlation =
         object.value(QStringLiteral("compute_partial_correlation")).toBool(false);
     page.configuration.inference.anom_alpha =
@@ -6684,6 +7618,7 @@ domain::OutputPage output_page_from_json(const QJsonObject& object)
             table.row_ids.push_back(static_cast<domain::RowId>(id.toInteger()));
         }
         table.rule_ids = to_strings(table_object.value(QStringLiteral("rule_ids")).toArray());
+        table.footnotes = to_strings(table_object.value(QStringLiteral("footnotes")).toArray());
         page.tables.push_back(table);
     }
     for (const QJsonValue& plot_value : object.value(QStringLiteral("plots")).toArray()) {
@@ -6709,6 +7644,22 @@ domain::OutputPage output_page_from_json(const QJsonObject& object)
         plot.y_max = read_optional(plot_object.value(QStringLiteral("y_max")));
         plot.x_min = read_optional(plot_object.value(QStringLiteral("x_min")));
         plot.view_zoom_factor = plot_object.value(QStringLiteral("view_zoom_factor")).toDouble(1.0);
+        plot.show_sigma_zones = plot_object.value(QStringLiteral("show_sigma_zones")).toBool(false);
+        plot.show_stage_separators =
+            plot_object.value(QStringLiteral("show_stage_separators")).toBool(true);
+        plot.estimation_point_count = static_cast<std::size_t>(std::max<qint64>(
+            0, plot_object.value(QStringLiteral("estimation_point_count")).toInteger(0)));
+        for (const QJsonValue& note_value :
+             plot_object.value(QStringLiteral("point_notes")).toArray()) {
+            const QJsonObject note_object = note_value.toObject();
+            const qint64 point = note_object.value(QStringLiteral("point")).toInteger(-1);
+            const QString text = note_object.value(QStringLiteral("text")).toString().trimmed();
+            if (point < 0 || text.isEmpty()) {
+                continue;
+            }
+            plot.point_notes.push_back(
+                {static_cast<std::size_t>(point), text.toStdString()});
+        }
         plot.view_pan_x = plot_object.value(QStringLiteral("view_pan_x")).toDouble(0.0);
         plot.view_pan_y = plot_object.value(QStringLiteral("view_pan_y")).toDouble(0.0);
         plot.view_reference_width = plot_object.value(QStringLiteral("view_reference_width")).toDouble(0.0);
@@ -6807,6 +7758,10 @@ domain::OutputPage output_page_from_json(const QJsonObject& object)
         for (const QJsonValue& points : plot_object.value(
                  QStringLiteral("special_cause_points")).toArray()) {
             plot.special_cause_points.push_back(to_sizes(points.toArray()));
+        }
+        for (const QJsonValue& points : plot_object.value(
+                 QStringLiteral("special_cause_pattern_points")).toArray()) {
+            plot.special_cause_pattern_points.push_back(to_sizes(points.toArray()));
         }
         plot.triggered_tests = to_int_rows(
             plot_object.value(QStringLiteral("triggered_tests")).toArray());
@@ -6914,6 +7869,12 @@ domain::OutputPage output_page_from_json(const QJsonObject& object)
         page.worksheet_export = std::move(export_table);
     }
     read_interpretation_facts(object, page.facts);
+    page.configuration.msa.gage_keep_interaction =
+        object.value(QStringLiteral("gage_keep_interaction")).toBool();
+    if (page.dialog_record && page.dialog_record->command_id == "gage_rr") {
+        page.dialog_record->input_texts["gage_interaction"] =
+            page.configuration.msa.gage_keep_interaction ? "keep" : "auto";
+    }
     for (const QJsonValue& value : object.value(QStringLiteral("computation_traces")).toArray()) {
         const QJsonObject item = value.toObject();
         domain::ComputationTrace trace;

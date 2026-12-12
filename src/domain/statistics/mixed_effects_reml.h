@@ -30,9 +30,11 @@ struct MixedEffectsFixedRow {
 struct MixedEffectsRemlResult {
     std::size_t observation_count = 0;
     std::size_t random_level_count = 0;
+    std::size_t random_factor_count = 1;
     bool converged = false;
     double residual_variance = 0.0;
     double random_variance = 0.0;
+    double random_variance_b = 0.0;
     std::vector<MixedEffectsVarianceRow> variance_components;
     std::vector<MixedEffectsFixedRow> fixed_effects;
     std::vector<std::size_t> observation_source_rows;
@@ -48,6 +50,7 @@ MixedEffectsRemlResult mixed_effects_reml_analyze(
     const std::vector<std::string>& fixed_b = {},
     const std::vector<double>& covariate = {},
     const std::vector<std::size_t>& source_rows = {},
+    const std::vector<std::string>& random_factor_b = {},
     const MixedEffectsRemlOptions& options = {});
 
 }  // namespace datalab::domain::statistics

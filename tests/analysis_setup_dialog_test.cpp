@@ -18,6 +18,7 @@ class AnalysisSetupDialogTest final : public QObject {
 
 private slots:
     void inputSchemaCreatesTypedControls();
+    void selectsInteractionPolicy();
     void switchesClassificationControls();
     void invalidSubmissionKeepsDialogOpen();
     void commandSchemaHasStableIdentifiers();
@@ -26,6 +27,24 @@ private slots:
     void roleLimitsKeepTheOriginalColumn();
     void validationOpensAdvancedSettingsAndRestoresHelp();
 };
+
+void AnalysisSetupDialogTest::selectsInteractionPolicy()
+{
+    const auto* command = analysis_commands::find(QStringLiteral("gage_rr"));
+    QVERIFY(command);
+    datalab::application::AnalysisIntent intent;
+    intent.roles["measurement"] = {0};
+    intent.roles["part"] = {1};
+    intent.roles["operator"] = {2};
+    datalab::domain::AnalysisConfiguration config;
+    QVERIFY(command->apply(config, intent).valid);
+    QVERIFY(!config.msa.gage_keep_interaction);
+    intent.inputs["gage_interaction"] = "keep";
+    QVERIFY(command->apply(config, intent).valid);
+    QVERIFY(config.msa.gage_keep_interaction);
+    intent.inputs["gage_interaction"] = "unknown";
+    QVERIFY(!command->apply(config, intent).valid);
+}
 
 void AnalysisSetupDialogTest::switchesClassificationControls()
 {

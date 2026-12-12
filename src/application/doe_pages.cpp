@@ -120,7 +120,7 @@ void append_anova_row(StatisticTable& table, const DoeAnovaRow& row,
 {
     table.rows.push_back({source_prefix + row.source, format_number(row.sum_of_squares),
         std::to_string(row.degrees_of_freedom), format_number(row.mean_square),
-        format_number(row.f_statistic), format_optional(row.p_value)});
+        format_number(row.f_statistic), format_optional_p_value(row.p_value)});
 }
 
 void append_anova_rows(StatisticTable& table,
@@ -424,7 +424,7 @@ domain::OutputPage doe_response_page(
             format_number(fit.curvature.sum_of_squares),
             std::to_string(fit.curvature.degrees_of_freedom),
             format_number(fit.curvature.f_statistic),
-            format_optional(fit.curvature.p_value)});
+            format_optional_p_value(fit.curvature.p_value)});
         page.tables.push_back(std::move(curvature));
     }
     StatisticTable residuals;
@@ -693,6 +693,13 @@ domain::OutputPage response_surface_design_page(
     const bool is_bbd = design.design_kind_id == "bbd";
     page.title = is_bbd ? "Box–Behnken 设计" : "中心复合设计 (CCD)";
     page.method_name = is_bbd ? "Box-Behnken Design" : "Central Composite Design";
+    if (configuration.chart_type == "doe_bbd") {
+        page.analysis_command_id = "doe_bbd";
+    } else if (configuration.chart_type == "doe_ccd") {
+        page.analysis_command_id = "doe_ccd";
+    } else {
+        page.analysis_command_id = is_bbd ? "doe_bbd" : "doe_ccd";
+    }
     page.configuration = configuration;
     page.parameter_summary = "因子数 = " + std::to_string(design.factor_count)
         + "    运行数 = " + std::to_string(design.run_count)
@@ -1171,6 +1178,169 @@ ImportedFactorialRuns import_factorial_runs_from_worksheet(
         imported.source_rows.push_back(row_index);
     }
     return imported;
+}
+
+domain::OutputPage doe_d_optimal_page(
+    const domain::AnalysisConfiguration& configuration,
+    const domain::statistics::DoeDOptimalResult& design)
+{
+    domain::OutputPage page;
+    page.id = new_id("doe_d_optimal");
+    page.title = "D-最优设计";
+    page.method_name = "D-Optimal Design (Fedorov)";
+    page.analysis_command_id = "doe_d_optimal";
+    page.configuration = configuration;
+    page.parameter_summary = "因子 = " + std::to_string(design.factor_count)
+        + "    候选 = " + std::to_string(design.candidate_count)
+        + "    运行 = " + std::to_string(design.run_count)
+        + "    log|det(X'X)| = " + format_number(design.log_det);
+    page.diagnostics = design.diagnostics;
+
+    StatisticTable info;
+    info.title = "设计信息";
+    info.headers = {"Property", "Value"};
+    info.rows.push_back({"Design", "d_optimal"});
+    info.rows.push_back({"Factors", std::to_string(design.factor_count)});
+    info.rows.push_back({"Candidates", std::to_string(design.candidate_count)});
+    info.rows.push_back({"Runs", std::to_string(design.run_count)});
+    info.rows.push_back({"Model terms", std::to_string(design.model_term_count)});
+    info.rows.push_back({"Include 2FI", design.include_interactions ? "true" : "false"});
+    info.rows.push_back({"log det(X'X)", format_number(design.log_det)});
+    info.rows.push_back({"Exchange iterations", std::to_string(design.exchange_iterations)});
+    info.rows.push_back({"Random starts", std::to_string(design.random_starts_used)});
+    info.rows.push_back({"Randomized", design.randomized ? "true" : "false"});
+    info.rows.push_back({"Seed", std::to_string(design.random_seed)});
+    info.rows.push_back({"Evidence", "formula_reference"});
+    page.tables.push_back(std::move(info));
+
+    StatisticTable factors_table;
+    factors_table.title = "因素定义";
+    factors_table.headers = {"Name", "Low", "High"};
+    for (std::size_t i = 0; i < design.factors.size(); ++i) {
+        const auto& factor = design.factors[i];
+        const double low = i < configuration.doe_d_optimal.low_levels.size()
+            ? configuration.doe_d_optimal.low_levels[i]
+            : -1.0;
+        const double high = i < configuration.doe_d_optimal.high_levels.size()
+            ? configuration.doe_d_optimal.high_levels[i]
+            : 1.0;
+        factors_table.rows.push_back({
+            factor.name,
+            format_number(low),
+            format_number(high)});
+    }
+    page.tables.push_back(std::move(factors_table));
+
+    StatisticTable design_table;
+    design_table.title = "设计矩阵";
+    design_table.headers = {"StdOrder", "RunOrder", "Candidate"};
+    for (const auto& factor : design.factors) {
+        design_table.headers.push_back(factor.name + " (coded)");
+        design_table.headers.push_back(factor.name + " (actual)");
+    }
+    for (const auto& run : design.runs) {
+        std::vector<std::string> row = {
+            std::to_string(run.standard_order),
+            std::to_string(run.run_order),
+            std::to_string(run.candidate_index + 1)};
+        for (std::size_t index = 0; index < design.factors.size(); ++index) {
+            const double coded = index < run.coded_levels.size()
+                ? static_cast<double>(run.coded_levels[index])
+                : 0.0;
+            const double actual = index < run.actual_levels.size() ? run.actual_levels[index] : 0.0;
+            row.push_back(format_number(coded));
+            row.push_back(format_number(actual));
+        }
+        design_table.rows.push_back(std::move(row));
+    }
+    page.tables.push_back(std::move(design_table));
+
+    domain::DoeDOptimalFacts d_optimal_facts;
+    d_optimal_facts.factor_count = design.factor_count;
+    d_optimal_facts.candidate_count = design.candidate_count;
+    d_optimal_facts.run_count = design.run_count;
+    d_optimal_facts.model_term_count = design.model_term_count;
+    d_optimal_facts.include_interactions = design.include_interactions;
+    d_optimal_facts.log_det = design.log_det;
+    d_optimal_facts.exchange_iterations = design.exchange_iterations;
+    d_optimal_facts.random_starts_used = design.random_starts_used;
+    d_optimal_facts.randomized = design.randomized;
+    d_optimal_facts.random_seed = design.random_seed;
+    d_optimal_facts.evidence_type = design.evidence_type;
+    d_optimal_facts.algorithm_id = design.algorithm_id;
+    page.facts.doe_d_optimal = std::move(d_optimal_facts);
+
+    domain::DesignGenerationFacts facts;
+    facts.design_kind = "d_optimal";
+    facts.design_source_id = configuration.doe_d_optimal.design_source_id.empty()
+        ? page.id
+        : configuration.doe_d_optimal.design_source_id;
+    facts.factor_count = design.factor_count;
+    facts.run_count = design.run_count;
+    facts.randomized = design.randomized;
+    facts.random_seed = design.random_seed;
+    facts.evidence_type = "formula_reference";
+    page.facts.design_generation = std::move(facts);
+
+    page.facts.doe = domain::DoeFacts{};
+    page.facts.doe->factor_count = design.factor_count;
+    page.facts.doe->design_kind = "d_optimal";
+    page.facts.doe->run_count = design.run_count;
+    page.worksheet_export = doe_d_optimal_to_worksheet(
+        design,
+        page.facts.design_generation.has_value()
+            ? page.facts.design_generation->design_source_id
+            : configuration.doe_d_optimal.design_source_id);
+    page.diagnostics.push_back({
+        domain::DiagnosticMessage::Severity::info, "doe_worksheet_export_ready",
+        "已生成可写入工作表的设计矩阵（实际水平 + 空 Response 列）；"
+        "UI 可一键替换活动工作表以录入响应。"});
+    return page;
+}
+
+domain::DataTable doe_d_optimal_to_worksheet(
+    const domain::statistics::DoeDOptimalResult& design,
+    const std::string& design_source_id)
+{
+    domain::DataTable table;
+    table.name = design_source_id.empty() ? "d_optimal_worksheet"
+                                           : (design_source_id + "_worksheet");
+    table.source_path = "generated:doe_d_optimal";
+    table.import_metadata.provider_id = "datalab.doe";
+    table.import_metadata.source_object = "d_optimal";
+    table.import_metadata.object_kind = "design_matrix";
+    table.import_metadata.row_id_is_synthetic = true;
+    table.import_metadata.filter_summary = "design_source_id=" + design_source_id;
+
+    table.columns = {"RunID", "StdOrder", "RunOrder", "Candidate"};
+    for (const auto& factor : design.factors) {
+        table.columns.push_back(factor.name);
+    }
+    table.columns.push_back("Response");
+
+    table.column_types.assign(table.columns.size(), domain::ColumnType::unknown);
+    table.column_types[0] = domain::ColumnType::categorical;
+    table.column_types[1] = domain::ColumnType::numeric;
+    table.column_types[2] = domain::ColumnType::numeric;
+    table.column_types[3] = domain::ColumnType::numeric;
+    for (std::size_t i = 4; i < table.columns.size() - 1; ++i) {
+        table.column_types[i] = domain::ColumnType::numeric;
+    }
+
+    for (const auto& run : design.runs) {
+        std::vector<std::string> row = {
+            "R" + std::to_string(run.run_order),
+            std::to_string(run.standard_order),
+            std::to_string(run.run_order),
+            std::to_string(run.candidate_index + 1)};
+        for (std::size_t index = 0; index < design.factors.size(); ++index) {
+            const double actual = index < run.actual_levels.size() ? run.actual_levels[index] : 0.0;
+            row.push_back(format_number(actual));
+        }
+        row.push_back("");
+        table.rows.push_back(std::move(row));
+    }
+    return table;
 }
 
 }  // namespace datalab::application

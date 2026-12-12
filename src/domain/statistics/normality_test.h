@@ -21,6 +21,9 @@ struct NormalityTestResult {
     std::optional<double> adjusted_anderson_darling;
     std::optional<double> ryan_joiner_r;
     std::optional<double> p_value;
+    // Ryan-Joiner 只能给出区间：“greater” 表示真实 P 大于 p_value，“less” 表示小于。
+    // 空串表示 p_value 是具体数值。
+    std::string p_value_bound;
     std::string decision = "not_computed";
     bool sample_size_warning = false;
     QualityEvidence evidence;

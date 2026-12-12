@@ -1,0 +1,1696 @@
+{
+  "catalog_version": "1.0.0",
+  "last_reviewed": "2026-09-01",
+  "option_sets": [
+    {
+      "id": "normality_method",
+      "labels": {
+        "zh": "正态性方法",
+        "en": "Normality method"
+      },
+      "choices": [
+        {
+          "value": "anderson_darling",
+          "label_zh": "Anderson-Darling",
+          "label_en": "Anderson-Darling"
+        },
+        {
+          "value": "ryan_joiner",
+          "label_zh": "Ryan-Joiner",
+          "label_en": "Ryan-Joiner"
+        }
+      ],
+      "default": "anderson_darling"
+    },
+    {
+      "id": "outlier_method",
+      "labels": {
+        "zh": "异常值方法",
+        "en": "Outlier method"
+      },
+      "choices": [
+        {
+          "value": "grubbs",
+          "label_zh": "Grubbs",
+          "label_en": "Grubbs"
+        },
+        {
+          "value": "dixon_r10",
+          "label_zh": "Dixon r10",
+          "label_en": "Dixon r10"
+        },
+        {
+          "value": "dixon_r11",
+          "label_zh": "Dixon r11",
+          "label_en": "Dixon r11"
+        },
+        {
+          "value": "dixon_r12",
+          "label_zh": "Dixon r12",
+          "label_en": "Dixon r12"
+        },
+        {
+          "value": "dixon_r20",
+          "label_zh": "Dixon r20",
+          "label_en": "Dixon r20"
+        },
+        {
+          "value": "dixon_r21",
+          "label_zh": "Dixon r21",
+          "label_en": "Dixon r21"
+        },
+        {
+          "value": "dixon_r22",
+          "label_zh": "Dixon r22",
+          "label_en": "Dixon r22"
+        }
+      ],
+      "default": "grubbs"
+    },
+    {
+      "id": "hypothesis_alternative",
+      "labels": {
+        "zh": "备择假设",
+        "en": "Alternative hypothesis"
+      },
+      "choices": [
+        {
+          "value": "two_sided",
+          "label_zh": "双侧",
+          "label_en": "Two-sided"
+        },
+        {
+          "value": "less",
+          "label_zh": "小于",
+          "label_en": "Less"
+        },
+        {
+          "value": "greater",
+          "label_zh": "大于",
+          "label_en": "Greater"
+        }
+      ],
+      "default": "two_sided"
+    },
+    {
+      "id": "correlation_method",
+      "labels": {
+        "zh": "相关方法",
+        "en": "Correlation method"
+      },
+      "choices": [
+        {
+          "value": "pearson",
+          "label_zh": "Pearson",
+          "label_en": "Pearson"
+        },
+        {
+          "value": "spearman",
+          "label_zh": "Spearman",
+          "label_en": "Spearman"
+        }
+      ],
+      "default": "pearson"
+    },
+    {
+      "id": "two_sample_t_method",
+      "labels": {
+        "zh": "两样本 t 方差假设",
+        "en": "Two-sample t variance"
+      },
+      "choices": [
+        {
+          "value": "welch",
+          "label_zh": "Welch（不等方差）",
+          "label_en": "Welch (unequal variance)"
+        },
+        {
+          "value": "pooled",
+          "label_zh": "合并方差",
+          "label_en": "Pooled variance"
+        }
+      ],
+      "default": "welch"
+    },
+    {
+      "id": "proportion_ci_method",
+      "labels": {
+        "zh": "单比例 CI 方法",
+        "en": "One-proportion CI method"
+      },
+      "choices": [
+        {
+          "value": "exact",
+          "label_zh": "精确 (Clopper-Pearson)",
+          "label_en": "Exact (Clopper-Pearson)"
+        },
+        {
+          "value": "blaker",
+          "label_zh": "精确 (调整的 Blaker)",
+          "label_en": "Exact (adjusted Blaker)"
+        },
+        {
+          "value": "normal",
+          "label_zh": "正态近似 (Wald CI)",
+          "label_en": "Normal approximation (Wald CI)"
+        },
+        {
+          "value": "wilson",
+          "label_zh": "Wilson score CI",
+          "label_en": "Wilson score CI"
+        },
+        {
+          "value": "agresti_coull",
+          "label_zh": "Agresti-Coull CI",
+          "label_en": "Agresti-Coull CI"
+        }
+      ],
+      "default": "blaker"
+    },
+    {
+      "id": "two_proportion_ci_method",
+      "labels": {
+        "zh": "两比例 CI 方法",
+        "en": "Two-proportion CI method"
+      },
+      "choices": [
+        {
+          "value": "normal",
+          "label_zh": "正态近似 (Wald CI)",
+          "label_en": "Normal approximation (Wald CI)"
+        },
+        {
+          "value": "wilson",
+          "label_zh": "Newcombe-Wilson 差值 CI",
+          "label_en": "Newcombe-Wilson difference CI"
+        }
+      ],
+      "default": "normal"
+    },
+    {
+      "id": "poisson_rate_method",
+      "labels": {
+        "zh": "Poisson 率方法",
+        "en": "Poisson rate method"
+      },
+      "choices": [
+        {
+          "value": "exact",
+          "label_zh": "精确",
+          "label_en": "Exact"
+        },
+        {
+          "value": "normal",
+          "label_zh": "正态近似",
+          "label_en": "Normal approximation"
+        }
+      ],
+      "default": "exact"
+    },
+    {
+      "id": "two_poisson_comparison",
+      "labels": {
+        "zh": "两 Poisson 比较",
+        "en": "Two Poisson comparison"
+      },
+      "choices": [
+        {
+          "value": "difference",
+          "label_zh": "差值",
+          "label_en": "Difference"
+        },
+        {
+          "value": "ratio",
+          "label_zh": "比率",
+          "label_en": "Ratio"
+        }
+      ],
+      "default": "difference"
+    },
+    {
+      "id": "variance_test_method",
+      "labels": {
+        "zh": "方差检验方法",
+        "en": "Variance test method"
+      },
+      "choices": [
+        {
+          "value": "f",
+          "label_zh": "F 检验",
+          "label_en": "F test"
+        },
+        {
+          "value": "levene",
+          "label_zh": "Levene",
+          "label_en": "Levene"
+        },
+        {
+          "value": "levene_mean",
+          "label_zh": "Levene（均值）",
+          "label_en": "Levene (mean)"
+        },
+        {
+          "value": "bonett",
+          "label_zh": "Bonett",
+          "label_en": "Bonett"
+        },
+        {
+          "value": "bartlett",
+          "label_zh": "Bartlett",
+          "label_en": "Bartlett"
+        }
+      ],
+      "default": "f"
+    },
+    {
+      "id": "variance_alternative",
+      "labels": {
+        "zh": "方差备择",
+        "en": "Variance alternative"
+      },
+      "choices": [
+        {
+          "value": "two_sided",
+          "label_zh": "双侧",
+          "label_en": "Two-sided"
+        },
+        {
+          "value": "less",
+          "label_zh": "小于",
+          "label_en": "Less"
+        },
+        {
+          "value": "greater",
+          "label_zh": "大于",
+          "label_en": "Greater"
+        }
+      ],
+      "default": "two_sided"
+    },
+    {
+      "id": "kruskal_posthoc",
+      "labels": {
+        "zh": "Kruskal 事后",
+        "en": "Kruskal posthoc"
+      },
+      "choices": [
+        {
+          "value": "dunn",
+          "label_zh": "Dunn",
+          "label_en": "Dunn"
+        },
+        {
+          "value": "steel_dwass",
+          "label_zh": "Steel-Dwass",
+          "label_en": "Steel-Dwass"
+        }
+      ],
+      "default": "dunn"
+    },
+    {
+      "id": "friedman_posthoc",
+      "labels": {
+        "zh": "Friedman 事后",
+        "en": "Friedman posthoc"
+      },
+      "choices": [
+        {
+          "value": "",
+          "label_zh": "无",
+          "label_en": "None"
+        },
+        {
+          "value": "nemenyi",
+          "label_zh": "Nemenyi",
+          "label_en": "Nemenyi"
+        }
+      ],
+      "default": ""
+    },
+    {
+      "id": "equivalence_transform",
+      "labels": {
+        "zh": "等价变换",
+        "en": "Equivalence transform"
+      },
+      "choices": [
+        {
+          "value": "none",
+          "label_zh": "无",
+          "label_en": "None"
+        },
+        {
+          "value": "log",
+          "label_zh": "对数",
+          "label_en": "Log"
+        }
+      ],
+      "default": "none"
+    },
+    {
+      "id": "tolerance_method",
+      "labels": {
+        "zh": "容忍区间方法",
+        "en": "Tolerance interval method"
+      },
+      "choices": [
+        {
+          "value": "normal",
+          "label_zh": "正态",
+          "label_en": "Normal"
+        },
+        {
+          "value": "nonparametric",
+          "label_zh": "非参数",
+          "label_en": "Nonparametric"
+        }
+      ],
+      "default": "normal"
+    },
+    {
+      "id": "bootstrap_ci_method",
+      "labels": {
+        "zh": "Bootstrap CI 方法",
+        "en": "Bootstrap CI method"
+      },
+      "choices": [
+        {
+          "value": "percentile",
+          "label_zh": "百分位 (Percentile)",
+          "label_en": "Percentile"
+        },
+        {
+          "value": "bca",
+          "label_zh": "BCa",
+          "label_en": "BCa"
+        }
+      ],
+      "default": "percentile"
+    },
+    {
+      "id": "randomization_mode",
+      "labels": {
+        "zh": "随机化模式",
+        "en": "Randomization mode"
+      },
+      "choices": [
+        {
+          "value": "false",
+          "label_zh": "Monte Carlo",
+          "label_en": "Monte Carlo"
+        },
+        {
+          "value": "true",
+          "label_zh": "精确",
+          "label_en": "Exact"
+        }
+      ],
+      "default": "false"
+    },
+    {
+      "id": "cox_ties_method",
+      "labels": {
+        "zh": "Cox 结处理",
+        "en": "Cox ties method"
+      },
+      "choices": [
+        {
+          "value": "efron",
+          "label_zh": "Efron",
+          "label_en": "Efron"
+        },
+        {
+          "value": "breslow",
+          "label_zh": "Breslow",
+          "label_en": "Breslow"
+        }
+      ],
+      "default": "efron"
+    },
+    {
+      "id": "fine_gray_covariate_mode",
+      "labels": {
+        "zh": "Fine-Gray 协变量模式",
+        "en": "Fine-Gray covariate mode"
+      },
+      "choices": [
+        {
+          "value": "binary",
+          "label_zh": "二值",
+          "label_en": "Binary"
+        },
+        {
+          "value": "continuous",
+          "label_zh": "连续",
+          "label_en": "Continuous"
+        },
+        {
+          "value": "multi",
+          "label_zh": "多水平",
+          "label_en": "Multi-level"
+        }
+      ],
+      "default": "binary"
+    },
+    {
+      "id": "life_distribution",
+      "labels": {
+        "zh": "寿命分布",
+        "en": "Life distribution"
+      },
+      "choices": [
+        {
+          "value": "weibull",
+          "label_zh": "Weibull",
+          "label_en": "Weibull"
+        },
+        {
+          "value": "lognormal",
+          "label_zh": "对数正态",
+          "label_en": "Lognormal"
+        },
+        {
+          "value": "exponential",
+          "label_zh": "指数",
+          "label_en": "Exponential"
+        }
+      ],
+      "default": "weibull"
+    },
+    {
+      "id": "reml_method",
+      "labels": {
+        "zh": "REML 方法",
+        "en": "REML method"
+      },
+      "choices": [
+        {
+          "value": "newton",
+          "label_zh": "Newton-Raphson",
+          "label_en": "Newton-Raphson"
+        },
+        {
+          "value": "em",
+          "label_zh": "EM",
+          "label_en": "EM"
+        }
+      ],
+      "default": "newton"
+    },
+    {
+      "id": "nonlinear_algorithm",
+      "labels": {
+        "zh": "非线性算法",
+        "en": "Nonlinear algorithm"
+      },
+      "choices": [
+        {
+          "value": "gn",
+          "label_zh": "Gauss-Newton",
+          "label_en": "Gauss-Newton"
+        },
+        {
+          "value": "lm",
+          "label_zh": "Levenberg-Marquardt",
+          "label_en": "Levenberg-Marquardt"
+        }
+      ],
+      "default": "gn"
+    },
+    {
+      "id": "nonlinear_model",
+      "labels": {
+        "zh": "非线性模型",
+        "en": "Nonlinear model"
+      },
+      "choices": [
+        {
+          "value": "growth",
+          "label_zh": "增长",
+          "label_en": "Growth"
+        },
+        {
+          "value": "decay",
+          "label_zh": "衰减",
+          "label_en": "Decay"
+        },
+        {
+          "value": "logistic_saturation",
+          "label_zh": "Logistic 饱和",
+          "label_en": "Logistic saturation"
+        },
+        {
+          "value": "michaelis_menten",
+          "label_zh": "Michaelis-Menten",
+          "label_en": "Michaelis-Menten"
+        },
+        {
+          "value": "power",
+          "label_zh": "幂函数",
+          "label_en": "Power"
+        }
+      ],
+      "default": "growth"
+    },
+    {
+      "id": "ccd_variant",
+      "labels": {
+        "zh": "CCD 变体",
+        "en": "CCD variant"
+      },
+      "choices": [
+        {
+          "value": "ccf",
+          "label_zh": "CCF（面心）",
+          "label_en": "CCF (face-centered)"
+        },
+        {
+          "value": "cci",
+          "label_zh": "CCI（内切）",
+          "label_en": "CCI (inscribed)"
+        },
+        {
+          "value": "ccc",
+          "label_zh": "CCC（外切）",
+          "label_en": "CCC (circumscribed)"
+        }
+      ],
+      "default": "ccf"
+    },
+    {
+      "id": "mixture_model_kind",
+      "labels": {
+        "zh": "混料模型",
+        "en": "Mixture model kind"
+      },
+      "choices": [
+        {
+          "value": "linear",
+          "label_zh": "线性",
+          "label_en": "Linear"
+        },
+        {
+          "value": "quadratic",
+          "label_zh": "二次",
+          "label_en": "Quadratic"
+        }
+      ],
+      "default": "linear"
+    },
+    {
+      "id": "doe_optimization_goal",
+      "labels": {
+        "zh": "DOE 优化目标",
+        "en": "DOE optimization goal"
+      },
+      "choices": [
+        {
+          "value": "maximize",
+          "label_zh": "最大化",
+          "label_en": "Maximize"
+        },
+        {
+          "value": "minimize",
+          "label_zh": "最小化",
+          "label_en": "Minimize"
+        },
+        {
+          "value": "target",
+          "label_zh": "目标值",
+          "label_en": "Target"
+        }
+      ],
+      "default": "maximize"
+    },
+    {
+      "id": "taguchi_sn_type",
+      "labels": {
+        "zh": "Taguchi SN 类型",
+        "en": "Taguchi SN type"
+      },
+      "choices": [
+        {
+          "value": "larger",
+          "label_zh": "越大越好",
+          "label_en": "Larger is better"
+        },
+        {
+          "value": "smaller",
+          "label_zh": "越小越好",
+          "label_en": "Smaller is better"
+        },
+        {
+          "value": "nominal",
+          "label_zh": "Nominal 最佳",
+          "label_en": "Nominal is best"
+        }
+      ],
+      "default": "larger"
+    },
+    {
+      "id": "taguchi_array",
+      "labels": {
+        "zh": "Taguchi 正交表",
+        "en": "Taguchi array"
+      },
+      "choices": [
+        {
+          "value": "l8",
+          "label_zh": "L8",
+          "label_en": "L8"
+        },
+        {
+          "value": "l9",
+          "label_zh": "L9",
+          "label_en": "L9"
+        },
+        {
+          "value": "l12",
+          "label_zh": "L12",
+          "label_en": "L12"
+        }
+      ],
+      "default": "l8"
+    },
+    {
+      "id": "smoothing_method",
+      "labels": {
+        "zh": "平滑方法",
+        "en": "Smoothing method"
+      },
+      "choices": [
+        {
+          "value": "single",
+          "label_zh": "单指数",
+          "label_en": "Single exponential"
+        },
+        {
+          "value": "double",
+          "label_zh": "双指数",
+          "label_en": "Double exponential"
+        }
+      ],
+      "default": "double"
+    },
+    {
+      "id": "decomposition_model",
+      "labels": {
+        "zh": "分解模型",
+        "en": "Decomposition model"
+      },
+      "choices": [
+        {
+          "value": "additive",
+          "label_zh": "加法",
+          "label_en": "Additive"
+        },
+        {
+          "value": "multiplicative",
+          "label_zh": "乘法",
+          "label_en": "Multiplicative"
+        }
+      ],
+      "default": "additive"
+    },
+    {
+      "id": "arima_selection_criterion",
+      "labels": {
+        "zh": "ARIMA 准则",
+        "en": "ARIMA criterion"
+      },
+      "choices": [
+        {
+          "value": "aicc",
+          "label_zh": "AICc",
+          "label_en": "AICc"
+        },
+        {
+          "value": "aic",
+          "label_zh": "AIC",
+          "label_en": "AIC"
+        },
+        {
+          "value": "bic",
+          "label_zh": "BIC",
+          "label_en": "BIC"
+        }
+      ],
+      "default": "aicc"
+    },
+    {
+      "id": "distribution_calculator_dist",
+      "labels": {
+        "zh": "分布计算器分布",
+        "en": "Distribution calculator distribution"
+      },
+      "choices": [
+        {
+          "value": "normal",
+          "label_zh": "正态",
+          "label_en": "Normal"
+        },
+        {
+          "value": "t",
+          "label_zh": "t",
+          "label_en": "t"
+        },
+        {
+          "value": "chi_square",
+          "label_zh": "卡方",
+          "label_en": "Chi-square"
+        },
+        {
+          "value": "f",
+          "label_zh": "F",
+          "label_en": "F"
+        },
+        {
+          "value": "weibull",
+          "label_zh": "Weibull",
+          "label_en": "Weibull"
+        }
+      ],
+      "default": "normal"
+    },
+    {
+      "id": "distribution_calculator_op",
+      "labels": {
+        "zh": "分布计算器运算",
+        "en": "Distribution calculator operation"
+      },
+      "choices": [
+        {
+          "value": "pdf",
+          "label_zh": "PDF",
+          "label_en": "PDF"
+        },
+        {
+          "value": "cdf",
+          "label_zh": "CDF",
+          "label_en": "CDF"
+        },
+        {
+          "value": "quantile",
+          "label_zh": "分位数",
+          "label_en": "Quantile"
+        }
+      ],
+      "default": "cdf"
+    },
+    {
+      "id": "special_cause_rule_policy",
+      "labels": {
+        "zh": "特殊原因规则策略",
+        "en": "Special cause rule policy"
+      },
+      "choices": [
+        {
+          "value": "minitab_like",
+          "label_zh": "仅检验 1：单点超出 3σ（Minitab 默认）",
+          "label_en": "Test 1 only: beyond 3σ (Minitab default)"
+        },
+        {
+          "value": "all_applicable",
+          "label_zh": "全部适用检验",
+          "label_en": "All applicable tests"
+        }
+      ],
+      "default": "minitab_like"
+    },
+    {
+      "id": "anom_attribute_distribution",
+      "labels": {
+        "zh": "属性 ANOM 分布",
+        "en": "Attribute ANOM distribution"
+      },
+      "choices": [
+        {
+          "value": "binomial",
+          "label_zh": "二项",
+          "label_en": "Binomial"
+        },
+        {
+          "value": "poisson",
+          "label_zh": "Poisson",
+          "label_en": "Poisson"
+        }
+      ],
+      "default": "binomial"
+    },
+    {
+      "id": "mosaic_measure",
+      "labels": {
+        "zh": "马赛克度量",
+        "en": "Mosaic measure"
+      },
+      "choices": [
+        {
+          "value": "count",
+          "label_zh": "计数",
+          "label_en": "Count"
+        },
+        {
+          "value": "proportion",
+          "label_zh": "比例",
+          "label_en": "Proportion"
+        }
+      ],
+      "default": "count"
+    },
+    {
+      "id": "mosaic_sort",
+      "labels": {
+        "zh": "马赛克排序",
+        "en": "Mosaic sort"
+      },
+      "choices": [
+        {
+          "value": "decreasing",
+          "label_zh": "降序",
+          "label_en": "Decreasing"
+        },
+        {
+          "value": "alphabetical",
+          "label_zh": "字母序",
+          "label_en": "Alphabetical"
+        }
+      ],
+      "default": "decreasing"
+    },
+    {
+      "id": "cluster_linkage",
+      "labels": {
+        "zh": "聚类联结",
+        "en": "Cluster linkage"
+      },
+      "choices": [
+        {
+          "value": "complete",
+          "label_zh": "完全",
+          "label_en": "Complete"
+        },
+        {
+          "value": "average",
+          "label_zh": "平均",
+          "label_en": "Average"
+        },
+        {
+          "value": "single",
+          "label_zh": "单联结",
+          "label_en": "Single"
+        }
+      ],
+      "default": "complete"
+    },
+    {
+      "id": "stepwise_regression_method",
+      "labels": {
+        "zh": "逐步回归方法",
+        "en": "Stepwise regression method"
+      },
+      "choices": [
+        {
+          "value": "stepwise",
+          "label_zh": "逐步",
+          "label_en": "Stepwise"
+        },
+        {
+          "value": "forward",
+          "label_zh": "前进",
+          "label_en": "Forward"
+        },
+        {
+          "value": "backward",
+          "label_zh": "后退",
+          "label_en": "Backward"
+        },
+        {
+          "value": "forward_aicc",
+          "label_zh": "前进 AICc",
+          "label_en": "Forward AICc"
+        },
+        {
+          "value": "forward_bic",
+          "label_zh": "前进 BIC",
+          "label_en": "Forward BIC"
+        }
+      ],
+      "default": "stepwise"
+    },
+    {
+      "id": "imr_sigma_method",
+      "labels": {
+        "zh": "I-MR Sigma 方法",
+        "en": "I-MR sigma method"
+      },
+      "choices": [
+        {
+          "value": "average_moving_range",
+          "label_zh": "平均移动极差",
+          "label_en": "Average moving range"
+        },
+        {
+          "value": "median_moving_range",
+          "label_zh": "中位移动极差",
+          "label_en": "Median moving range"
+        },
+        {
+          "value": "mssd",
+          "label_zh": "MSSD",
+          "label_en": "MSSD"
+        }
+      ],
+      "default": "average_moving_range"
+    },
+    {
+      "id": "capability_transform",
+      "labels": {
+        "zh": "能力变换",
+        "en": "Capability transform"
+      },
+      "choices": [
+        {
+          "value": "normal",
+          "label_zh": "正态",
+          "label_en": "Normal"
+        },
+        {
+          "value": "johnson",
+          "label_zh": "Johnson",
+          "label_en": "Johnson"
+        }
+      ],
+      "default": "normal"
+    },
+    {
+      "id": "anova_factor_encoding",
+      "labels": {
+        "zh": "ANOVA 因子编码",
+        "en": "ANOVA factor encoding"
+      },
+      "choices": [
+        {
+          "value": "reference",
+          "label_zh": "参照",
+          "label_en": "Reference"
+        },
+        {
+          "value": "effect",
+          "label_zh": "效应",
+          "label_en": "Effect"
+        }
+      ],
+      "default": "reference"
+    },
+    {
+      "id": "binary_doe_link",
+      "labels": {
+        "zh": "二元 DOE 链接",
+        "en": "Binary DOE link"
+      },
+      "choices": [
+        {
+          "value": "probit",
+          "label_zh": "Probit",
+          "label_en": "Probit"
+        },
+        {
+          "value": "gompit",
+          "label_zh": "Gompit",
+          "label_en": "Gompit"
+        }
+      ],
+      "default": "probit"
+    },
+    {
+      "id": "probit_reliability_link",
+      "labels": {
+        "zh": "Probit 可靠性链接",
+        "en": "Probit reliability link"
+      },
+      "choices": [
+        {
+          "value": "probit",
+          "label_zh": "Probit（正态）",
+          "label_en": "Probit (normal)"
+        },
+        {
+          "value": "logit",
+          "label_zh": "Logit（逻辑斯谛）",
+          "label_en": "Logit (logistic)"
+        }
+      ],
+      "default": "probit"
+    },
+    {
+      "id": "chi_square_table_mode",
+      "labels": {
+        "zh": "卡方表模式",
+        "en": "Chi-square table mode"
+      },
+      "choices": [
+        {
+          "value": "association",
+          "label_zh": "关联",
+          "label_en": "Association"
+        },
+        {
+          "value": "counts_only",
+          "label_zh": "仅计数",
+          "label_en": "Counts only"
+        }
+      ],
+      "default": "association"
+    },
+    {
+      "id": "dotplot_layout",
+      "labels": {
+        "zh": "点图布局",
+        "en": "Dotplot layout"
+      },
+      "choices": [
+        {
+          "value": "simple",
+          "label_zh": "简单",
+          "label_en": "Simple"
+        },
+        {
+          "value": "with_groups",
+          "label_zh": "分组",
+          "label_en": "With groups"
+        },
+        {
+          "value": "stack_groups",
+          "label_zh": "堆叠分组",
+          "label_en": "Stack groups"
+        }
+      ],
+      "default": "simple"
+    },
+    {
+      "id": "graph_gallery_kind",
+      "labels": {
+        "zh": "图形库类型",
+        "en": "Graph gallery kind"
+      },
+      "choices": [
+        {
+          "value": "scatter",
+          "label_zh": "散点图",
+          "label_en": "Scatter"
+        },
+        {
+          "value": "bar",
+          "label_zh": "条形图",
+          "label_en": "Bar"
+        },
+        {
+          "value": "boxplot",
+          "label_zh": "箱线图",
+          "label_en": "Boxplot"
+        },
+        {
+          "value": "histogram",
+          "label_zh": "直方图",
+          "label_en": "Histogram"
+        },
+        {
+          "value": "dotplot",
+          "label_zh": "点图",
+          "label_en": "Dotplot"
+        }
+      ],
+      "default": "scatter"
+    },
+    {
+      "id": "seasonal_error_model",
+      "labels": {
+        "zh": "季节性误差模型",
+        "en": "Seasonal error model"
+      },
+      "choices": [
+        {
+          "value": "additive",
+          "label_zh": "加法",
+          "label_en": "Additive"
+        },
+        {
+          "value": "multiplicative",
+          "label_zh": "乘法",
+          "label_en": "Multiplicative"
+        }
+      ],
+      "default": "additive"
+    },
+    {
+      "id": "seasonal_trend_model",
+      "labels": {
+        "zh": "季节性趋势模型",
+        "en": "Seasonal trend model"
+      },
+      "choices": [
+        {
+          "value": "additive",
+          "label_zh": "加法",
+          "label_en": "Additive"
+        },
+        {
+          "value": "none",
+          "label_zh": "无",
+          "label_en": "None"
+        },
+        {
+          "value": "multiplicative",
+          "label_zh": "乘法",
+          "label_en": "Multiplicative"
+        }
+      ],
+      "default": "additive"
+    },
+    {
+      "id": "runs_criterion",
+      "labels": {
+        "zh": "游程检验准则",
+        "en": "Runs test criterion"
+      },
+      "choices": [
+        {
+          "value": "mean",
+          "label_zh": "均值",
+          "label_en": "Mean"
+        },
+        {
+          "value": "median",
+          "label_zh": "中位数",
+          "label_en": "Median"
+        },
+        {
+          "value": "value",
+          "label_zh": "常数",
+          "label_en": "Value"
+        }
+      ],
+      "default": "mean"
+    },
+    {
+      "id": "bubble_size_mode",
+      "labels": {
+        "zh": "气泡大小模式",
+        "en": "Bubble size mode"
+      },
+      "choices": [
+        {
+          "value": "area",
+          "label_zh": "面积",
+          "label_en": "Area"
+        },
+        {
+          "value": "radius",
+          "label_zh": "半径",
+          "label_en": "Radius"
+        }
+      ],
+      "default": "area"
+    },
+    {
+      "id": "parallel_plot_layout",
+      "labels": {
+        "zh": "平行图布局",
+        "en": "Parallel plot layout"
+      },
+      "choices": [
+        {
+          "value": "individual",
+          "label_zh": "Individual",
+          "label_en": "Individual"
+        },
+        {
+          "value": "individual_by_group",
+          "label_zh": "Individual by group",
+          "label_en": "Individual by group"
+        }
+      ],
+      "default": "individual"
+    },
+    {
+      "id": "parallel_plot_scale",
+      "labels": {
+        "zh": "平行图刻度",
+        "en": "Parallel plot scale"
+      },
+      "choices": [
+        {
+          "value": "percent_range",
+          "label_zh": "Percent of range",
+          "label_en": "Percent of range"
+        },
+        {
+          "value": "standard_units",
+          "label_zh": "Standard units",
+          "label_en": "Standard units"
+        },
+        {
+          "value": "original",
+          "label_zh": "Original data",
+          "label_en": "Original data"
+        }
+      ],
+      "default": "percent_range"
+    },
+    {
+      "id": "simplex_plot_layout",
+      "labels": {
+        "zh": "单纯形图布局",
+        "en": "Simplex plot layout"
+      },
+      "choices": [
+        {
+          "value": "single",
+          "label_zh": "单三角 (q=3)",
+          "label_en": "Single triangle (q=3)"
+        },
+        {
+          "value": "matrix",
+          "label_zh": "矩阵 (q=4)",
+          "label_en": "Matrix (q=4)"
+        }
+      ],
+      "default": "single"
+    },
+    {
+      "id": "simplex_plot_unit",
+      "labels": {
+        "zh": "单纯形图单位",
+        "en": "Simplex plot unit"
+      },
+      "choices": [
+        {
+          "value": "proportions",
+          "label_zh": "Proportions",
+          "label_en": "Proportions"
+        }
+      ],
+      "default": "proportions"
+    },
+    {
+      "id": "simplex_label_mode",
+      "labels": {
+        "zh": "单纯形图标签",
+        "en": "Simplex label mode"
+      },
+      "choices": [
+        {
+          "value": "none",
+          "label_zh": "无",
+          "label_en": "None"
+        },
+        {
+          "value": "run_order",
+          "label_zh": "RunOrder",
+          "label_en": "Run order"
+        },
+        {
+          "value": "label_column",
+          "label_zh": "标签列",
+          "label_en": "Label column"
+        }
+      ],
+      "default": "none"
+    },
+    {
+      "id": "ml_task",
+      "labels": {
+        "zh": "机器学习任务",
+        "en": "ML task"
+      },
+      "choices": [
+        {
+          "value": "classification",
+          "label_zh": "分类",
+          "label_en": "Classification"
+        },
+        {
+          "value": "regression",
+          "label_zh": "回归",
+          "label_en": "Regression"
+        }
+      ],
+      "default": "classification"
+    },
+    {
+      "id": "definitive_screening_stage",
+      "labels": {
+        "zh": "确定性筛选逐步阶段",
+        "en": "Definitive screening stage"
+      },
+      "choices": [
+        {
+          "value": "aicc",
+          "label_zh": "AICc forward",
+          "label_en": "AICc forward"
+        }
+      ],
+      "default": "aicc"
+    },
+    {
+      "id": "t_power_variance_method",
+      "labels": {
+        "zh": "t 功效方差方法",
+        "en": "t power variance method"
+      },
+      "choices": [
+        {
+          "value": "pooled",
+          "label_zh": "合并方差",
+          "label_en": "Pooled"
+        },
+        {
+          "value": "unpooled",
+          "label_zh": "非合并",
+          "label_en": "Unpooled"
+        }
+      ],
+      "default": "pooled"
+    },
+    {
+      "id": "pca_mode",
+      "labels": {
+        "zh": "PCA 矩阵模式",
+        "en": "PCA matrix mode"
+      },
+      "choices": [
+        {
+          "value": "covariance",
+          "label_zh": "协方差矩阵",
+          "label_en": "Covariance"
+        },
+        {
+          "value": "standardized",
+          "label_zh": "相关矩阵（标准化）",
+          "label_en": "Correlation (standardized)"
+        }
+      ],
+      "default": "covariance"
+    },
+    {
+      "id": "reliability_model",
+      "labels": {
+        "zh": "可靠性模型",
+        "en": "Reliability model"
+      },
+      "choices": [
+        {
+          "value": "kaplan_meier",
+          "label_zh": "Kaplan-Meier",
+          "label_en": "Kaplan-Meier"
+        },
+        {
+          "value": "weibull",
+          "label_zh": "Weibull（2 参数）",
+          "label_en": "Weibull (2-parameter)"
+        },
+        {
+          "value": "weibull3",
+          "label_zh": "Weibull（3 参数）",
+          "label_en": "Weibull (3-parameter)"
+        },
+        {
+          "value": "exponential",
+          "label_zh": "指数（1 参数）",
+          "label_en": "Exponential (1-parameter)"
+        },
+        {
+          "value": "exponential2",
+          "label_zh": "指数（2 参数）",
+          "label_en": "Exponential (2-parameter)"
+        },
+        {
+          "value": "lognormal",
+          "label_zh": "对数正态（2 参数）",
+          "label_en": "Lognormal (2-parameter)"
+        },
+        {
+          "value": "lognormal3",
+          "label_zh": "对数正态（3 参数）",
+          "label_en": "Lognormal (3-parameter)"
+        }
+      ],
+      "default": "kaplan_meier"
+    },
+    {
+      "id": "nonnormal_capability_distribution",
+      "labels": {
+        "zh": "非正态能力分布",
+        "en": "Nonnormal capability distribution"
+      },
+      "choices": [
+        {
+          "value": "weibull",
+          "label_zh": "Weibull",
+          "label_en": "Weibull"
+        },
+        {
+          "value": "lognormal",
+          "label_zh": "对数正态",
+          "label_en": "Lognormal"
+        }
+      ],
+      "default": "weibull"
+    },
+    {
+      "id": "adf_regression",
+      "labels": {
+        "zh": "ADF 回归规格",
+        "en": "ADF regression specification"
+      },
+      "choices": [
+        {
+          "value": "none",
+          "label_zh": "无常数无趋势",
+          "label_en": "No constant, no trend"
+        },
+        {
+          "value": "drift",
+          "label_zh": "含常数（漂移）",
+          "label_en": "Constant (drift)"
+        },
+        {
+          "value": "trend",
+          "label_zh": "含常数与趋势",
+          "label_en": "Constant and trend"
+        }
+      ],
+      "default": "drift"
+    },
+    {
+      "id": "msa_type1_mode",
+      "labels": {
+        "zh": "MSA Type 1 模式",
+        "en": "MSA Type 1 mode"
+      },
+      "choices": [
+        {
+          "value": "type1",
+          "label_zh": "Type 1",
+          "label_en": "Type 1"
+        },
+        {
+          "value": "bias_linearity",
+          "label_zh": "Bias / Linearity",
+          "label_en": "Bias / Linearity"
+        },
+        {
+          "value": "stability",
+          "label_zh": "Stability",
+          "label_en": "Stability"
+        }
+      ],
+      "default": "type1"
+    },
+    {
+      "id": "tolerance_interval_alternative",
+      "labels": {
+        "zh": "容差区间方向",
+        "en": "Tolerance interval direction"
+      },
+      "choices": [
+        {
+          "value": "two_sided",
+          "label_zh": "双侧",
+          "label_en": "Two-sided"
+        },
+        {
+          "value": "lower",
+          "label_zh": "单侧下界",
+          "label_en": "Lower one-sided"
+        },
+        {
+          "value": "upper",
+          "label_zh": "单侧上界",
+          "label_en": "Upper one-sided"
+        }
+      ],
+      "default": "two_sided"
+    },
+    {
+      "id": "hotelling_control_phase",
+      "labels": {
+        "zh": "Hotelling 控制阶段",
+        "en": "Hotelling control phase"
+      },
+      "choices": [
+        {
+          "value": "phase1",
+          "label_zh": "Phase I",
+          "label_en": "Phase I"
+        },
+        {
+          "value": "phase2",
+          "label_zh": "Phase II",
+          "label_en": "Phase II"
+        }
+      ],
+      "default": "phase1"
+    },
+    {
+      "id": "binary_response_doe_layout",
+      "labels": {
+        "zh": "二值响应 DOE 布局",
+        "en": "Binary response DOE layout"
+      },
+      "choices": [
+        {
+          "value": "events_trials",
+          "label_zh": "Events / Trials",
+          "label_en": "Events / Trials"
+        },
+        {
+          "value": "binary",
+          "label_zh": "Binary 0/1",
+          "label_en": "Binary 0/1"
+        }
+      ],
+      "default": "events_trials"
+    },
+    {
+      "id": "logistic_stepwise_toggle",
+      "labels": {
+        "zh": "Logistic 逐步选择",
+        "en": "Logistic stepwise toggle"
+      },
+      "choices": [
+        {
+          "value": "off",
+          "label_zh": "关闭",
+          "label_en": "Off"
+        },
+        {
+          "value": "on",
+          "label_zh": "开启",
+          "label_en": "On"
+        }
+      ],
+      "default": "off"
+    },
+    {
+      "id": "kappa_weight_method",
+      "labels": {
+        "zh": "Kappa 权重",
+        "en": "Kappa weight method"
+      },
+      "choices": [
+        {
+          "value": "none",
+          "label_zh": "无",
+          "label_en": "None"
+        },
+        {
+          "value": "linear",
+          "label_zh": "线性",
+          "label_en": "Linear"
+        },
+        {
+          "value": "quadratic",
+          "label_zh": "二次",
+          "label_en": "Quadratic"
+        }
+      ],
+      "default": "none"
+    },
+    {
+      "id": "yes_no_choice",
+      "labels": {
+        "zh": "是/否",
+        "en": "Yes/No"
+      },
+      "choices": [
+        {
+          "value": "yes",
+          "label_zh": "是",
+          "label_en": "Yes"
+        },
+        {
+          "value": "no",
+          "label_zh": "否",
+          "label_en": "No"
+        }
+      ],
+      "default": "no"
+    },
+    {
+      "id": "zero_one_flag",
+      "labels": {
+        "zh": "0/1 开关",
+        "en": "0/1 flag"
+      },
+      "choices": [
+        {
+          "value": "0",
+          "label_zh": "0（否）",
+          "label_en": "0 (No)"
+        },
+        {
+          "value": "1",
+          "label_zh": "1（是）",
+          "label_en": "1 (Yes)"
+        }
+      ],
+      "default": "0"
+    },
+    {
+      "id": "true_false_flag",
+      "labels": {
+        "zh": "真/假",
+        "en": "True/False"
+      },
+      "choices": [
+        {
+          "value": "true",
+          "label_zh": "是 (true)",
+          "label_en": "True"
+        },
+        {
+          "value": "false",
+          "label_zh": "否 (false)",
+          "label_en": "False"
+        }
+      ],
+      "default": "true"
+    },
+    {
+      "id": "analyze_variability_method",
+      "labels": {
+        "zh": "Analyze Variability 估计方法",
+        "en": "Analyze variability estimation method"
+      },
+      "choices": [
+        {
+          "value": "lse",
+          "label_zh": "LSE（对数标准差）",
+          "label_en": "LSE (log std dev)"
+        }
+      ],
+      "default": "lse"
+    }
+  ]
+}

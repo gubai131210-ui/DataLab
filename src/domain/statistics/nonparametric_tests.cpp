@@ -1,5 +1,7 @@
 #include "domain/statistics/nonparametric_tests.h"
 
+#include "domain/statistics/special_functions.h"
+
 #include "domain/statistics/normal_distribution.h"
 
 #include <algorithm>
@@ -122,7 +124,8 @@ void compute_mckean_ryan_ci(
     const double n2 = static_cast<double>(second.size());
     const double total = n1 + n2;
     const double tie_factor = total > 1.0
-        ? 1.0 - tie_sum / (total * (total - 1.0)) : 1.0;
+        ? std::max(0.0, 1.0 - tie_sum / (total * (total - 1.0) * (total + 1.0)))
+        : 1.0;
     const double sigma_u = std::sqrt(n1 * n2 * (total + 1.0) / 12.0 * tie_factor);
     const double alpha = 1.0 - confidence_level;
     const double z = alternative == TestAlternative::two_sided
@@ -151,38 +154,7 @@ void compute_mckean_ryan_ci(
 
 double chi_square_right_tail(double value, double degrees_of_freedom)
 {
-    if (!(value >= 0.0) || !(degrees_of_freedom > 0.0)) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
-    const double shape = degrees_of_freedom / 2.0;
-    const double x = value / 2.0;
-    if (x == 0.0) {
-        return 1.0;
-    }
-    double term = 1.0 / shape;
-    double sum = term;
-    for (int index = 1; index < 200; ++index) {
-        term *= x / (shape + index);
-        sum += term;
-        if (std::abs(term) < std::abs(sum) * 1.0e-14) {
-            break;
-        }
-    }
-    if (x < shape + 1.0) {
-        return std::clamp(1.0 - sum * std::exp(-x + shape * std::log(x)
-            - std::lgamma(shape)), 0.0, 1.0);
-    }
-    double continued = 1.0;
-    double factor = 1.0;
-    for (int index = 1; index < 200; ++index) {
-        factor *= (shape - index) / x;
-        continued += factor;
-        if (std::abs(factor) < std::abs(continued) * 1.0e-14) {
-            break;
-        }
-    }
-    return std::clamp(std::exp(-x + shape * std::log(x)
-        - std::lgamma(shape)) * continued, 0.0, 1.0);
+    return chi_square_survival(value, degrees_of_freedom);
 }
 
 }  // namespace
@@ -236,7 +208,7 @@ RankSumResult mann_whitney(
     result.p_value = alternative == TestAlternative::less
         ? cdf : alternative == TestAlternative::greater
             ? 1.0 - cdf
-            : std::clamp(2.0 * (1.0 - standard_normal_cdf(
+            : std::clamp(2.0 * (standard_normal_upper_tail(
                 std::abs(result.z_statistic))), 0.0, 1.0);
     const double uncorrected_z = (difference - continuity)
         / std::sqrt(uncorrected_variance);
@@ -244,7 +216,7 @@ RankSumResult mann_whitney(
     result.p_value_without_tie_correction = alternative == TestAlternative::less
         ? uncorrected_cdf : alternative == TestAlternative::greater
             ? 1.0 - uncorrected_cdf
-            : std::clamp(2.0 * (1.0 - standard_normal_cdf(
+            : std::clamp(2.0 * (standard_normal_upper_tail(
                 std::abs(uncorrected_z))), 0.0, 1.0);
     result.tie_correction = tie_sum > 0.0;
     result.small_sample_warning = first.size() < 10 || second.size() < 10;
@@ -328,7 +300,7 @@ SignedRankResult wilcoxon_signed_rank_from_differences(
     result.p_value = alternative == TestAlternative::less
         ? cdf : alternative == TestAlternative::greater
             ? 1.0 - cdf
-            : std::clamp(2.0 * (1.0 - standard_normal_cdf(
+            : std::clamp(2.0 * (standard_normal_upper_tail(
                 std::abs(result.z_statistic))), 0.0, 1.0);
 
     if (compute_location && !nonzero_originals.empty()) {
@@ -451,7 +423,9 @@ KruskalWallisResult kruskal_wallis(
         result.groups.push_back({
             labels.empty() ? std::to_string(group + 1) : labels[group],
             groups[group].size(),
-            sorted[sorted.size() / 2],
+            sorted.size() % 2 == 1
+                ? sorted[sorted.size() / 2]
+                : 0.5 * (sorted[sorted.size() / 2 - 1] + sorted[sorted.size() / 2]),
             rank_sums[group] / static_cast<double>(groups[group].size()),
             std::nullopt});
         result.h_statistic += rank_sums[group] * rank_sums[group]
@@ -521,7 +495,7 @@ KruskalWallisResult kruskal_wallis(
                 std::abs(comparison.mean_rank_difference)
                 / comparison.standard_error;
             const double p_raw = std::clamp(
-                2.0 * (1.0 - standard_normal_cdf(comparison.z_statistic)),
+                2.0 * (standard_normal_upper_tail(comparison.z_statistic)),
                 0.0, 1.0);
             comparison.p_value = p_raw;
             comparison.adjusted_p_value =
@@ -602,7 +576,7 @@ std::vector<DunnComparison> steel_dwass_pairwise(
             comparison.z_statistic =
                 std::abs(rank_sum - expected) / comparison.standard_error;
             const double p_raw = std::clamp(
-                2.0 * (1.0 - standard_normal_cdf(comparison.z_statistic)),
+                2.0 * (standard_normal_upper_tail(comparison.z_statistic)),
                 0.0, 1.0);
             comparison.p_value = p_raw;
             comparison.adjusted_p_value =
@@ -807,7 +781,7 @@ std::vector<DunnComparison> nemenyi_pairwise(
             comparison.z_statistic =
                 std::abs(comparison.mean_rank_difference) / se;
             const double p_raw = std::clamp(
-                2.0 * (1.0 - standard_normal_cdf(comparison.z_statistic)),
+                2.0 * (standard_normal_upper_tail(comparison.z_statistic)),
                 0.0, 1.0);
             comparison.p_value = p_raw;
             comparison.adjusted_p_value =
@@ -1572,7 +1546,7 @@ RunsTestResult runs_test(
         / std::sqrt(variance);
     result.z_statistic = z;
     result.p_value = std::clamp(
-        2.0 * (1.0 - standard_normal_cdf(std::abs(z))), 0.0, 1.0);
+        2.0 * (standard_normal_upper_tail(std::abs(z))), 0.0, 1.0);
     return result;
 }
 
@@ -1652,7 +1626,7 @@ RunChartResult run_chart_analysis(const std::vector<double>& values)
             const double z_r = (static_cast<double>(result.runs_about_median)
                 - expected_r) / std::sqrt(var_r);
             result.p_clustering = std::clamp(standard_normal_cdf(z_r), 0.0, 1.0);
-            result.p_mixtures = std::clamp(1.0 - standard_normal_cdf(z_r), 0.0, 1.0);
+            result.p_mixtures = std::clamp(standard_normal_upper_tail(z_r), 0.0, 1.0);
         }
 
         const double expected_v = (2.0 * n - 1.0) / 3.0;
@@ -1662,7 +1636,7 @@ RunChartResult run_chart_analysis(const std::vector<double>& values)
             const double z_v = (static_cast<double>(result.runs_up_down) - expected_v)
                 / std::sqrt(var_v);
             result.p_trends = std::clamp(standard_normal_cdf(z_v), 0.0, 1.0);
-            result.p_oscillation = std::clamp(1.0 - standard_normal_cdf(z_v), 0.0, 1.0);
+            result.p_oscillation = std::clamp(standard_normal_upper_tail(z_v), 0.0, 1.0);
         }
     } else if (result.n < 3) {
         warning(result.diagnostics, "run_chart_small_n",

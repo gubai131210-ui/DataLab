@@ -68,7 +68,9 @@ void AnalyticsCorrectnessRegressionTest::longSameSideRunAndPhaseBoundary()
     chart.lower_control_limit.assign(10000, -3.0);
     chart.upper_control_limit.assign(10000, 3.0);
     apply_special_cause_tests(chart, ControlChartKind::individuals, {{2}, "custom"});
-    QCOMPARE(chart.special_cause_points[1].size(), std::size_t(10000));
+    // 只标记完成“连续 9 点同侧”的点：第 9 点起每个点都完成一次。
+    QCOMPARE(chart.special_cause_points[1].size(), std::size_t(9992));
+    QCOMPARE(chart.special_cause_window_points[1].size(), std::size_t(10000));
     // A large retained capacity would reveal recording all overlapping prefixes.
     QVERIFY(chart.special_cause_points[1].capacity() < 40000);
     chart.plotted_values.resize(18);
@@ -78,7 +80,7 @@ void AnalyticsCorrectnessRegressionTest::longSameSideRunAndPhaseBoundary()
     chart.phase_labels.assign(18, "A");
     for (std::size_t i = 9; i < 18; ++i) chart.phase_labels[i] = "B";
     apply_special_cause_tests(chart, ControlChartKind::individuals, {{2}, "custom"});
-    QCOMPARE(chart.special_cause_points[1].size(), std::size_t(18));
+    QCOMPARE(chart.special_cause_points[1], (std::vector<std::size_t>{8, 17}));
 }
 
 void AnalyticsCorrectnessRegressionTest::timestampsPreserveTimeAndRejectInvalidDates()

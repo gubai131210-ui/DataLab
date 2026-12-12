@@ -6,6 +6,7 @@
 
 #include "domain/quality_types.h"
 #include "domain/statistics/doe_factorial.h"
+#include "domain/statistics/doe_d_optimal.h"
 #include "domain/statistics/response_surface_design.h"
 
 #include <cstddef>
@@ -56,5 +57,13 @@ domain::DataTable response_surface_design_to_worksheet(
 domain::DataTable factorial_design_to_worksheet(
     const domain::statistics::DoeFactorialDesign& design,
     const std::string& design_source_id = {});
+
+domain::OutputPage doe_d_optimal_page(
+    const domain::AnalysisConfiguration& configuration,
+    const domain::statistics::DoeDOptimalResult& design);
+
+domain::DataTable doe_d_optimal_to_worksheet(
+    const domain::statistics::DoeDOptimalResult& design,
+    const std::string& design_source_id);
 
 }  // namespace datalab::application

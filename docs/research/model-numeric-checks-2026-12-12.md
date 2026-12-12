@@ -52,6 +52,10 @@ python -B scripts/verify_model_numeric.py --temp-root D:/ --csv D:/datalab-model
 python -B scripts/verify_quality_numeric.py --temp-root D:/ --csv D:/datalab-quality.csv
 ```
 
-主脚本默认根据源码选择现有模型。复用不同版本的数值程序时可用 `--probe` 指定路径，配合 `--grr full` 或 `--grr pool`、`--family bonferroni` 或 `--family tukey` 明确参考方法。第一条命令覆盖表中 4,519 项，第二条命令覆盖原有 1,449 项对照。公开量具样本和稀疏大表为额外核对。
+以上 4,519 项和 1,449 项仅记录当时版本的结果。公开量具样本和稀疏大表为额外核对。
 
 新增 Qt 测试源码覆盖交错分组含缺失行的残差映射、回归观测不足以及 ndc 和 F 不可估计时的显示。按工作区约定未构建项目、运行 Qt 测试或进行桌面交互验收。
+
+## 当前发布版本的对照方式
+
+当前脚本默认核对交叉 GR&R 的自动合并与始终保留两种策略。可用 `--grr pool` 或 `--grr full` 单独检查一种。多重比较统一使用 Tukey–Kramer 及 SciPy 学生化极差分布参考值。脚本变更后需重新记录案例数、容差及偏差，本文历史数字不能作为当前版本的验收证据。详见[发布验收清单](../release-readiness-2026-12-12.md)。

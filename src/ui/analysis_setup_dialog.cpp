@@ -1,8 +1,14 @@
 #include "ui/analysis_setup_dialog.h"
+#include "ui/algorithm_help_dialog.h"
+
+#include "ui/expression_assist.h"
+#include "ui/input_option_catalog.h"
 
 #include <QAbstractItemModel>
 #include <QAbstractItemView>
 #include <QDialogButtonBox>
+#include <QKeySequence>
+#include <QShortcut>
 #include <QComboBox>
 #include <QCheckBox>
 #include <QColor>
@@ -20,13 +26,12 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeyEvent>
-#include <QKeySequence>
 #include <QLabel>
-#include <QShortcut>
 #include <QList>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QListWidgetItem>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QScrollArea>
@@ -187,8 +192,10 @@ public:
                 != applicable.end();
             check->setToolTip(QString::fromUtf8(spec.description));
             check->setEnabled(allowed && kind_ != datalab::domain::statistics::ControlChartKind::cusum);
-            check->setChecked(allowed);
-            check->setProperty("defaultValue", allowed);
+            // 默认只勾选检验 1（Minitab 默认）；其余适用检验由用户勾选。
+            const bool checked_by_default = allowed && spec.number == 1;
+            check->setChecked(checked_by_default);
+            check->setProperty("defaultValue", checked_by_default);
             check->setProperty("testNumber", spec.number);
             if (!allowed) {
                 check->setToolTip(
@@ -228,7 +235,7 @@ public:
         if (kind_ == datalab::domain::statistics::ControlChartKind::cusum) {
             return QStringLiteral("none");
         }
-        // 勾选与「全部适用」默认一致时返回空，由 rule_policy 决定默认策略。
+        // 勾选与默认（仅检验 1）一致时返回空，由「规则默认策略」下拉决定启用哪些检验。
         bool matches_all_applicable = true;
         bool any_enabled = false;
         for (const QCheckBox* check : checks_) {
@@ -257,6 +264,27 @@ public:
     {
         for (QCheckBox* check : checks_) {
             check->setChecked(check->property("defaultValue").toBool());
+        }
+        refresh_summary();
+    }
+
+    // selected_text() 的逆操作：空串表示默认勾选，"none" 表示全不勾，否则是检验编号列表。
+    void set_selected_text(const QString& text)
+    {
+        if (text.trimmed().isEmpty()) {
+            restore_defaults();
+            return;
+        }
+        QList<int> numbers;
+        if (text != QStringLiteral("none")) {
+            for (const QString& token : text.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+                numbers.append(token.toInt());
+            }
+        }
+        for (QCheckBox* check : checks_) {
+            if (check->isEnabled()) {
+                check->setChecked(numbers.contains(check->property("testNumber").toInt()));
+            }
         }
         refresh_summary();
     }
@@ -292,9 +320,9 @@ private:
         summary_->setText(
             uses_policy
                 ? datalab::ui::ui_tr(
-                      "勾选=全部适用默认 → 由「规则默认策略」决定"
-                      "（all_applicable 或 minitab_like）。已选 %1 / %2。")
-                      .arg(selected).arg(enabled)
+                      "勾选未改动：按「规则默认策略」启用检验"
+                      "（默认仅检验 1，可改为全部适用检验）。适用检验共 %1 条。")
+                      .arg(enabled)
                 : datalab::ui::ui_tr(
                       "已显式勾选 %1 / %2 条（覆盖策略下拉）。"
                       "多规则提高误报风险。")
@@ -448,7 +476,7 @@ AnalysisSetupDialog::AnalysisSetupDialog(
     setWindowTitle(title);
     // 图标由调用方（run_from_spec 传命令表 icon_file）提供，缺省回退应用图标。
     const QString effective_icon = icon_resource.isEmpty()
-        ? QStringLiteral(":/icons/app-mark.svg")
+        ? QStringLiteral(":/icons/Q_MES.ico")
         : icon_resource;
     setWindowIcon(QIcon(effective_icon));
     setModal(true);
@@ -578,6 +606,9 @@ AnalysisSetupDialog::AnalysisSetupDialog(
         datalab::ui::ui_tr("回车或双击添加，选中右侧列后按 Delete 移除。"), left_panel);
     usage_hint->setWordWrap(true);
     left->addWidget(usage_hint);
+    select_button_ = select;
+    remove_button_ = remove;
+    usage_hint_ = usage_hint;
 
     auto* right_panel = new QFrame(this);
     right_panel->setObjectName(QStringLiteral("dialog_card"));
@@ -589,6 +620,16 @@ AnalysisSetupDialog::AnalysisSetupDialog(
     settings_title->setStyleSheet(QStringLiteral(
         "font-size: 15px; font-weight: 600; color: #29434e;"));
     right->addWidget(settings_title);
+    settings_title_ = settings_title;
+    description_ = new QLabel(this);
+    description_->setObjectName(QStringLiteral("dialog_description"));
+    description_->setWordWrap(true);
+    description_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    description_->setStyleSheet(QStringLiteral(
+        "background:#f3f8f9; color:#49636d; border:1px solid #d7e3e6;"
+        " border-radius:5px; padding:8px 10px;"));
+    description_->hide();
+    right->addWidget(description_);
     auto* settings_content = new QWidget(this);
     auto* settings_layout = new QVBoxLayout(settings_content);
     settings_layout->setContentsMargins(2, 4, 6, 4);
@@ -636,6 +677,7 @@ AnalysisSetupDialog::AnalysisSetupDialog(
     auto* reset = new QPushButton(datalab::ui::ui_tr("重置默认值"), this);
     buttons->addButton(reset, QDialogButtonBox::ResetRole);
     root->addWidget(buttons);
+    button_box_ = buttons;
 
     const auto ok_button = buttons->button(QDialogButtonBox::Ok);
     const auto cancel_button = buttons->button(QDialogButtonBox::Cancel);
@@ -821,6 +863,11 @@ void AnalysisSetupDialog::add_role(const analysis_commands::RoleSpec& spec)
     connect(list, &QListWidget::itemSelectionChanged, this, [this, list] {
         set_active_role(list);
     });
+    // 双击已选的列即移除，不必再去点“移除选中列”。
+    connect(list, &QListWidget::itemDoubleClicked, this, [](QListWidgetItem* item) {
+        delete item;
+    });
+    role_ids_.append(spec.id);
     if (active_role_ == nullptr) {
         set_active_role(list);
     } else {
@@ -874,6 +921,18 @@ QWidget* AnalysisSetupDialog::add_input(const analysis_commands::InputSpec& spec
         }
         spin->setProperty("defaultValue", spin->value());
         editor = spin;
+    } else if (!spec.option_set_id.isEmpty()) {
+        editor = InputOptionCatalogLoader::make_choice_combo(
+            InputOptionCatalogLoader::instance(),
+            spec.option_set_id,
+            spec.placeholder,
+            this);
+        if (editor == nullptr) {
+            auto* line = new QLineEdit(this);
+            line->setPlaceholderText(spec.placeholder);
+            line->setText(spec.placeholder);
+            editor = line;
+        }
     } else if (spec.kind == analysis_commands::InputKind::choice
                && !spec.choices.empty()) {
         auto* combo = new QComboBox(this);
@@ -924,6 +983,7 @@ QWidget* AnalysisSetupDialog::add_input(const analysis_commands::InputSpec& spec
     }
 
     const QString display_label = datalab::ui::ui_tr(spec.label);
+    input_ids_.append(spec.id);
     editor->setObjectName(spec.id);
     editor->setToolTip(spec.help.isEmpty()
                            ? display_label + datalab::ui::ui_tr("，默认值：") + spec.placeholder
@@ -994,10 +1054,76 @@ QListWidget* AnalysisSetupDialog::role_list(const QString& id) const
     return findChild<QListWidget*>(id);
 }
 
+void AnalysisSetupDialog::set_run_button_text(const QString& text)
+{
+    if (QPushButton* run = button_box_->button(QDialogButtonBox::Ok)) {
+        run->setText(text);
+    }
+}
+
+void AnalysisSetupDialog::set_settings_title(const QString& text)
+{
+    settings_title_->setText(text);
+}
+
+void AnalysisSetupDialog::set_description(const QString& text)
+{
+    description_->setText(text);
+    description_->setVisible(!text.isEmpty());
+}
+
+void AnalysisSetupDialog::set_column_insert_target(
+    const QString& input_id, std::function<QString(int)> text_for_column)
+{
+    insert_target_id_ = input_id;
+    insert_text_for_column_ = std::move(text_for_column);
+    select_button_->setText(datalab::ui::ui_tr("插入 >"));
+    remove_button_->hide();
+    usage_hint_->setText(datalab::ui::ui_tr(
+        "双击左侧的列，或选中后点“插入 >”，把列名插入到右侧输入框的光标处。"
+        "输入时会提示列名和函数名，点“函数”可以按分类挑选。"));
+
+    auto* target = findChild<QLineEdit*>(insert_target_id_);
+    if (target == nullptr || findChild<ExpressionAssist*>() != nullptr) {
+        return;
+    }
+    QStringList references;
+    for (int column = 0; column < column_labels_.size(); ++column) {
+        references.append(insert_text_for_column_ ? insert_text_for_column_(column) : QString());
+    }
+    auto* assist = new ExpressionAssist(target, references);
+    auto* functions = new QToolButton(this);
+    functions->setObjectName(QStringLiteral("expression_functions"));
+    functions->setText(datalab::ui::ui_tr("函数"));
+    functions->setToolTip(datalab::ui::ui_tr("按分类列出表达式里能用的函数，点一项插入到光标处。"));
+    functions->setPopupMode(QToolButton::InstantPopup);
+    functions->setMenu(assist->create_function_menu(functions));
+    int row = 0;
+    QFormLayout::ItemRole role = QFormLayout::FieldRole;
+    roles_layout_->getWidgetPosition(target, &row, &role);
+    if (row >= 0) {
+        roles_layout_->insertRow(row + 1, QString(), functions);
+    } else {
+        roles_layout_->addRow(QString(), functions);
+    }
+}
+
+void AnalysisSetupDialog::insert_selected_column()
+{
+    auto* target = findChild<QLineEdit*>(insert_target_id_);
+    const QList<QListWidgetItem*> selected = available_->selectedItems();
+    if (target == nullptr || !insert_text_for_column_ || selected.isEmpty()) {
+        return;
+    }
+    target->insert(insert_text_for_column_(selected.front()->data(Qt::UserRole).toInt()));
+    target->setFocus();
+}
+
 void AnalysisSetupDialog::select_into_role()
 {
     QListWidget* target = active_role_;
     if (target == nullptr) {
+        insert_selected_column();
         return;
     }
     const QList<QListWidgetItem*> selected = available_->selectedItems();
@@ -1030,44 +1156,155 @@ void AnalysisSetupDialog::select_into_role()
         target->clear();
     }
     for (QListWidgetItem* item : selected) {
-        const int column = item->data(Qt::UserRole).toInt();
-        bool already_selected = false;
-        for (int row = 0; row < target->count(); ++row) {
-            already_selected = target->item(row)->data(Qt::UserRole).toInt() == column;
-            if (already_selected) {
-                break;
-            }
-        }
-        if (already_selected) {
-            continue;
-        }
-        auto* copy = new QListWidgetItem(item->text());
-        copy->setData(Qt::UserRole, column);
-        const QStringList allowed = target->property("allowedTypes").toStringList();
-        if (!allowed.isEmpty() && column >= 0
-            && column < static_cast<int>(column_types_.size())) {
-            const QString actual = column_type_label(
-                column_types_[static_cast<std::size_t>(column)]);
-            if (!allowed.contains(actual)) {
-                copy->setForeground(QColor(QStringLiteral("#a15c00")));
-                QStringList allowed_display;
-                for (const QString& token : allowed) {
-                    allowed_display.push_back(translate_type_token(token));
-                }
-                const QString type_join = QStringLiteral(", ");
-                copy->setToolTip(
-                    datalab::ui::ui_tr(
-                        "列类型为“%1”，与角色建议的类型（%2）不完全匹配；"
-                        "命令仍会在提交时进行最终校验。")
-                        .arg(translate_type_token(actual),
-                             allowed_display.join(type_join)));
-            }
-        }
-        target->addItem(copy);
+        add_column_to_role(target, item->data(Qt::UserRole).toInt());
         if (!multi) {
             break;
         }
     }
+}
+
+void AnalysisSetupDialog::add_column_to_role(QListWidget* target, int column)
+{
+    if (target == nullptr || column < 0 || column >= column_labels_.size()) {
+        return;
+    }
+    for (int row = 0; row < target->count(); ++row) {
+        if (target->item(row)->data(Qt::UserRole).toInt() == column) {
+            return;
+        }
+    }
+    const QString text = available_->item(column)->text();
+    auto* copy = new QListWidgetItem(text);
+    copy->setData(Qt::UserRole, column);
+    const QStringList allowed = target->property("allowedTypes").toStringList();
+    if (!allowed.isEmpty() && column < static_cast<int>(column_types_.size())) {
+        const QString actual = column_type_label(
+            column_types_[static_cast<std::size_t>(column)]);
+        if (!allowed.contains(actual)) {
+            copy->setForeground(QColor(QStringLiteral("#a15c00")));
+            QStringList allowed_display;
+            for (const QString& token : allowed) {
+                allowed_display.push_back(translate_type_token(token));
+            }
+            const QString type_join = QStringLiteral(", ");
+            copy->setToolTip(
+                datalab::ui::ui_tr(
+                    "列类型为“%1”，与角色建议的类型（%2）不完全匹配；"
+                    "命令仍会在提交时进行最终校验。")
+                    .arg(translate_type_token(actual),
+                         allowed_display.join(type_join)));
+        }
+    }
+    target->addItem(copy);
+}
+
+AnalysisDialogSnapshot AnalysisSetupDialog::snapshot() const
+{
+    AnalysisDialogSnapshot result;
+    for (const QString& id : role_ids_) {
+        QStringList names;
+        for (const int column : role_indices(id)) {
+            if (column >= 0 && column < column_labels_.size()) {
+                names.append(column_labels_.at(column));
+            }
+        }
+        result.role_columns.insert(id, names);
+    }
+    for (const QString& id : input_ids_) {
+        result.input_texts.insert(id, line_text(id));
+    }
+    result.advanced_expanded = advanced_toggle_->isChecked();
+    return result;
+}
+
+void AnalysisSetupDialog::restore(const AnalysisDialogSnapshot& snapshot)
+{
+    for (const QString& id : role_ids_) {
+        QListWidget* list = role_list(id);
+        if (list == nullptr || !snapshot.role_columns.contains(id)) {
+            continue;
+        }
+        list->clear();
+        const bool multi = list->property("multi").toBool();
+        for (const QString& name : snapshot.role_columns.value(id)) {
+            // 列名对不上（列被删、换了工作表）就跳过，不猜。
+            const int column = static_cast<int>(column_labels_.indexOf(name));
+            if (column < 0) {
+                continue;
+            }
+            add_column_to_role(list, column);
+            if (!multi) {
+                break;
+            }
+        }
+    }
+    for (const QString& id : input_ids_) {
+        if (snapshot.input_texts.contains(id)) {
+            set_input_text(id, snapshot.input_texts.value(id));
+        }
+    }
+    advanced_toggle_->setChecked(snapshot.advanced_expanded);
+}
+
+void AnalysisSetupDialog::preselect_columns(const QList<int>& columns)
+{
+    if (role_ids_.isEmpty() || columns.isEmpty()) {
+        return;
+    }
+    QListWidget* list = role_list(role_ids_.front());
+    if (list == nullptr || list->count() > 0) {
+        return;
+    }
+    const bool multi = list->property("multi").toBool();
+    for (const int column : columns) {
+        add_column_to_role(list, column);
+        if (!multi) {
+            break;
+        }
+    }
+}
+
+// 查找顺序与 line_text() 一致，保证“读出来的值能原样写回去”。
+void AnalysisSetupDialog::set_input_text(const QString& id, const QString& text)
+{
+    if (auto* edit = findChild<QLineEdit*>(id)) {
+        edit->setText(text);
+        return;
+    }
+    if (auto* spin = findChild<QSpinBox*>(id)) {
+        bool ok = false;
+        const int value = text.toInt(&ok);
+        if (ok) {
+            spin->setValue(value);
+        }
+        return;
+    }
+    if (auto* spin = findChild<QDoubleSpinBox*>(id)) {
+        bool ok = false;
+        const double value = text.toDouble(&ok);
+        if (ok) {
+            spin->setValue(value);
+        }
+        return;
+    }
+    if (auto* combo = findChild<QComboBox*>(id)) {
+        int index = combo->findData(text);
+        if (index < 0) {
+            index = combo->findText(text);
+        }
+        if (index >= 0) {
+            combo->setCurrentIndex(index);
+        }
+        return;
+    }
+    if (auto* check = findChild<QCheckBox*>(id)) {
+        check->setChecked(text == QStringLiteral("true"));
+        return;
+    }
+    if (auto* tests = dynamic_cast<SpecialCauseTestsEditor*>(findChild<QWidget*>(id))) {
+        tests->set_selected_text(text);
+    }
+    // 多响应目标表（ResponseObjectivesEditor）随响应列自动重建，不在这里恢复。
 }
 
 void AnalysisSetupDialog::remove_from_role()
@@ -1194,6 +1431,40 @@ void AnalysisSetupDialog::clear_errors()
     }
 }
 
+void AnalysisSetupDialog::set_help_entry(const QString& entry_id)
+{
+    help_entry_id_ = entry_id;
+    if (button_box_ == nullptr || entry_id.isEmpty()
+        || button_box_->button(QDialogButtonBox::Help) != nullptr) {
+        return;
+    }
+    QPushButton* help = button_box_->addButton(QDialogButtonBox::Help);
+    help->setText(datalab::ui::ui_tr("帮助"));
+    help->setToolTip(datalab::ui::ui_tr("查看这个分析的用途、公式和判定规则（F1）"));
+    help->setAutoDefault(false);
+    connect(help, &QPushButton::clicked, this, &AnalysisSetupDialog::open_help);
+    auto* shortcut = new QShortcut(QKeySequence(QKeySequence::HelpContents), this);
+    connect(shortcut, &QShortcut::activated, this, &AnalysisSetupDialog::open_help);
+}
+
+void AnalysisSetupDialog::open_help()
+{
+    if (help_entry_id_.isEmpty()) {
+        return;
+    }
+    // 帮助窗口挂在本对话框下面：本对话框是模态的，挂在主窗口下的窗口此时点不动。
+    auto* help = findChild<AlgorithmHelpDialog*>(QString(), Qt::FindDirectChildrenOnly);
+    if (help == nullptr) {
+        help = new AlgorithmHelpDialog(this);
+        help->setAttribute(Qt::WA_DeleteOnClose);
+        help->set_navigation_buttons_visible(false);
+    }
+    help->select_entry(help_entry_id_);
+    help->show();
+    help->raise();
+    help->activateWindow();
+}
+
 void AnalysisSetupDialog::reset_defaults()
 {
     clear_errors();
@@ -1219,6 +1490,18 @@ void AnalysisSetupDialog::reset_defaults()
             tests->restore_defaults();
         }
     }
+}
+
+bool AnalysisSetupDialog::try_accept()
+{
+    setResult(QDialog::Rejected);
+    validate_and_accept();
+    return result() == QDialog::Accepted;
+}
+
+QString AnalysisSetupDialog::error_text() const
+{
+    return error_banner_ != nullptr ? error_banner_->text() : QString();
 }
 
 void AnalysisSetupDialog::validate_and_accept()

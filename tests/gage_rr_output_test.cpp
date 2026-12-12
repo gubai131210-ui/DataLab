@@ -5,6 +5,7 @@
 #include <QtTest/QtTest>
 
 #include <algorithm>
+#include <cmath>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -67,6 +68,25 @@ void GageRrOutputTest::contributionBarAndOperatorXbarR()
         datalab::application::AnalysisService::gage_rr(table, configuration);
 
     QVERIFY(page.facts.msa.has_value());
+    QVERIFY(domain.interaction_p_value && *domain.interaction_p_value > 0.25);
+    QVERIFY(!page.facts.msa->interaction_retained);
+    const auto boundary = datalab::domain::statistics::crossed_gage_rr(
+        measurements, parts, operators, 5.0, *domain.interaction_p_value);
+    QVERIFY(boundary.interaction_retained);
+    auto full_config = configuration;
+    full_config.msa.gage_keep_interaction = true;
+    const auto full = datalab::application::AnalysisService::gage_rr(table, full_config);
+    QVERIFY(full.facts.msa && full.facts.msa->interaction_retained);
+    QVERIFY(full.facts.msa->interaction_p_value == domain.interaction_p_value);
+    QVERIFY(full.parameter_summary != page.parameter_summary);
+    const auto fixed = datalab::domain::statistics::crossed_gage_rr(
+        measurements, parts, operators, 5.0, 1.0);
+    const auto& interaction_ms = fixed.anova_rows.at(2);
+    const auto& repeat_ms = fixed.anova_rows.at(3);
+    const auto pooled_ms = (interaction_ms.sum_of_squares + repeat_ms.sum_of_squares)
+        / (interaction_ms.degrees_of_freedom + repeat_ms.degrees_of_freedom);
+    QVERIFY(std::abs(domain.variance_components.at(0).variance_component - pooled_ms) < 1e-12);
+    QCOMPARE(domain.variance_components.at(2).variance_component, 0.0);
     QCOMPARE(page.facts.msa->ndc_available, domain.ndc_available);
     QCOMPARE(page.facts.msa->ndc.has_value(), domain.ndc_available);
     if (domain.ndc_available) {

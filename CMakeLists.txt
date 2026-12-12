@@ -30,13 +30,22 @@ set(MES_FOR_Q_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Mes_For_Q")
 if(NOT EXISTS "${MES_FOR_Q_DIR}/CMakeLists.txt")
     set(MES_FOR_Q_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../Mes_For_Q")
 endif()
-if(EXISTS "${MES_FOR_Q_DIR}/CMakeLists.txt")
+# A checkout without workstation adapters can still build the analysis app.
+option(DATALAB_ANALYTICS_ONLY "Build without workstation integration" OFF)
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/mes_tool_dialog.h"
+   OR NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/mes_tool_dialog.cpp"
+   OR NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/application/mes/mes_table_adapter.h"
+   OR NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/application/mes/mes_table_adapter.cpp")
+    set(DATALAB_ANALYTICS_ONLY ON)
+endif()
+if(NOT DATALAB_ANALYTICS_ONLY AND EXISTS "${MES_FOR_Q_DIR}/CMakeLists.txt")
     set(MES_FOR_Q_BUILD_APP OFF CACHE BOOL "Build Mes_For_Q standalone app" FORCE)
     add_subdirectory("${MES_FOR_Q_DIR}" mes_for_q_build EXCLUDE_FROM_ALL)
     set(DATALAB_HAS_MES_CORE TRUE)
     message(STATUS "MES integration: mes_core from ${MES_FOR_Q_DIR}")
 else()
-    message(STATUS "MES integration: Mes_For_Q not found, skipping mes_core")
+    set(DATALAB_ANALYTICS_ONLY ON)
+    message(STATUS "DataLab: standalone analytics build")
 endif()
 
 # 分层目标（依赖方向：ui → {application, infrastructure, reporting} → domain）
@@ -46,6 +55,16 @@ endif()
 # domain：纯 C++ 统计与领域模型，不依赖 Qt
 # ---------------------------------------------------------------------------
 add_library(datalab_domain STATIC
+    src/domain/data_ops/expression.cpp
+    src/domain/data_ops/expression.h
+    src/domain/statistics/special_functions.cpp
+    src/domain/statistics/special_functions.h
+    src/domain/statistics/studentized_range.cpp
+    src/domain/statistics/studentized_range.h
+    src/domain/statistics/discrete_probability.cpp
+    src/domain/statistics/discrete_probability.h
+    src/domain/statistics/oc_curves.cpp
+    src/domain/statistics/oc_curves.h
     src/domain/column_extract.cpp
     src/domain/column_extract.h
     src/domain/graph_assembly.cpp
@@ -385,8 +404,6 @@ add_library(datalab_application STATIC
     src/application/report_localization.h
     src/application/command_recommendation_engine.cpp
     src/application/command_recommendation_engine.h
-    src/application/mes/mes_table_adapter.cpp
-    src/application/mes/mes_table_adapter.h
     src/application/license/license_service.cpp
     src/application/license/license_service.h
     src/application/learning/learning_dataset_store.cpp
@@ -509,6 +526,8 @@ target_link_libraries(datalab_infrastructure
 # ui：Qt Widgets 界面（含 mainwindow）
 # ---------------------------------------------------------------------------
 add_library(datalab_ui STATIC
+    src/ui/expression_assist.cpp
+    src/ui/expression_assist.h
     src/ui/mainwindow.cpp
     src/ui/mainwindow.h
     src/ui/mainwindow.ui
@@ -555,8 +574,6 @@ add_library(datalab_ui STATIC
     src/ui/learning_center_page.h
     src/ui/database_import_wizard.cpp
     src/ui/database_import_wizard.h
-    src/ui/mes_tool_dialog.cpp
-    src/ui/mes_tool_dialog.h
     src/ui/usage_permission_dialog.cpp
     src/ui/usage_permission_dialog.h
     src/ui/command_wizard_dialog.cpp
@@ -700,7 +717,13 @@ target_link_libraries(datalab_ui
 )
 
 if(DATALAB_HAS_MES_CORE)
+    target_sources(datalab_application PRIVATE
+        src/application/mes/mes_table_adapter.cpp src/application/mes/mes_table_adapter.h)
+    target_sources(datalab_ui PRIVATE src/ui/mes_tool_dialog.cpp src/ui/mes_tool_dialog.h)
     target_link_libraries(datalab_ui PRIVATE mes_core Qt6::Network)
+else()
+    target_compile_definitions(datalab_ui PRIVATE DATALAB_ANALYTICS_ONLY)
+    target_link_libraries(datalab_ui PRIVATE Qt6::Network)
 endif()
 
 set(DATALAB_ICON_FILES
@@ -830,14 +853,6 @@ target_link_libraries(DataLab
         Qt6::Svg
 )
 
-add_custom_command(TARGET DataLab POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_SOURCE_DIR}/dist"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "$<TARGET_FILE:DataLab>"
-        "${CMAKE_SOURCE_DIR}/dist/$<TARGET_FILE_NAME:DataLab>"
-    VERBATIM
-)
-
 add_executable(generate_license_keys
     tools/generate_license_keys.cpp
 )
@@ -870,23 +885,34 @@ set_source_files_properties(
     PROPERTIES SKIP_AUTOMOC ON
 )
 
-add_custom_command(TARGET DataLabLicenseAdmin POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_SOURCE_DIR}/dist-license-admin"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "$<TARGET_FILE:DataLabLicenseAdmin>"
-        "${CMAKE_SOURCE_DIR}/dist-license-admin/$<TARGET_FILE_NAME:DataLabLicenseAdmin>"
-    VERBATIM
-)
-
+# Keep ordinary builds inside the selected kit. Bind packaging to the actual
+# binary and configuration instead of reading an old copy from dist/.
+foreach(app IN ITEMS DataLab DataLabLicenseAdmin)
+    add_custom_command(TARGET ${app} POST_BUILD
+        COMMAND "${CMAKE_COMMAND}"
+            "-DAPP=$<TARGET_FILE:${app}>"
+            "-DCONFIG=$<CONFIG>"
+            "-DQT_VERSION=${Qt6_VERSION}"
+            "-DANALYTICS_ONLY=${DATALAB_ANALYTICS_ONLY}"
+            -P "${CMAKE_SOURCE_DIR}/cmake/package_receipt.cmake"
+        VERBATIM
+    )
+endforeach()
+get_filename_component(DATALAB_COMPILER_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
+get_filename_component(DATALAB_QT_PREFIX "${Qt6_DIR}/../../.." ABSOLUTE)
 add_custom_target(package_dist
     COMMAND powershell -NoProfile -ExecutionPolicy Bypass
         -File "${CMAKE_SOURCE_DIR}/tools/package_dist.ps1"
         -BuildDir "${CMAKE_BINARY_DIR}"
+        -QtRoot "${DATALAB_QT_PREFIX}"
+        -MingwBin "${DATALAB_COMPILER_BIN}"
+        -Configuration "$<CONFIG>"
         -SkipConfigure
         -SkipBuild
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     DEPENDS DataLab DataLabLicenseAdmin
-    COMMENT "Package portable dist/ and dist-license-admin/"
+    COMMENT "Create a versioned Release package without replacing existing packages"
+    VERBATIM
 )
 
 # ---------------------------------------------------------------------------
@@ -912,7 +938,9 @@ add_datalab_test(nonnormal_capability_phase6_test tests/nonnormal_capability_pha
 add_datalab_test(graph_visibility_phase7_test tests/graph_visibility_phase7_test.cpp datalab_domain datalab_application datalab_infrastructure)
 
 add_datalab_test(column_extract_import_test tests/column_extract_import_test.cpp datalab_domain datalab_infrastructure)
-add_datalab_test(mes_table_adapter_test tests/mes_table_adapter_test.cpp datalab_domain datalab_application)
+if(DATALAB_HAS_MES_CORE)
+    add_datalab_test(mes_table_adapter_test tests/mes_table_adapter_test.cpp datalab_domain datalab_application)
+endif()
 add_datalab_test(license_fingerprint_test tests/license_fingerprint_test.cpp datalab_domain)
 add_datalab_test(license_version_independence_test tests/license_version_independence_test.cpp datalab_domain)
 add_datalab_test(license_token_test tests/license_token_test.cpp datalab_domain datalab_monocypher)
@@ -1149,6 +1177,7 @@ add_datalab_test(
     tests/database_provider_registry_test.cpp
     datalab_application
     datalab_infrastructure
+    Qt6::Sql
 )
 set_tests_properties(
     database_provider_registry_test
@@ -1160,6 +1189,7 @@ add_datalab_test(
     tests/database_import_test.cpp
     datalab_application
     datalab_infrastructure
+    Qt6::Sql
 )
 set_tests_properties(
     database_import_test

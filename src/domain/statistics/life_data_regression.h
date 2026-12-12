@@ -54,4 +54,29 @@ LifeDataRegressionResult fit_life_data_regression_weibull(
     const std::vector<std::size_t>& source_rows = {},
     const LifeDataRegressionOptions& options = {});
 
+LifeDataRegressionResult fit_life_data_regression_lognormal(
+    const std::vector<double>& times,
+    const std::vector<bool>& events,
+    const std::vector<std::vector<double>>& covariates,
+    const std::vector<std::string>& covariate_labels = {},
+    const std::vector<std::size_t>& source_rows = {},
+    const LifeDataRegressionOptions& options = {});
+
+LifeDataRegressionResult fit_life_data_regression_exponential(
+    const std::vector<double>& times,
+    const std::vector<bool>& events,
+    const std::vector<std::vector<double>>& covariates,
+    const std::vector<std::string>& covariate_labels = {},
+    const std::vector<std::size_t>& source_rows = {},
+    const LifeDataRegressionOptions& options = {});
+
+LifeDataRegressionResult fit_life_data_regression(
+    const std::string& distribution,
+    const std::vector<double>& times,
+    const std::vector<bool>& events,
+    const std::vector<std::vector<double>>& covariates,
+    const std::vector<std::string>& covariate_labels = {},
+    const std::vector<std::size_t>& source_rows = {},
+    const LifeDataRegressionOptions& options = {});
+
 }  // namespace datalab::domain::statistics

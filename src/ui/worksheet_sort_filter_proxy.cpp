@@ -4,6 +4,8 @@
 #include "ui/worksheet_model.h"
 #include "ui/report_table_model.h"
 
+#include <algorithm>
+
 namespace datalab::ui {
 
 WorksheetSortFilterProxyModel::WorksheetSortFilterProxyModel(QObject* parent)
@@ -37,6 +39,17 @@ bool WorksheetSortFilterProxyModel::set_column_filter(int column, const QString&
     }
     invalidateFilter();
     return true;
+}
+
+void WorksheetSortFilterProxyModel::clear_sort()
+{
+    QAbstractItemModel* source = sourceModel();
+    sort(-1, Qt::AscendingOrder);
+    if (source != nullptr) {
+        setSourceModel(nullptr);
+        setSourceModel(source);
+    }
+    invalidate();
 }
 
 bool WorksheetSortFilterProxyModel::lessThan(
@@ -104,6 +117,24 @@ bool WorksheetSortFilterProxyModel::filterAcceptsRow(
         }
     }
     return true;
+}
+
+std::vector<std::size_t> source_rows_of(const QModelIndexList& view_indexes)
+{
+    std::vector<std::size_t> rows;
+    for (QModelIndex index : view_indexes) {
+        while (const auto* proxy = qobject_cast<const QAbstractProxyModel*>(index.model())) {
+            index = proxy->mapToSource(index);
+        }
+        if (!index.isValid()) {
+            continue;
+        }
+        const std::size_t row = static_cast<std::size_t>(index.row());
+        if (std::find(rows.cbegin(), rows.cend(), row) == rows.cend()) {
+            rows.push_back(row);
+        }
+    }
+    return rows;
 }
 
 }  // namespace datalab::ui

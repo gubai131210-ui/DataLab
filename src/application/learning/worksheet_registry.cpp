@@ -21,7 +21,7 @@ std::string WorksheetRegistry::resolve_key(const domain::DataTable& current) con
 
 void WorksheetRegistry::save_current(const domain::DataTable& current)
 {
-    if (current.columns.empty() && current.rows.empty()) {
+    if (current.columns.empty() && current.rows.empty() && active_worksheet_name_.empty()) {
         return;
     }
     const std::string key = resolve_key(current);
