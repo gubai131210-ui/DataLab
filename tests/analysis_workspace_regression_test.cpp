@@ -5,7 +5,13 @@
 #include "ui/worksheet_sort_filter_proxy.h"
 #include "reporting/chart_plot_context.h"
 
+#include <QAction>
+#include <QApplication>
+#include <QClipboard>
+#include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
+#include <QShortcut>
 #include <QTabWidget>
 #include <QTableView>
 #include <QComboBox>
@@ -18,6 +24,7 @@ private slots:
     void editingAndReplacingMissingCellsAgreeWithExtraction();
     void longTablesDoNotPrecedeChartsAndAreBuiltOnDemand();
     void reportStillIncludesAllTables();
+    void resultFilterKeepsSortCopyAndSelectionAligned();
     void numericResultsSortByValue();
     void calculationErrorsRemainVisibleBeforeOrdinaryWarnings();
     void hiddenScatterPointsCannotBeHit();
@@ -78,6 +85,63 @@ void AnalysisWorkspaceRegressionTest::longTablesDoNotPrecedeChartsAndAreBuiltOnD
     QVERIFY(selector != nullptr);
     selector->setCurrentIndex(1);
     QCOMPARE(view->findChildren<QTableView*>().size(), 2);
+}
+
+void AnalysisWorkspaceRegressionTest::resultFilterKeepsSortCopyAndSelectionAligned()
+{
+    datalab::domain::OutputPage page;
+    datalab::domain::StatisticTable table;
+    table.title = "Samples";
+    table.headers = {"Station", "Value"};
+    table.rows = {{"A", "10"}, {"B", "7"}, {"A", "2"}};
+    table.row_ids = {20, 70, 90};
+    page.tables = {table, table};
+    std::vector<std::size_t> rows;
+    page_renderer::PageRenderOptions options;
+    options.interactive_charts = true;
+    options.on_rows_selected = [&rows](const auto& ids) { rows = ids; };
+    std::unique_ptr<QWidget> view(page_renderer::build_page_widget(page, nullptr, options));
+    auto* grid = view->findChild<QTableView*>();
+    auto* filter = view->findChild<QLineEdit*>(QStringLiteral("result_table_filter"));
+    auto* selector = view->findChild<QComboBox*>(QStringLiteral("result_table_selector"));
+    auto* copy = view->findChild<QAction*>(QStringLiteral("copy_result_table"));
+    QVERIFY(grid && filter && selector && copy);
+    QCOMPARE(grid->horizontalHeader()->sectionResizeMode(0), QHeaderView::Interactive);
+    view->resize(700, 480);
+    view->show();
+    QVERIFY(QTest::qWaitForWindowExposed(view.get()));
+    selector->setFocus();
+    QTest::keyClick(selector, Qt::Key_F, Qt::ControlModifier);
+    QTRY_VERIFY(filter->hasFocus());
+    auto* outer = new QShortcut(QKeySequence(QKeySequence::Copy), view.get());
+    outer->setContext(Qt::WidgetWithChildrenShortcut);
+    QSignalSpy outer_copy(outer, &QShortcut::activated);
+    grid->sortByColumn(1, Qt::AscendingOrder);
+    filter->setText(QStringLiteral("a"));
+    QCOMPARE(grid->model()->rowCount(), 2);
+    grid->setFocus();
+    grid->clearSelection();
+    QApplication::clipboard()->clear();
+    QTest::keyClick(grid, Qt::Key_C, Qt::ControlModifier);
+    QCOMPARE(outer_copy.count(), 0);
+    QVERIFY(QApplication::clipboard()->text().startsWith(QStringLiteral("Station\tValue\nA\t2\nA\t10")));
+    grid->selectRow(0);
+    QCOMPARE(rows, std::vector<std::size_t>({90}));
+    copy->trigger();
+    QVERIFY(!QApplication::clipboard()->text().contains(QStringLiteral("A\t10")));
+    selector->setCurrentIndex(1);
+    QCOMPARE(view->findChildren<QTableView*>().size(), 2);
+    selector->setCurrentIndex(0);
+    QCOMPARE(filter->text(), QStringLiteral("a"));
+    filter->setText(QStringLiteral("unmatched"));
+    QCOMPARE(grid->model()->rowCount(), 0);
+    copy->trigger();
+    QVERIFY(!QApplication::clipboard()->text().contains(QStringLiteral("A\t")));
+    filter->clear();
+    QCOMPARE(grid->model()->rowCount(), 3);
+    std::unique_ptr<QWidget> report(page_renderer::build_page_widget(page, nullptr));
+    QVERIFY(!report->findChild<QLineEdit*>(QStringLiteral("result_table_filter")));
+    QCOMPARE(report->findChild<QTableView*>()->model()->rowCount(), 3);
 }
 
 void AnalysisWorkspaceRegressionTest::reportStillIncludesAllTables()

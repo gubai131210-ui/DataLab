@@ -7,6 +7,7 @@
 #include <QtTest/QtTest>
 
 #include <algorithm>
+#include <cmath>
 
 using datalab::application::GraphService;
 using datalab::domain::AnalysisConfiguration;
@@ -160,6 +161,15 @@ private slots:
         QCOMPARE(heatmap_corr.facts.eda->kind, std::string("heatmap"));
         QCOMPARE(heatmap_corr.facts.eda->analysis_n, std::size_t{4});
         QCOMPARE(heatmap_corr.facts.eda->n, std::size_t{3});
+        for (const auto* result : {&correlation, &heatmap_corr}) {
+            QCOMPARE(result->plots.size(), std::size_t(1));
+            const auto& grid = result->plots.front();
+            QCOMPARE(grid.matrix_counts.at(0).at(1), std::size_t(3));
+            QCOMPARE(grid.matrix_values.at(0).at(1), 1.0);
+            QCOMPARE(grid.matrix_p_values.at(0).at(1), 0.0);
+            QVERIFY(std::isnan(grid.matrix_p_values.at(0).at(0)));
+            QVERIFY(grid.member_source_rows.empty());
+        }
 
         DataTable cat_table;
         cat_table.columns = {"col", "row", "z"};

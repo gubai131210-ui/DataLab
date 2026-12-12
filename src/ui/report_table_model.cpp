@@ -64,6 +64,12 @@ QVariant ReportTableModel::data(const QModelIndex& index, int role) const
     }
     if (role == Qt::ToolTipRole) {
         QStringList parts;
+        if (row < table_.rows.size() && column < table_.rows[row].size()) {
+            const QString value = QString::fromStdString(table_.rows[row][column]);
+            if (!value.isEmpty()) {
+                parts.append(value);
+            }
+        }
         if (row < table_.row_ids.size()) {
             parts.append(QStringLiteral("RowId=%1").arg(table_.row_ids[row]));
         }
@@ -75,7 +81,11 @@ QVariant ReportTableModel::data(const QModelIndex& index, int role) const
             parts.append(QStringLiteral("列类型=%1")
                              .arg(QString::fromStdString(table_.column_kinds[column])));
         }
-        return parts.join(QStringLiteral("；"));
+        if (parts.isEmpty()) {
+            return {};
+        }
+        return QStringLiteral("<qt>%1</qt>").arg(parts.join(QStringLiteral("；")).toHtmlEscaped()
+            .replace(QLatin1Char('\n'), QStringLiteral("<br>")));
     }
     if (role == Qt::TextAlignmentRole) {
         QString kind = column < table_.column_kinds.size()

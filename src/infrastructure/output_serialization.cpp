@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <algorithm>
+#include <limits>
 #include <optional>
 #include <utility>
 
@@ -76,11 +77,13 @@ std::vector<std::string> to_strings(const QJsonArray& array)
     return values;
 }
 
-std::vector<double> to_numbers(const QJsonArray& array)
+std::vector<double> to_numbers(
+    const QJsonArray& array, double missing = 0.0)
 {
     std::vector<double> values;
+    values.reserve(array.size());
     for (const QJsonValue& value : array) {
-        values.push_back(value.toDouble());
+        values.push_back(value.toDouble(missing));
     }
     return values;
 }
@@ -6779,7 +6782,8 @@ domain::OutputPage output_page_from_json(const QJsonObject& object)
             to_strings(plot_object.value(QStringLiteral("matrix_labels")).toArray());
         for (const QJsonValue& row :
              plot_object.value(QStringLiteral("matrix_values")).toArray()) {
-            plot.matrix_values.push_back(to_numbers(row.toArray()));
+            plot.matrix_values.push_back(
+                to_numbers(row.toArray(), std::numeric_limits<double>::quiet_NaN()));
         }
         for (const QJsonValue& row :
              plot_object.value(QStringLiteral("matrix_counts")).toArray()) {
@@ -6787,7 +6791,8 @@ domain::OutputPage output_page_from_json(const QJsonObject& object)
         }
         for (const QJsonValue& row :
              plot_object.value(QStringLiteral("matrix_p_values")).toArray()) {
-            plot.matrix_p_values.push_back(to_numbers(row.toArray()));
+            plot.matrix_p_values.push_back(
+                to_numbers(row.toArray(), std::numeric_limits<double>::quiet_NaN()));
         }
         plot.histogram_edges_y =
             to_numbers(plot_object.value(QStringLiteral("histogram_edges_y")).toArray());

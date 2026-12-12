@@ -11646,6 +11646,78 @@
         <source>小类别合并阈值 %</source>
         <translation>小类别合并阈值 %</translation>
     </message>
+    <message id="dlg.search_columns_accessible">
+        <source>搜索工作表列</source>
+        <translation>搜索工作表列</translation>
+    </message>
+    <message id="dlg.search_columns_hint">
+        <source>列名、列号或类型  Ctrl+F</source>
+        <translation>列名、列号或类型  Ctrl+F</translation>
+    </message>
+    <message id="dlg.search_columns_help">
+        <source>多个关键词用空格分隔。按 ↓ 选列，回车添加，Esc 清空。</source>
+        <translation>多个关键词用空格分隔。按 ↓ 选列，回车添加，Esc 清空。</translation>
+    </message>
+    <message id="dlg.add_remove_columns">
+        <source>回车或双击添加，选中右侧列后按 Delete 移除。</source>
+        <translation>回车或双击添加，选中右侧列后按 Delete 移除。</translation>
+    </message>
+    <message id="dlg.no_matching_columns">
+        <source>无匹配列</source>
+        <translation>无匹配列</translation>
+    </message>
+    <message id="dlg.selected_columns">
+        <source>已选 %1 列</source>
+        <translation>已选 %1 列</translation>
+    </message>
+    <message id="dlg.required_columns">
+        <source>还需 %1 列</source>
+        <translation>还需 %1 列</translation>
+    </message>
+    <message id="dlg.keep_columns">
+        <source>%1 最多可选 %2 列，原选择已保留。</source>
+        <translation>%1 最多可选 %2 列，原选择已保留。</translation>
+    </message>
+    <message id="dlg.min_columns_status">
+        <source>%1 至少需要 %2 列，已选 %3 列。</source>
+        <translation>%1 至少需要 %2 列，已选 %3 列。</translation>
+    </message>
+    <message id="dlg.max_columns_status">
+        <source>%1 最多可选 %2 列，已选 %3 列。</source>
+        <translation>%1 最多可选 %2 列，已选 %3 列。</translation>
+    </message>
+    <message id="result.filter_table">
+        <source>筛选当前结果表</source>
+        <translation>筛选当前结果表</translation>
+    </message>
+    <message id="result.filter_hint">
+        <source>筛选当前表  Ctrl+F</source>
+        <translation>筛选当前表  Ctrl+F</translation>
+    </message>
+    <message id="result.filter_help">
+        <source>按单元格内容筛选。回车进入表格，Esc 清空。仅影响此表的复制和 CSV 导出。</source>
+        <translation>按单元格内容筛选。回车进入表格，Esc 清空。仅影响此表的复制和 CSV 导出。</translation>
+    </message>
+    <message id="result.no_matching_rows">
+        <source>无匹配行</source>
+        <translation>无匹配行</translation>
+    </message>
+    <message id="result.match_count">
+        <source>%1 / %2 行</source>
+        <translation>%1 / %2 行</translation>
+    </message>
+    <message id="result.export_visible">
+        <source>导出当前可见行（CSV）</source>
+        <translation>导出当前可见行（CSV）</translation>
+    </message>
+    <message id="result.export_table">
+        <source>导出统计表</source>
+        <translation>导出统计表</translation>
+    </message>
+    <message id="result.csv_file">
+        <source>CSV 文件 (*.csv)</source>
+        <translation>CSV 文件 (*.csv)</translation>
+    </message>
     <message id="dlg.worksheet_columns">
         <source>工作表列</source>
         <translation>工作表列</translation>

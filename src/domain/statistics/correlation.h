@@ -25,6 +25,9 @@ struct CorrelationPairResult {
 };
 
 struct CorrelationResult {
+    // No significance test for the diagonal or undefined correlations.
+    std::vector<std::vector<double>> p_value_matrix() const;
+
     CorrelationMethod method = CorrelationMethod::pearson;
     std::vector<std::vector<double>> coefficients;
     std::vector<std::vector<double>> covariances;

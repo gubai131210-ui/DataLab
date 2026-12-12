@@ -11646,6 +11646,78 @@
         <source>小类别合并阈值 %</source>
         <translation>Small-category merge threshold %</translation>
     </message>
+    <message id="dlg.search_columns_accessible">
+        <source>搜索工作表列</source>
+        <translation>Search worksheet columns</translation>
+    </message>
+    <message id="dlg.search_columns_hint">
+        <source>列名、列号或类型  Ctrl+F</source>
+        <translation>Name, ID or type  Ctrl+F</translation>
+    </message>
+    <message id="dlg.search_columns_help">
+        <source>多个关键词用空格分隔。按 ↓ 选列，回车添加，Esc 清空。</source>
+        <translation>Separate terms with spaces. Use ↓ to select, Enter to add, and Esc to clear.</translation>
+    </message>
+    <message id="dlg.add_remove_columns">
+        <source>回车或双击添加，选中右侧列后按 Delete 移除。</source>
+        <translation>Press Enter or double-click to add. Select on the right and press Delete to remove.</translation>
+    </message>
+    <message id="dlg.no_matching_columns">
+        <source>无匹配列</source>
+        <translation>No matches</translation>
+    </message>
+    <message id="dlg.selected_columns">
+        <source>已选 %1 列</source>
+        <translation>Selected %1</translation>
+    </message>
+    <message id="dlg.required_columns">
+        <source>还需 %1 列</source>
+        <translation>Need %1 more</translation>
+    </message>
+    <message id="dlg.keep_columns">
+        <source>%1 最多可选 %2 列，原选择已保留。</source>
+        <translation>%1 accepts up to %2 columns. The original selection was kept.</translation>
+    </message>
+    <message id="dlg.min_columns_status">
+        <source>%1 至少需要 %2 列，已选 %3 列。</source>
+        <translation>%1 requires at least %2 columns. You selected %3.</translation>
+    </message>
+    <message id="dlg.max_columns_status">
+        <source>%1 最多可选 %2 列，已选 %3 列。</source>
+        <translation>%1 accepts up to %2 columns. You selected %3.</translation>
+    </message>
+    <message id="result.filter_table">
+        <source>筛选当前结果表</source>
+        <translation>Filter the current results table</translation>
+    </message>
+    <message id="result.filter_hint">
+        <source>筛选当前表  Ctrl+F</source>
+        <translation>Filter this table  Ctrl+F</translation>
+    </message>
+    <message id="result.filter_help">
+        <source>按单元格内容筛选。回车进入表格，Esc 清空。仅影响此表的复制和 CSV 导出。</source>
+        <translation>Filter by cell content. Enter focuses the table. Esc clears the filter. Applies to copying and CSV export for this table only.</translation>
+    </message>
+    <message id="result.no_matching_rows">
+        <source>无匹配行</source>
+        <translation>No matches</translation>
+    </message>
+    <message id="result.match_count">
+        <source>%1 / %2 行</source>
+        <translation>%1 / %2 rows</translation>
+    </message>
+    <message id="result.export_visible">
+        <source>导出当前可见行（CSV）</source>
+        <translation>Export visible rows (CSV)</translation>
+    </message>
+    <message id="result.export_table">
+        <source>导出统计表</source>
+        <translation>Export results table</translation>
+    </message>
+    <message id="result.csv_file">
+        <source>CSV 文件 (*.csv)</source>
+        <translation>CSV files (*.csv)</translation>
+    </message>
     <message id="dlg.worksheet_columns">
         <source>工作表列</source>
         <translation>Worksheet columns</translation>

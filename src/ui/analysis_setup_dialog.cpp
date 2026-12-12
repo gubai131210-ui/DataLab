@@ -15,10 +15,14 @@
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QIntValidator>
+#include <QItemSelectionModel>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QKeyEvent>
+#include <QKeySequence>
 #include <QLabel>
+#include <QShortcut>
 #include <QList>
 #include <QLineEdit>
 #include <QListWidget>
@@ -26,8 +30,11 @@
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSet>
 #include <QStringList>
 #include <QSpinBox>
+#include <QSplitter>
+#include <QTimer>
 #include <QStyle>
 #include <QTableWidget>
 #include <QTableWidgetItem>
@@ -66,6 +73,25 @@ protected:
             handler_(this);
         }
         QListWidget::focusInEvent(event);
+    }
+
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if (event->key() != Qt::Key_Delete && event->key() != Qt::Key_Backspace) {
+            QListWidget::keyPressEvent(event);
+            return;
+        }
+        // A multi-selection may contain non-adjacent rows. Retain the next
+        // row as the keyboard cursor without implicitly selecting it.
+        const int row = currentRow();
+        const auto selected = selectedItems();
+        for (QListWidgetItem* item : selected) {
+            delete item;
+        }
+        if (row >= 0 && count() > 0) {
+            setCurrentRow(std::min(row, count() - 1), QItemSelectionModel::NoUpdate);
+        }
+        event->accept();
     }
 
 private:
@@ -457,8 +483,8 @@ AnalysisSetupDialog::AnalysisSetupDialog(
         " padding:8px 4px; text-align:left; }"));
 
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(20, 18, 20, 18);
-    root->setSpacing(18);
+    root->setContentsMargins(14, 12, 14, 12);
+    root->setSpacing(10);
     auto* header = new QHBoxLayout();
     auto* header_icon = new QLabel(this);
     header_icon->setPixmap(QIcon(effective_icon).pixmap(32, 32));
@@ -471,28 +497,55 @@ AnalysisSetupDialog::AnalysisSetupDialog(
     root->addLayout(header);
     error_banner_ = new QLabel(this);
     error_banner_->setObjectName(QStringLiteral("error_banner"));
+    error_banner_->setTextFormat(Qt::PlainText);
     error_banner_->setWordWrap(true);
     error_banner_->setStyleSheet(QStringLiteral(
         "background:#fff0f0; color:#b3261e; border:1px solid #ef9a9a;"
         " border-radius:5px; padding:8px 10px;"));
     error_banner_->hide();
     root->addWidget(error_banner_);
-    auto* content = new QHBoxLayout();
-    content->setSpacing(14);
+    auto* content = new QSplitter(Qt::Horizontal, this);
+    content->setObjectName(QStringLiteral("analysis_setup_splitter"));
+    content->setChildrenCollapsible(false);
+    content->setHandleWidth(8);
+    content->setStyleSheet(QStringLiteral(
+        "QSplitter::handle:horizontal:hover { background:#b9d2d7; }"));
     auto* left_panel = new QFrame(this);
     left_panel->setObjectName(QStringLiteral("dialog_card"));
     auto* left = new QVBoxLayout(left_panel);
-    left->setContentsMargins(16, 16, 16, 16);
+    left_panel->setMinimumWidth(240);
+    left->setContentsMargins(12, 12, 12, 12);
     left->setSpacing(8);
     auto* source_title = new QLabel(datalab::ui::ui_tr("工作表列"), this);
     source_title->setStyleSheet(QStringLiteral(
         "font-size: 15px; font-weight: 600; color: #29434e;"));
-    left->addWidget(source_title);
+    auto* source_header = new QHBoxLayout();
+    auto* matches = new QLabel(left_panel);
+    matches->setObjectName(QStringLiteral("column_match_count"));
+    source_header->addWidget(source_title);
+    source_header->addStretch();
+    source_header->addWidget(matches);
+    left->addLayout(source_header);
     auto* search = new QLineEdit(this);
-    search->setPlaceholderText(datalab::ui::ui_tr("搜索列名…"));
+    column_search_ = search;
+    search->setObjectName(QStringLiteral("column_search"));
+    search->setAccessibleName(datalab::ui::ui_tr("搜索工作表列"));
+    search->setPlaceholderText(datalab::ui::ui_tr("列名、列号或类型  Ctrl+F"));
+    search->setToolTip(datalab::ui::ui_tr("多个关键词用空格分隔。按 ↓ 选列，回车添加，Esc 清空。"));
+    search->installEventFilter(this);
+    auto* find = new QShortcut(QKeySequence(QKeySequence::Find), this);
+    find->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(find, &QShortcut::activated, search, [search] {
+        search->setFocus();
+        search->selectAll();
+    });
     search->setClearButtonEnabled(true);
     left->addWidget(search);
     available_ = new QListWidget(this);
+    available_->setObjectName(QStringLiteral("available_columns"));
+    available_->setAccessibleName(source_title->text());
+    available_->setUniformItemSizes(true);
+    available_->installEventFilter(this);
     for (int index = 0; index < column_labels_.size(); ++index) {
         QString label = column_labels_.at(index);
         if (index >= 0 && index < static_cast<int>(column_types_.size())) {
@@ -500,23 +553,37 @@ AnalysisSetupDialog::AnalysisSetupDialog(
                 column_types_[static_cast<std::size_t>(index)]) + QStringLiteral("]");
         }
         auto* item = new QListWidgetItem(label, available_);
+        item->setToolTip(QStringLiteral("<qt>%1</qt>").arg(label.toHtmlEscaped()));
         item->setData(Qt::UserRole, index);
     }
     available_->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    left->addWidget(available_);
+    left->addWidget(available_, 1);
+    role_status_ = new QLabel(left_panel);
+    role_status_->setObjectName(QStringLiteral("active_role_status"));
+    role_status_->setTextFormat(Qt::PlainText);
+    role_status_->setWordWrap(true);
+    role_status_->setStyleSheet(QStringLiteral("color:#14777d; font-weight:600;"));
+    role_status_->hide();
+    left->addWidget(role_status_);
+    auto* actions = new QHBoxLayout();
+    actions->setSpacing(6);
     auto* select = new QPushButton(datalab::ui::ui_tr("选择 >"), this);
-    select->setIcon(QIcon(QStringLiteral(":/icons/import-data.svg")));
-    left->addWidget(select);
     auto* remove = new QPushButton(datalab::ui::ui_tr("移除选中列"), this);
-    remove->setIcon(QIcon(QStringLiteral(":/icons/error.svg")));
-    left->addWidget(remove);
-    left->addWidget(new QLabel(
-        datalab::ui::ui_tr("先点击右侧角色框，再点“选择 >”或双击左侧列。"), this));
+    select->setAutoDefault(false);
+    remove->setAutoDefault(false);
+    actions->addWidget(select, 1);
+    actions->addWidget(remove, 1);
+    left->addLayout(actions);
+    auto* usage_hint = new QLabel(
+        datalab::ui::ui_tr("回车或双击添加，选中右侧列后按 Delete 移除。"), left_panel);
+    usage_hint->setWordWrap(true);
+    left->addWidget(usage_hint);
 
     auto* right_panel = new QFrame(this);
     right_panel->setObjectName(QStringLiteral("dialog_card"));
     auto* right = new QVBoxLayout(right_panel);
-    right->setContentsMargins(16, 16, 16, 16);
+    right_panel->setMinimumWidth(330);
+    right->setContentsMargins(12, 12, 12, 12);
     right->setSpacing(8);
     auto* settings_title = new QLabel(datalab::ui::ui_tr("分析设置"), this);
     settings_title->setStyleSheet(QStringLiteral(
@@ -524,10 +591,11 @@ AnalysisSetupDialog::AnalysisSetupDialog(
     right->addWidget(settings_title);
     auto* settings_content = new QWidget(this);
     auto* settings_layout = new QVBoxLayout(settings_content);
-    settings_layout->setContentsMargins(8, 8, 8, 8);
+    settings_layout->setContentsMargins(2, 4, 6, 4);
     roles_layout_ = new QFormLayout();
     roles_layout_->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     roles_layout_->setFormAlignment(Qt::AlignTop);
+    roles_layout_->setRowWrapPolicy(QFormLayout::WrapLongRows);
     roles_layout_->setVerticalSpacing(10);
     roles_layout_->setHorizontalSpacing(12);
     roles_layout_->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
@@ -537,6 +605,7 @@ AnalysisSetupDialog::AnalysisSetupDialog(
     advanced_toggle_->setCheckable(true);
     advanced_toggle_->setObjectName(QStringLiteral("advanced_toggle"));
     advanced_toggle_->setChecked(false);
+    advanced_toggle_->hide();
     advanced_toggle_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     advanced_toggle_->setArrowType(Qt::RightArrow);
     settings_layout->addWidget(advanced_toggle_);
@@ -544,6 +613,7 @@ AnalysisSetupDialog::AnalysisSetupDialog(
     advanced_layout_ = new QFormLayout(advanced_panel_);
     advanced_layout_->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     advanced_layout_->setFormAlignment(Qt::AlignTop);
+    advanced_layout_->setRowWrapPolicy(QFormLayout::WrapLongRows);
     advanced_layout_->setVerticalSpacing(10);
     advanced_layout_->setHorizontalSpacing(12);
     advanced_layout_->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
@@ -551,14 +621,16 @@ AnalysisSetupDialog::AnalysisSetupDialog(
     settings_layout->addWidget(advanced_panel_);
     settings_layout->addStretch();
     auto* settings_scroll = new QScrollArea(this);
+    settings_scroll->setObjectName(QStringLiteral("analysis_settings_scroll"));
     settings_scroll->setWidgetResizable(true);
     settings_scroll->setFrameShape(QFrame::NoFrame);
     settings_scroll->setWidget(settings_content);
     right->addWidget(settings_scroll, 1);
 
-    content->addWidget(left_panel, 1);
-    content->addWidget(right_panel, 2);
-    root->addLayout(content, 1);
+    content->addWidget(left_panel);
+    content->addWidget(right_panel);
+    content->setSizes({270, 510});
+    root->addWidget(content, 1);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     auto* reset = new QPushButton(datalab::ui::ui_tr("重置默认值"), this);
@@ -579,12 +651,26 @@ AnalysisSetupDialog::AnalysisSetupDialog(
 
     connect(select, &QPushButton::clicked, this, &AnalysisSetupDialog::select_into_role);
     connect(remove, &QPushButton::clicked, this, &AnalysisSetupDialog::remove_from_role);
-    connect(search, &QLineEdit::textChanged, this, [this](const QString& text) {
+    const auto filter_columns = [this, matches](const QString& text) {
+        const QStringList terms = text.simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        int visible = 0;
         for (int row = 0; row < available_->count(); ++row) {
-            available_->item(row)->setHidden(
-                !available_->item(row)->text().contains(text, Qt::CaseInsensitive));
+            QListWidgetItem* item = available_->item(row);
+            const QString label = item->text();
+            const bool match = std::all_of(terms.begin(), terms.end(), [&](const QString& term) {
+                return label.contains(term, Qt::CaseInsensitive);
+            });
+            if (!match && item->isSelected()) {
+                item->setSelected(false);
+            }
+            item->setHidden(!match);
+            visible += match ? 1 : 0;
         }
-    });
+        matches->setText(visible == 0 ? datalab::ui::ui_tr("无匹配列")
+                                      : QStringLiteral("%1 / %2").arg(visible).arg(available_->count()));
+    };
+    connect(search, &QLineEdit::textChanged, this, filter_columns);
+    filter_columns(search->text());
     connect(available_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem*) {
         select_into_role();
     });
@@ -598,12 +684,76 @@ AnalysisSetupDialog::AnalysisSetupDialog(
     });
 }
 
+bool AnalysisSetupDialog::eventFilter(QObject* watched, QEvent* event)
+{
+    if (event->type() != QEvent::KeyPress || (watched != column_search_ && watched != available_)) {
+        return QDialog::eventFilter(watched, event);
+    }
+    const int key = static_cast<QKeyEvent*>(event)->key();
+    if (key == Qt::Key_Escape && !column_search_->text().isEmpty()) {
+        column_search_->clear();
+        column_search_->setFocus();
+        return true;
+    }
+    const bool enter = key == Qt::Key_Return || key == Qt::Key_Enter;
+    const bool down = watched == column_search_ && key == Qt::Key_Down;
+    if (!down && !enter) {
+        return QDialog::eventFilter(watched, event);
+    }
+    if (down || available_->selectedItems().isEmpty()) {
+        int first = -1;
+        bool multiple = false;
+        for (int row = 0; row < available_->count(); ++row) {
+            if (!available_->item(row)->isHidden()) {
+                if (first >= 0) {
+                    multiple = true;
+                    break;
+                }
+                first = row;
+            }
+        }
+        if (first < 0) {
+            return true;
+        }
+        available_->setCurrentRow(first, QItemSelectionModel::ClearAndSelect);
+        if (down || multiple) {
+            available_->setFocus();
+            return true;
+        }
+    }
+    select_into_role();
+    return true;
+}
+
+void AnalysisSetupDialog::update_role_status()
+{
+    if (active_role_ == nullptr || active_role_->accessibleName().isEmpty()) {
+        return;
+    }
+    const int n = active_role_->count();
+    const int maximum = active_role_->property("multi").toBool()
+        ? active_role_->property("maximumCount").toInt() : 1;
+    const int minimum = active_role_->property("minimumCount").toInt();
+    QString count = datalab::ui::ui_tr("已选 %1 列").arg(n);
+    if (n < minimum) {
+        count = datalab::ui::ui_tr("还需 %1 列").arg(minimum - n);
+    } else if (maximum > 0) {
+        count = QStringLiteral("%1 / %2").arg(n).arg(maximum);
+    }
+    role_status_->setText(active_role_->accessibleName() + QStringLiteral("  ·  ") + count);
+    role_status_->show();
+}
+
 void AnalysisSetupDialog::set_active_role(QListWidget* list)
 {
     if (list == nullptr) {
         return;
     }
+    if (active_role_ == list) {
+        return;
+    }
     active_role_ = list;
+    update_role_status();
     for (QListWidget* role : findChildren<QListWidget*>()) {
         if (role == available_) {
             continue;
@@ -655,7 +805,16 @@ void AnalysisSetupDialog::add_role(const analysis_commands::RoleSpec& spec)
         }
     }
     list->setProperty("allowedTypes", allowed_types);
-    list->setSelectionMode(QAbstractItemView::SingleSelection);
+    list->setSelectionMode(spec.multi ? QAbstractItemView::ExtendedSelection
+                                     : QAbstractItemView::SingleSelection);
+    const auto refresh = [this, list] {
+        if (list == active_role_) {
+            update_role_status();
+        }
+    };
+    connect(list->model(), &QAbstractItemModel::rowsInserted, this, refresh);
+    connect(list->model(), &QAbstractItemModel::rowsRemoved, this, refresh);
+    connect(list->model(), &QAbstractItemModel::modelReset, this, refresh);
     list->set_activation_handler([this](QListWidget* role) {
         set_active_role(role);
     });
@@ -678,6 +837,7 @@ void AnalysisSetupDialog::add_role(const analysis_commands::RoleSpec& spec)
         list);
     list->setToolTip(caption);
     list->setAccessibleName(caption);
+    update_role_status();
 }
 
 QWidget* AnalysisSetupDialog::add_input(const analysis_commands::InputSpec& spec)
@@ -770,6 +930,9 @@ QWidget* AnalysisSetupDialog::add_input(const analysis_commands::InputSpec& spec
                            : spec.help);
     editor->setAccessibleName(display_label);
     editor->setMinimumHeight(34);
+    if (spec.advanced) {
+        advanced_toggle_->show();
+    }
     QFormLayout* target_layout = spec.advanced ? advanced_layout_ : roles_layout_;
     target_layout->addRow(
         make_field_label(display_label, QStringLiteral(":/icons/settings.svg"), optional, this),
@@ -815,6 +978,27 @@ void AnalysisSetupDialog::select_into_role()
         return;
     }
     const bool multi = target->property("multi").toBool();
+    const int maximum = multi ? target->property("maximumCount").toInt() : 1;
+    if (maximum > 0) {
+        QSet<int> unique;
+        if (multi) {
+            for (int row = 0; row < target->count(); ++row) {
+                unique.insert(target->item(row)->data(Qt::UserRole).toInt());
+            }
+        }
+        for (const auto* item : selected) {
+            unique.insert(item->data(Qt::UserRole).toInt());
+        }
+        if (unique.size() > maximum) {
+            set_field_error(target->objectName(),
+                            datalab::ui::ui_tr("%1 最多可选 %2 列，原选择已保留。")
+                                .arg(target->accessibleName()).arg(maximum));
+            return;
+        }
+    }
+    if (target->property("validationError").toBool()) {
+        clear_errors();
+    }
     if (!multi) {
         target->clear();
     }
@@ -947,11 +1131,26 @@ void AnalysisSetupDialog::set_field_error(const QString& id, const QString& mess
     if (field == nullptr) {
         return;
     }
+    if (advanced_panel_->isAncestorOf(field)) {
+        advanced_toggle_->setChecked(true);
+    }
+    if (!field->property("validationError").toBool()) {
+        field->setProperty("previousToolTip", field->toolTip());
+    }
     field->setProperty("validationError", true);
     field->setToolTip(message);
     field->style()->unpolish(field);
     field->style()->polish(field);
     field->setFocus();
+    // Let the form recompute its geometry after expanding advanced options.
+    auto* scroll = findChild<QScrollArea*>(QStringLiteral("analysis_settings_scroll"));
+    if (scroll != nullptr && scroll->widget()->isAncestorOf(field)) {
+        QTimer::singleShot(0, field, [scroll, field] {
+            if (field->property("validationError").toBool()) {
+                scroll->ensureWidgetVisible(field, 8, 12);
+            }
+        });
+    }
 }
 
 void AnalysisSetupDialog::clear_errors()
@@ -961,6 +1160,7 @@ void AnalysisSetupDialog::clear_errors()
     for (QWidget* field : findChildren<QWidget*>()) {
         if (field->property("validationError").toBool()) {
             field->setProperty("validationError", false);
+            field->setToolTip(field->property("previousToolTip").toString());
             field->style()->unpolish(field);
             field->style()->polish(field);
         }
@@ -1006,13 +1206,15 @@ void AnalysisSetupDialog::validate_and_accept()
         if (role->count() < minimum) {
             set_field_error(
                 role->objectName(),
-                datalab::ui::ui_tr("此角色至少需要选择 %1 列。").arg(minimum));
+                datalab::ui::ui_tr("%1 至少需要 %2 列，已选 %3 列。")
+                    .arg(role->accessibleName()).arg(minimum).arg(role->count()));
             return;
         }
         if (maximum > 0 && role->count() > maximum) {
             set_field_error(
                 role->objectName(),
-                datalab::ui::ui_tr("此角色最多只能选择 %1 列。").arg(maximum));
+                datalab::ui::ui_tr("%1 最多可选 %2 列，已选 %3 列。")
+                    .arg(role->accessibleName()).arg(maximum).arg(role->count()));
             return;
         }
     }

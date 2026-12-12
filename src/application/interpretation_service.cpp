@@ -1025,7 +1025,11 @@ void InterpretationService::enrich(domain::OutputPage& page)
     }
     add_regression_rules(page, conclusion, advice, limitations);
     add_anova_rules(page, conclusion, advice, limitations);
-    if (page.facts.descriptive.has_value() && conclusion.bullets.empty()) {
+    if (page.method_name == "Display Descriptive Statistics" && !page.tables.empty()
+        && page.tables.front().rows.size() > 1 && conclusion.bullets.empty()) {
+        conclusion.bullets.push_back(
+            "各行分别报告有效观测数、缺失数和均值。请按变量和分组逐行比较，不能据此判定过程合格。");
+    } else if (page.facts.descriptive.has_value() && conclusion.bullets.empty()) {
         const auto& facts = *page.facts.descriptive;
         conclusion.bullets.push_back(
             "有效观测 N = " + std::to_string(facts.n)

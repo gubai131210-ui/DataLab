@@ -532,14 +532,29 @@ void attach_impl(OutputPage& page, const std::string& command_id)
         tr.evidence_type = "formula_reference";
         tr.primary_url = "https://en.wikipedia.org/wiki/Statistics";
         tr.result_symbol = "x̄";
-        const std::string xbar = first_nonempty({
-            page.facts.descriptive.has_value()
-                ? opt_fmt(page.facts.descriptive->mean) : std::string{},
-            table_value(page, "Mean", "均值", "Average")});
-        const std::string n_desc = first_nonempty({
-            page.facts.descriptive.has_value()
-                ? std::to_string(page.facts.descriptive->n) : std::string{},
-            table_value(page, "N", "n", "有效 N")});
+        std::string xbar;
+        std::string n_desc;
+        if (!page.tables.empty() && page.tables.front().rows.size() > 1) {
+            // Keep one explicitly named example, using the displayed precision.
+            const auto& table = page.tables.front();
+            const auto& row = table.rows.front();
+            if (row.size() < 4 || table.headers.size() < 4
+                || table.headers[1] != "N" || table.headers[3] != "Mean") {
+                return;
+            }
+            tr.title += "（示例组 " + row.front() + "）";
+            n_desc = row[1];
+            xbar = row[3];
+        } else {
+            xbar = first_nonempty({
+                page.facts.descriptive.has_value()
+                    ? opt_fmt(page.facts.descriptive->mean) : std::string{},
+                table_value(page, "Mean", "均值", "Average")});
+            n_desc = first_nonempty({
+                page.facts.descriptive.has_value()
+                    ? std::to_string(page.facts.descriptive->n) : std::string{},
+                table_value(page, "N", "n", "有效 N")});
+        }
         tr.bindings.push_back(bind("n", "样本量 N", n_desc, "input"));
         tr.bindings.push_back(bind("x̄", "均值", xbar, "result"));
         tr.result_value = xbar;

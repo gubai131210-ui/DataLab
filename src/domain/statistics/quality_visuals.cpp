@@ -1,6 +1,7 @@
 #include "domain/statistics/quality_visuals.h"
 
 #include "domain/quality_types.h"
+#include "domain/statistics/descriptive_statistics.h"
 
 #include <algorithm>
 #include <cmath>
@@ -11,46 +12,38 @@ namespace datalab::domain::statistics {
 
 BoxPlotSummary box_plot_summary(const std::vector<double>& observations)
 {
+    const auto statistics = DescriptiveStatistics::calculate(observations);
+    return statistics ? box_plot_summary(observations, *statistics) : BoxPlotSummary{};
+}
+
+BoxPlotSummary box_plot_summary(
+    const std::vector<double>& observations, const DescriptiveStatisticsResult& statistics)
+{
     BoxPlotSummary result;
-    if (observations.empty()) {
+    if (observations.empty() || statistics.count != observations.size()) {
         return result;
     }
-    std::vector<double> ordered = observations;
-    std::sort(ordered.begin(), ordered.end());
-    const auto percentile = [&ordered](double position) {
-        const double index = position * static_cast<double>(ordered.size() - 1);
-        const std::size_t lower = static_cast<std::size_t>(index);
-        const std::size_t upper = std::min(lower + 1, ordered.size() - 1);
-        const double fraction = index - static_cast<double>(lower);
-        return ordered[lower] + fraction * (ordered[upper] - ordered[lower]);
-    };
-    result.minimum = ordered.front();
-    result.first_quartile = percentile(0.25);
-    result.median = percentile(0.5);
-    result.third_quartile = percentile(0.75);
-    result.maximum = ordered.back();
-    result.count = ordered.size();
-    result.iqr = result.third_quartile - result.first_quartile;
+    result.minimum = statistics.minimum;
+    result.first_quartile = statistics.first_quartile;
+    result.median = statistics.median;
+    result.third_quartile = statistics.third_quartile;
+    result.maximum = statistics.maximum;
+    result.count = statistics.count;
+    result.iqr = statistics.interquartile_range;
     const double fence_low = result.first_quartile - 1.5 * result.iqr;
     const double fence_high = result.third_quartile + 1.5 * result.iqr;
-    result.whisker_low = result.minimum;
-    result.whisker_high = result.maximum;
-    bool found_low = false;
-    for (const double value : ordered) {
-        if (value < fence_low) {
-            result.outliers.push_back(value);
-            continue;
-        }
-        if (!found_low) {
-            result.whisker_low = value;
-            found_low = true;
-        }
-        if (value > fence_high) {
+    result.whisker_low = result.maximum;
+    result.whisker_high = result.minimum;
+    for (double value : observations) {
+        if (value < fence_low || value > fence_high) {
             result.outliers.push_back(value);
         } else {
-            result.whisker_high = value;
+            result.whisker_low = std::min(value, result.whisker_low);
+            result.whisker_high = std::max(value, result.whisker_high);
         }
     }
+    // Keep the historical output order without sorting every inlier.
+    std::sort(result.outliers.begin(), result.outliers.end());
     return result;
 }
 

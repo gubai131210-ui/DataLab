@@ -146,8 +146,11 @@ QString tooltip_text(const ChartModel& model, const Hit& hit)
         QString text = QStringLiteral("%1 × %2\n值: %3").arg(row_name, column_name, number(model.matrix_values[row][column]));
         if (row < model.matrix_counts.size() && column < model.matrix_counts[row].size())
             text += QStringLiteral("\n配对 N: %1").arg(static_cast<qulonglong>(model.matrix_counts[row][column]));
-        if (row < model.matrix_p_values.size() && column < model.matrix_p_values[row].size())
+        if (row != column && row < model.matrix_p_values.size()
+            && column < model.matrix_p_values[row].size()
+            && std::isfinite(model.matrix_p_values[row][column])) {
             text += QStringLiteral("\np: ") + number(model.matrix_p_values[row][column]);
+        }
         return rows_note(text);
     }
     if (hit.kind == HitKind::Slice && hit.index < model.category_values.size()) {

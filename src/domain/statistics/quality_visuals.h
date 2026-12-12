@@ -39,7 +39,12 @@ struct HistogramResult {
     std::vector<double> counts;
 };
 
+struct DescriptiveStatisticsResult;
+
 BoxPlotSummary box_plot_summary(const std::vector<double>& observations);
+// Reuse quartiles calculated from these same finite observations.
+BoxPlotSummary box_plot_summary(
+    const std::vector<double>& observations, const DescriptiveStatisticsResult& statistics);
 
 std::vector<ParetoItem> pareto(
     const std::vector<std::pair<std::string, std::size_t>>& counts);

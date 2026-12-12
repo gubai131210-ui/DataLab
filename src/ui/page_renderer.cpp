@@ -2,6 +2,7 @@
 #include "ui/row_visibility_clipboard.h"
 
 #include "ui/analysis_chart_widget.h"
+#include "ui/app_ui_tr.h"
 #include "ui/report_table_model.h"
 #include "ui/worksheet_sort_filter_proxy.h"
 #include "reporting/chart_adapter.h"
@@ -19,8 +20,13 @@
 #include <QHeaderView>
 #include <QIcon>
 #include <QItemSelectionModel>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QSaveFile>
 #include <QObject>
+#include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollArea>
@@ -41,52 +47,140 @@ namespace {
 
 enum class PageContent { complete, charts, tables, diagnostics, method };
 
-QString table_text(
-    const datalab::domain::StatisticTable& table,
-    QChar separator,
-    const QString& visibility_footnote = {})
+using datalab::ui::ui_tr;
+using datalab::ui::ReportTableModel;
+using datalab::ui::WorksheetSortFilterProxyModel;
+
+// Claim Copy before a containing workspace can route it to a chart shortcut.
+class ResultTableView final : public QTableView {
+public:
+    using QTableView::QTableView;
+
+protected:
+    bool event(QEvent* event) override
+    {
+        if ((event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)
+            && static_cast<QKeyEvent*>(event)->matches(QKeySequence::Copy)) {
+            if (auto* copy = findChild<QAction*>(QStringLiteral("copy_result_table"))) {
+                event->accept();
+                if (event->type() == QEvent::KeyPress) {
+                    copy->trigger();
+                }
+                return true;
+            }
+        }
+        return QTableView::event(event);
+    }
+};
+
+// Both clipboard and CSV use the same view order. Only clipboard narrows to selected rows.
+QString view_text(const ReportTableModel& model, const WorksheetSortFilterProxyModel& proxy,
+                  QChar separator, const QString& footnote, QModelIndexList selected = {})
 {
-    QStringList lines;
-    auto encode = [separator](const std::string& value) {
-        QString text = QString::fromStdString(value);
-        if (text.contains(separator) || text.contains('"') || text.contains('\n')) {
-            text.replace('"', QStringLiteral("\"\""));
-            text = QStringLiteral("\"") + text + QStringLiteral("\"");
-        }
-        return text;
-    };
-    QStringList headers;
-    for (const auto& header : table.headers) {
-        headers.push_back(encode(header));
-    }
-    lines.push_back(headers.join(separator));
-    for (const auto& row : table.rows) {
-        QStringList cells;
+    const auto& table = model.table();
+    QString text;
+    QTextStream stream(&text);
+    const auto append_cells = [&](const std::vector<std::string>& cells) {
         for (std::size_t column = 0; column < table.headers.size(); ++column) {
-            cells.push_back(encode(column < row.size() ? row[column] : std::string()));
+            if (column > 0) {
+                stream << separator;
+            }
+            if (column >= cells.size()) {
+                continue;
+            }
+            QString value = QString::fromStdString(cells[column]);
+            if (value.contains(separator) || value.contains('"')
+                || value.contains('\n') || value.contains('\r')) {
+                value.replace('"', QStringLiteral("\"\""));
+                stream << '"' << value << '"';
+            } else {
+                stream << value;
+            }
         }
-        lines.push_back(cells.join(separator));
+    };
+    append_cells(table.headers);
+    std::sort(selected.begin(), selected.end(), [](const QModelIndex& a, const QModelIndex& b) {
+        return a.row() < b.row();
+    });
+    const int count = selected.isEmpty() ? proxy.rowCount() : static_cast<int>(selected.size());
+    for (int row = 0; row < count; ++row) {
+        const QModelIndex view = selected.isEmpty() ? proxy.index(row, 0) : selected.at(row);
+        const QModelIndex source = proxy.mapToSource(view);
+        if (source.isValid()) {
+            stream << '\n';
+            append_cells(table.rows[static_cast<std::size_t>(source.row())]);
+        }
     }
-    if (!visibility_footnote.isEmpty()) {
-        return datalab::ui::append_clipboard_footnote_comments(
-            lines.join(QLatin1Char('\n')), visibility_footnote);
-    }
-    return lines.join(QLatin1Char('\n'));
+    stream.flush();
+    return footnote.isEmpty() ? text : datalab::ui::append_clipboard_footnote_comments(text, footnote);
 }
 
-datalab::domain::StatisticTable selected_table_rows(
-    const datalab::domain::StatisticTable& table,
-    const std::vector<int>& row_indexes)
+void add_table_filter(QVBoxLayout* layout, QTableView* grid, WorksheetSortFilterProxyModel* proxy)
 {
-    datalab::domain::StatisticTable selected;
-    selected.title = table.title;
-    selected.headers = table.headers;
-    for (const int row_index : row_indexes) {
-        if (row_index >= 0 && static_cast<std::size_t>(row_index) < table.rows.size()) {
-            selected.rows.push_back(table.rows[static_cast<std::size_t>(row_index)]);
+    auto* bar = new QHBoxLayout();
+    auto* search = new QLineEdit(grid->parentWidget());
+    search->setObjectName(QStringLiteral("result_table_filter"));
+    search->setClearButtonEnabled(true);
+    search->setAccessibleName(ui_tr("筛选当前结果表"));
+    search->setPlaceholderText(ui_tr("筛选当前表  Ctrl+F"));
+    search->setToolTip(ui_tr("按单元格内容筛选。回车进入表格，Esc 清空。仅影响此表的复制和 CSV 导出。"));
+    auto* count = new QLabel(grid->parentWidget());
+    count->setObjectName(QStringLiteral("result_table_count"));
+    const int total = proxy->rowCount();
+    const auto apply = [proxy, count, total](const QString& text) {
+        proxy->set_text_filter(text);
+        const int n = proxy->rowCount();
+        count->setText(n == 0 && total > 0 ? ui_tr("无匹配行")
+                                           : ui_tr("%1 / %2 行").arg(n).arg(total));
+    };
+    QObject::connect(search, &QLineEdit::textChanged, grid, apply);
+    apply(QString());
+    QObject::connect(search, &QLineEdit::returnPressed, grid, [grid] {
+        if (grid->model()->rowCount() > 0) {
+            grid->setFocus();
         }
-    }
-    return selected;
+    });
+    auto* clear = new QShortcut(QKeySequence(Qt::Key_Escape), search);
+    clear->setContext(Qt::WidgetShortcut);
+    QObject::connect(clear, &QShortcut::activated, search, &QLineEdit::clear);
+    bar->addWidget(search, 1);
+    bar->addWidget(count);
+    layout->addLayout(bar);
+}
+
+void add_table_actions(QTableView* grid, ReportTableModel* model,
+                       WorksheetSortFilterProxyModel* proxy, const QString& footnote)
+{
+    auto* copy = new QAction(QStringLiteral("复制表格（TSV）"), grid);
+    copy->setObjectName(QStringLiteral("copy_result_table"));
+    copy->setShortcut(QKeySequence::Copy);
+    copy->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    QObject::connect(copy, &QAction::triggered, grid, [grid, model, proxy, footnote] {
+        QApplication::clipboard()->setText(view_text(
+            *model, *proxy, QLatin1Char('\t'), footnote, grid->selectionModel()->selectedRows()));
+    });
+    grid->addAction(copy);
+    auto* export_table = new QAction(ui_tr("导出当前可见行（CSV）"), grid);
+    export_table->setObjectName(QStringLiteral("export_visible_table"));
+    QObject::connect(export_table, &QAction::triggered, grid, [grid, model, proxy, footnote] {
+        const QPointer<QTableView> guard(grid);
+        const QString path = QFileDialog::getSaveFileName(
+            grid, ui_tr("导出统计表"), QString::fromStdString(model->table().title) + QStringLiteral(".csv"),
+            ui_tr("CSV 文件 (*.csv)"));
+        if (path.isEmpty() || !guard) {
+            return;
+        }
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+            QMessageBox::warning(grid, ui_tr("导出统计表"), file.errorString());
+            return;
+        }
+        const QByteArray csv = view_text(*model, *proxy, QLatin1Char(','), footnote).toUtf8();
+        if (file.write(csv) != csv.size() || !file.commit()) {
+            QMessageBox::warning(grid, ui_tr("导出统计表"), file.errorString());
+        }
+    });
+    grid->addAction(export_table);
 }
 
 }  // namespace
@@ -109,6 +203,10 @@ static QWidget* build_page_content(
     auto* layout = new QVBoxLayout(container);
     layout->setContentsMargins(22, 18, 22, 24);
     layout->setSpacing(14);
+    if (options.interactive_charts && content == PageContent::tables) {
+        layout->setContentsMargins(4, 2, 4, 4);
+        layout->setSpacing(6);
+    }
 
     if (content == PageContent::complete) {
     auto* title_row = new QHBoxLayout();
@@ -201,9 +299,13 @@ static QWidget* build_page_content(
             continue;
         }
         const auto& table = page.tables[current_table];
-        auto* caption = new QLabel(QString::fromStdString(table.title), container);
-        caption->setStyleSheet(QStringLiteral("font-weight: 600; margin-top: 8px;"));
-        layout->addWidget(caption);
+        if (!options.interactive_charts || page.tables.size() == 1) {
+            auto* caption = new QLabel(QString::fromStdString(table.title), container);
+            caption->setTextFormat(Qt::PlainText);
+            caption->setWordWrap(true);
+            caption->setStyleSheet(QStringLiteral("font-weight: 600; margin-top: 4px;"));
+            layout->addWidget(caption);
+        }
         auto* model = new datalab::ui::ReportTableModel(container);
         model->set_table(table);
         auto* proxy = new datalab::ui::WorksheetSortFilterProxyModel(container);
@@ -213,48 +315,18 @@ static QWidget* build_page_content(
             sortable.insert(column);
         }
         proxy->set_sortable_columns(sortable);
-        auto* grid = new QTableView(container);
+        auto* grid = new ResultTableView(container);
         grid->setModel(proxy);
+        grid->horizontalHeader()->setSortIndicator(-1, Qt::AscendingOrder);
         grid->setSortingEnabled(true);
         grid->setEditTriggers(QAbstractItemView::NoEditTriggers);
         grid->setSelectionMode(QAbstractItemView::ContiguousSelection);
         grid->setSelectionBehavior(QAbstractItemView::SelectRows);
         grid->setContextMenuPolicy(Qt::ActionsContextMenu);
-        const auto copy_table_text = [grid, table, proxy, visibility_footnote]() {
-            std::vector<int> selected_rows;
-            if (grid->selectionModel() != nullptr) {
-                for (const QModelIndex& proxy_index : grid->selectionModel()->selectedRows()) {
-                    selected_rows.push_back(proxy->mapToSource(proxy_index).row());
-                }
-            }
-            const datalab::domain::StatisticTable payload =
-                selected_rows.empty() ? table : selected_table_rows(table, selected_rows);
-            QApplication::clipboard()->setText(
-                table_text(payload, QLatin1Char('\t'), visibility_footnote));
-        };
-        auto* copy_table = new QAction(QStringLiteral("复制表格（TSV）"), grid);
-        QObject::connect(copy_table, &QAction::triggered, grid, copy_table_text);
-        grid->addAction(copy_table);
-        auto* copy_shortcut = new QShortcut(QKeySequence::Copy, grid);
-        copy_shortcut->setContext(Qt::WidgetWithChildrenShortcut);
-        QObject::connect(copy_shortcut, &QShortcut::activated, grid, copy_table_text);
-        auto* export_table = new QAction(QStringLiteral("导出表格（CSV）"), grid);
-        QObject::connect(export_table, &QAction::triggered, grid, [table, grid, visibility_footnote] {
-            const QString path = QFileDialog::getSaveFileName(
-                grid, QStringLiteral("导出统计表"),
-                QString::fromStdString(table.title) + QStringLiteral(".csv"),
-                QStringLiteral("CSV 文件 (*.csv)"));
-            if (path.isEmpty()) {
-                return;
-            }
-            QFile file(path);
-            if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-                QTextStream stream(&file);
-                stream.setEncoding(QStringConverter::Utf8);
-                stream << table_text(table, QLatin1Char(','), visibility_footnote);
-            }
-        });
-        grid->addAction(export_table);
+        if (options.interactive_charts) {
+            add_table_filter(layout, grid, proxy);
+        }
+        add_table_actions(grid, model, proxy, visibility_footnote);
         grid->setWordWrap(true);
         grid->setShowGrid(false);
         grid->setMinimumHeight(42);
@@ -290,7 +362,6 @@ static QWidget* build_page_content(
                     callback(rows);
                 });
         }
-        grid->resizeColumnsToContents();
         if (options.interactive_charts) {
             grid->horizontalHeader()->setResizeContentsPrecision(100);
             grid->setWordWrap(false);
@@ -298,6 +369,12 @@ static QWidget* build_page_content(
         } else {
             grid->resizeRowsToContents();
             grid->setMinimumHeight(24 * static_cast<int>(table.rows.size() + 2));
+        }
+        grid->resizeColumnsToContents();
+        if (options.interactive_charts) {
+            grid->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+            grid->horizontalHeader()->setMaximumSectionSize(1600);
+            grid->horizontalHeader()->setSortIndicatorClearable(true);
         }
         layout->addWidget(grid);
     }
@@ -466,6 +543,22 @@ QWidget* build_page_widget(
             host_layout->setContentsMargins(0, 0, 0, 0);
             stack->addWidget(host);
         }
+        auto* find = new QShortcut(QKeySequence(QKeySequence::Find), sections);
+        find->setContext(Qt::WidgetWithChildrenShortcut);
+        QObject::connect(find, &QShortcut::activated, statistics, [sections, statistics, stack] {
+            if (sections->currentWidget() != statistics || !stack->currentWidget()) {
+                return;
+            }
+            auto* search = stack->currentWidget()->findChild<QLineEdit*>(
+                QStringLiteral("result_table_filter"));
+            if (search) {
+                search->setFocus();
+                search->selectAll();
+            }
+        });
+        selector->setVisible(page.tables.size() > 1);
+        selector->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        selector->setMinimumContentsLength(10);
         statistics->layout()->addWidget(selector);
         statistics->layout()->addWidget(stack);
         const auto show_table = [result, stack, options](int index) {

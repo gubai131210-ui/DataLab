@@ -7,6 +7,7 @@
 
 #include "domain/column_extract.h"
 #include "domain/graph_assembly.h"
+#include "domain/row_visibility.h"
 #include "domain/quality_diagnostics.h"
 #include "domain/statistics/control_charts.h"
 #include "domain/statistics/special_cause_rule_catalog.h"
@@ -1441,12 +1442,15 @@ void append_group_to_distribution_plots(
     GroupedDistributionPlots& plots,
     const std::string& label,
     const std::vector<double>& values,
-    const std::vector<std::size_t>& source_rows)
+    const std::vector<std::size_t>& source_rows,
+    const domain::statistics::DescriptiveStatisticsResult* statistics = nullptr)
 {
     if (values.empty()) {
         return;
     }
-    const auto summary = datalab::domain::statistics::box_plot_summary(values);
+    const auto summary = statistics
+        ? domain::statistics::box_plot_summary(values, *statistics)
+        : domain::statistics::box_plot_summary(values);
     const std::size_t group_index = plots.box.box_labels.size();
     plots.box.box_labels.push_back(label);
     plots.box.box_min.push_back(summary.whisker_low);
@@ -1679,43 +1683,70 @@ OutputPage AnalysisService::descriptive(
         ? std::vector<std::size_t>{configuration.selection.measurement_column}
         : configuration.variable_columns;
 
+    auto plots = make_grouped_distribution_plots("箱线图", "个体值图");
+    const auto append = [&](const std::string& label, const std::vector<double>& values,
+                            const std::vector<std::size_t>& sources, std::size_t missing) {
+        auto stats = domain::statistics::DescriptiveStatistics::calculate(
+            values, missing, values.size() + missing);
+        if (!stats) {
+            return;
+        }
+        stats->group_label = label;
+        append_group_to_distribution_plots(plots, label, values, sources, &*stats);
+        rows.push_back(std::move(*stats));
+    };
+
+    // One worksheet order for the table, box plot and linked individual values.
+    // Calculate group membership once even when several measurements are selected.
+    std::vector<std::string> labels;
+    std::vector<std::size_t> membership;
+    std::vector<std::size_t> group_sizes;
+    if (configuration.by_column) {
+        const std::size_t by = *configuration.by_column;
+        const std::string blank;
+        const auto excluded = domain::to_row_set(configuration.excluded_rows);
+        std::map<std::string, std::size_t> positions;
+        membership.resize(table.rows.size());
+        for (std::size_t row = 0; row < table.rows.size(); ++row) {
+            if (domain::is_row_excluded(row, excluded)) {
+                continue;
+            }
+            const auto& cells = table.rows[row];
+            const std::string& label = by < cells.size() ? cells[by] : blank;
+            const auto [position, added] = positions.try_emplace(label, labels.size());
+            if (added) {
+                labels.push_back(label);
+                group_sizes.push_back(0);
+            }
+            membership[row] = position->second;
+            ++group_sizes[position->second];
+        }
+    }
+
+    std::size_t total_skipped = 0;
     for (const std::size_t column : columns) {
-        const ExtractedNumericColumn extracted =
-            extract_numeric_column(table, column, configuration.excluded_rows);
-        if (configuration.by_column.has_value()) {
-            const std::vector<std::string> groups = extract_text_column(table, *configuration.by_column);
-            std::map<std::string, std::vector<double>> grouped;
-            std::map<std::string, std::size_t> missing;
-            for (std::size_t index = 0; index < extracted.values.size(); ++index) {
-                const std::size_t row = extracted.source_rows[index];
-                const std::string label = row < groups.size() ? groups[row] : "*";
-                grouped[label].push_back(extracted.values[index]);
-            }
-            for (std::size_t row = 0; row < table.rows.size(); ++row) {
-                if (std::find(configuration.excluded_rows.begin(), configuration.excluded_rows.end(), row)
-                    != configuration.excluded_rows.end()) {
-                    continue;
-                }
-                if (column >= table.rows[row].size() || is_missing_cell(table.rows[row][column])) {
-                    const std::string label = row < groups.size() ? groups[row] : "*";
-                    ++missing[label];
-                }
-            }
-            for (auto& [label, values] : grouped) {
-                auto stats = datalab::domain::statistics::DescriptiveStatistics::calculate(
-                    values, missing[label], values.size() + missing[label]);
-                if (stats.has_value()) {
-                    stats->group_label = extracted.name + " / " + label;
-                    rows.push_back(*stats);
-                }
-            }
-        } else {
-            auto stats = datalab::domain::statistics::DescriptiveStatistics::calculate(
-                extracted.values, extracted.missing_count, extracted.total_count);
-            if (stats.has_value()) {
-                stats->group_label = extracted.name;
-                rows.push_back(*stats);
-            }
+        const auto extracted = extract_numeric_column(table, column, configuration.excluded_rows);
+        const std::size_t skipped = extracted.missing_count + extracted.invalid_count;
+        total_skipped += skipped;
+        if (!configuration.by_column) {
+            append(extracted.name, extracted.values, extracted.source_rows, skipped);
+            continue;
+        }
+        struct Group {
+            std::vector<double> values;
+            std::vector<std::size_t> sources;
+        };
+        std::vector<Group> grouped(labels.size());
+        for (std::size_t i = 0; i < extracted.values.size(); ++i) {
+            const std::size_t row = extracted.source_rows[i];
+            Group& group = grouped[membership[row]];
+            group.values.push_back(extracted.values[i]);
+            group.sources.push_back(row);
+        }
+        for (std::size_t i = 0; i < grouped.size(); ++i) {
+            const Group& group = grouped[i];
+            append(extracted.name + " / " + labels[i], group.values, group.sources,
+                   group_sizes[i] - group.values.size());
         }
     }
     if (rows.empty()) {
@@ -1723,103 +1754,21 @@ OutputPage AnalysisService::descriptive(
     }
     page.tables.push_back(descriptive_table(rows));
     page.parameter_summary = "变量数 = " + std::to_string(columns.size());
-    domain::DescriptiveFacts facts;
-    facts.n = rows.front().count;
-    facts.missing_count = rows.front().missing_count;
-    facts.mean = rows.front().mean;
-    facts.standard_deviation = rows.front().sample_standard_deviation;
-    page.facts.descriptive = facts;
-
-    PlotSpec box;
-    box.kind = PlotKind::boxplot;
-    box.title = "箱线图";
-    box.x_axis_title = "分组";
-    box.y_axis_title = "观测";
-    PlotSeries outliers;
-    outliers.role = PlotSeriesRole::generic;
-    outliers.label = "异常点";
-    outliers.style.color = "#c62828";
-    outliers.style.point_style = PlotPointStyle::circle;
-    outliers.show_points = true;
-    PlotSpec individuals;
-    individuals.kind = PlotKind::scatter;
-    individuals.title = "个体值图";
-    individuals.x_axis_title = "分组";
-    individuals.y_axis_title = "观测";
-    std::size_t total_missing = 0;
-
-    const auto append_visuals = [&](const std::string& label,
-                                    const std::vector<double>& values,
-                                    const std::vector<std::size_t>& source_rows) {
-        if (values.empty()) {
-            return;
-        }
-        const auto summary = datalab::domain::statistics::box_plot_summary(values);
-        const std::size_t group_index = box.box_labels.size();
-        box.box_labels.push_back(label);
-        box.box_min.push_back(summary.whisker_low);
-        box.box_q1.push_back(summary.first_quartile);
-        box.box_median.push_back(summary.median);
-        box.box_q3.push_back(summary.third_quartile);
-        box.box_max.push_back(summary.whisker_high);
-        for (const double outlier : summary.outliers) {
-            outliers.x_values.push_back(static_cast<double>(group_index));
-            outliers.values.push_back(outlier);
-        }
-        for (std::size_t index = 0; index < values.size(); ++index) {
-            individuals.x_values.push_back(static_cast<double>(group_index));
-            individuals.values.push_back(values[index]);
-            if (index < source_rows.size()) {
-                individuals.source_rows.push_back(source_rows[index]);
-            }
-            individuals.point_groups.push_back(label);
-        }
-    };
-
-    for (const std::size_t column : columns) {
-        const ExtractedNumericColumn extracted =
-            extract_numeric_column(table, column, configuration.excluded_rows);
-        total_missing += extracted.missing_count;
-        if (configuration.by_column.has_value()) {
-            const std::vector<std::string> groups = extract_text_column(table, *configuration.by_column);
-            std::vector<std::string> order;
-            std::vector<std::vector<double>> grouped;
-            std::vector<std::vector<std::size_t>> grouped_rows;
-            for (std::size_t index = 0; index < extracted.values.size(); ++index) {
-                const std::size_t row = extracted.source_rows[index];
-                const std::string group = row < groups.size() ? groups[row] : "*";
-                const std::size_t group_index = datalab::domain::stable_group_index(order, group);
-                if (group_index >= grouped.size()) {
-                    grouped.emplace_back();
-                    grouped_rows.emplace_back();
-                }
-                grouped[group_index].push_back(extracted.values[index]);
-                grouped_rows[group_index].push_back(row);
-            }
-            for (std::size_t group = 0; group < order.size(); ++group) {
-                append_visuals(extracted.name + " / " + order[group],
-                               grouped[group], grouped_rows[group]);
-            }
-        } else {
-            append_visuals(extracted.name, extracted.values, extracted.source_rows);
-        }
+    // A page-wide mean is meaningful only for a single result row.
+    if (rows.size() == 1) {
+        const auto& row = rows.front();
+        page.facts.descriptive = domain::DescriptiveFacts{
+            row.count, row.missing_count, row.mean, row.sample_standard_deviation};
     }
-    if (total_missing > 0) {
+
+    if (total_skipped > 0) {
         page.diagnostics.push_back({
             DiagnosticMessage::Severity::warning,
             "missing_values",
-            "描述统计跳过 " + std::to_string(total_missing)
+            "描述统计跳过 " + std::to_string(total_skipped)
                 + " 个缺失或非法单元格（含 *）。"});
     }
-    if (!outliers.values.empty()) {
-        box.series.push_back(std::move(outliers));
-    }
-    if (!box.box_labels.empty()) {
-        page.plots.push_back(std::move(box));
-    }
-    if (!individuals.values.empty()) {
-        page.plots.push_back(std::move(individuals));
-    }
+    push_distribution_plots(page, plots);
     return finalize_page(std::move(page));
 }
 
@@ -2119,21 +2068,10 @@ OutputPage AnalysisService::correlation(
     if (configuration.variable_columns.size() < 2) {
         return error_page("相关分析", "Correlation", "请选择至少两列数值变量。");
     }
-    std::vector<ExtractedNumericColumn> extracted_columns;
-    extracted_columns.reserve(configuration.variable_columns.size());
-    std::vector<std::string> names;
-    for (const std::size_t column : configuration.variable_columns) {
-        extracted_columns.push_back(
-            extract_numeric_column(table, column, configuration.excluded_rows));
-        names.push_back(extracted_columns.back().name);
-    }
-    const auto aligned = align_complete_rows_with_source(extracted_columns);
-    std::vector<std::vector<double>> columns(extracted_columns.size());
-    for (const auto& row : aligned.values) {
-        for (std::size_t column = 0; column < row.size(); ++column) {
-            columns[column].push_back(row[column]);
-        }
-    }
+    auto aligned = domain::assemble_numeric_matrix(
+        table, configuration.variable_columns, {}, configuration.excluded_rows);
+    const auto& names = aligned.names;
+    const auto& columns = aligned.columns;
     const bool spearman = configuration.inference.correlation_method == "spearman";
     const bool compute_partial = configuration.inference.compute_partial_correlation;
     const auto result = datalab::domain::statistics::correlation_matrix(
@@ -2153,10 +2091,7 @@ OutputPage AnalysisService::correlation(
         + "    N = " + std::to_string(aligned.source_rows.size())
         + (compute_partial ? "    偏相关 = 是" : "");
     page.diagnostics = result.diagnostics;
-    const std::size_t eligible = table.rows.size() >= configuration.excluded_rows.size()
-        ? table.rows.size() - configuration.excluded_rows.size() : table.rows.size();
-    const std::size_t skipped = eligible > aligned.source_rows.size()
-        ? eligible - aligned.source_rows.size() : 0;
+    const std::size_t skipped = aligned.skipped_count;
     if (skipped > 0) {
         page.diagnostics.push_back({
             DiagnosticMessage::Severity::warning,
@@ -2222,34 +2157,33 @@ OutputPage AnalysisService::correlation(
             format_number(pair.coefficient),
             pair.p_value.has_value() ? format_number(*pair.p_value) : "*",
             interval});
-        append_diagnostics(page.diagnostics, pair.diagnostics, "相关分析：");
     }
     page.tables.push_back(pair_table);
-    if (columns.size() >= 2 && !aligned.source_rows.empty()) {
+    if (!aligned.source_rows.empty()) {
         PlotSpec matrix;
         matrix.kind = PlotKind::matrix;
         matrix.title = "矩阵散点图";
         matrix.x_axis_title = "变量";
         matrix.y_axis_title = "变量";
         matrix.matrix_labels = names;
-        matrix.matrix_values = columns;
+        matrix.matrix_values = std::move(aligned.columns);
         matrix.source_rows = aligned.source_rows;
         page.plots.push_back(std::move(matrix));
-    }
-    if (columns.size() == 2 && columns[0].size() == columns[1].size()) {
-        PlotSpec plot;
-        plot.kind = PlotKind::scatter;
-        plot.title = names[0] + " 与 " + names[1] + " 的散点图";
-        plot.x_axis_title = names[0];
-        plot.y_axis_title = names[1];
-        plot.x_values = columns[0];
-        plot.values = columns[1];
-        plot.source_rows = aligned.source_rows;
-        page.plots.push_back(plot);
+        if (names.size() == 2) {
+            PlotSpec plot;
+            plot.kind = PlotKind::scatter;
+            plot.title = names[0] + " 与 " + names[1] + " 的散点图";
+            plot.x_axis_title = names[0];
+            plot.y_axis_title = names[1];
+            plot.x_values = page.plots.front().matrix_values[0];
+            plot.values = page.plots.front().matrix_values[1];
+            plot.source_rows = aligned.source_rows;
+            page.plots.push_back(std::move(plot));
+        }
     }
     domain::CorrelationFacts facts;
     facts.method = spearman ? "spearman" : "pearson";
-    facts.variable_count = columns.size();
+    facts.variable_count = names.size();
     facts.n = aligned.source_rows.size();
     facts.missing_skipped = skipped;
     facts.assumption_status = "not_verified";
@@ -14333,57 +14267,32 @@ OutputPage AnalysisService::correlogram(
         return error_page("Correlogram", "Correlogram",
                           "至少需要两个数值变量。");
     }
-    std::vector<std::vector<double>> column_data(columns.size());
+    const auto aligned = domain::assemble_numeric_matrix(
+        table, columns, {}, configuration.excluded_rows);
     std::vector<std::string> labels;
-    for (std::size_t index = 0; index < columns.size(); ++index) {
-        labels.push_back(column_label(table, columns[index]));
-        const auto extracted = extract_numeric_column(
-            table, columns[index], configuration.excluded_rows);
-        column_data[index] = extracted.values;
-    }
-    // Align complete-case across columns by source rows of first column path:
-    // rebuild using row-wise complete-case.
-    column_data.assign(columns.size(), {});
-    for (std::size_t row = 0; row < table.rows.size(); ++row) {
-        if (std::find(configuration.excluded_rows.cbegin(),
-                      configuration.excluded_rows.cend(), row)
-            != configuration.excluded_rows.cend()) {
-            continue;
-        }
-        std::vector<double> values;
-        bool valid = true;
-        for (const std::size_t column : columns) {
-            if (column >= table.rows[row].size()) {
-                valid = false;
-                break;
-            }
-            const auto parsed = parse_numeric_cell(table.rows[row][column]);
-            if (!parsed.has_value()) {
-                valid = false;
-                break;
-            }
-            values.push_back(*parsed);
-        }
-        if (!valid) {
-            continue;
-        }
-        for (std::size_t index = 0; index < values.size(); ++index) {
-            column_data[index].push_back(values[index]);
-        }
+    for (std::size_t column : columns) {
+        labels.push_back(column_label(table, column));
     }
     const auto method = configuration.correlogram.method == "spearman"
         ? datalab::domain::statistics::CorrelationMethod::spearman
         : datalab::domain::statistics::CorrelationMethod::pearson;
     const auto result = datalab::domain::statistics::correlation_matrix(
-        column_data, method, configuration.inference.confidence_level);
+        aligned.columns, method, configuration.inference.confidence_level);
     OutputPage page;
     page.id = new_id("correlogram");
     page.title = "Correlogram（相关热图）";
     page.method_name = "Correlogram";
     page.configuration = configuration;
     page.parameter_summary = "变量数 = " + std::to_string(columns.size())
-        + "    方法 = " + configuration.correlogram.method;
+        + "    方法 = " + configuration.correlogram.method
+        + "    N = " + std::to_string(aligned.source_rows.size());
     page.diagnostics = result.diagnostics;
+    if (aligned.skipped_count > 0) {
+        page.diagnostics.push_back({
+            DiagnosticMessage::Severity::warning, "missing_values",
+            "相关分析 complete-case 跳过 " + std::to_string(aligned.skipped_count)
+                + " 个含缺失或非法单元格的行。"});
+    }
     StatisticTable matrix;
     matrix.title = "相关矩阵";
     matrix.headers = {"Variable"};
@@ -14406,6 +14315,8 @@ OutputPage AnalysisService::correlogram(
     plot.categories = labels;
     plot.matrix_labels = labels;
     plot.matrix_values = result.coefficients;
+    plot.matrix_counts = result.counts;
+    plot.matrix_p_values = result.p_value_matrix();
     plot.color_min = -1.0;
     plot.color_max = 1.0;
     page.plots.push_back(std::move(plot));

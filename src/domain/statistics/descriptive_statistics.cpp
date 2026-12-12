@@ -1,7 +1,10 @@
 #include "domain/statistics/descriptive_statistics.h"
 
+#include "domain/statistics/centered_scale.h"
+
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace datalab::domain::statistics {
 
@@ -20,12 +23,6 @@ std::optional<DescriptiveStatisticsResult> DescriptiveStatistics::calculate(
         return std::nullopt;
     }
 
-    for (const double observation : observations) {
-        if (!std::isfinite(observation)) {
-            return std::nullopt;
-        }
-    }
-
     DescriptiveStatisticsResult result;
     result.count = observations.size();
     result.missing_count = missing_count;
@@ -33,24 +30,40 @@ std::optional<DescriptiveStatisticsResult> DescriptiveStatistics::calculate(
     result.minimum = observations.front();
     result.maximum = observations.front();
 
-    long double sum = 0.0L;
-    for (const double observation : observations) {
-        sum += observation;
+    for (double observation : observations) {
+        if (!std::isfinite(observation)) {
+            return std::nullopt;
+        }
         result.minimum = std::min(result.minimum, observation);
         result.maximum = std::max(result.maximum, observation);
     }
 
-    result.mean = static_cast<double>(sum / observations.size());
-    result.sum = static_cast<double>(sum);
-    std::vector<double> ordered = observations;
-    std::sort(ordered.begin(), ordered.end());
-    const auto percentile = [&ordered](double position) {
-        const double index = position * static_cast<double>(ordered.size() - 1);
-        const std::size_t lower_index = static_cast<std::size_t>(index);
-        const std::size_t upper_index = std::min(lower_index + 1, ordered.size() - 1);
-        const double fraction = index - static_cast<double>(lower_index);
-        return ordered[lower_index]
-            + fraction * (ordered[upper_index] - ordered[lower_index]);
+    const detail::CenteredScale center(observations, result.minimum, result.maximum);
+    result.mean = center.mean();
+    result.sum = center.sum();
+    // Three order statistics need only partial selection. Work on a copy so
+    // plotting and source-row mapping still see the original measurement order.
+    std::vector<double> scratch = observations;
+    const auto percentile = [&](double position) {
+        const double rank = position * (scratch.size() - 1.0);
+        if (rank <= 0.0) {
+            return result.minimum;
+        }
+        if (rank >= static_cast<double>(scratch.size() - 1)) {
+            return result.maximum;
+        }
+        const auto lower_position = scratch.begin() + static_cast<std::ptrdiff_t>(rank);
+        std::nth_element(scratch.begin(), lower_position, scratch.end());
+        const double lower = *lower_position;
+        const double fraction = rank - std::floor(rank);
+        if (fraction == 0.0) {
+            return lower;
+        }
+        const double upper = *std::min_element(lower_position + 1, scratch.end());
+        if (lower < 0.0 && upper > 0.0) {
+            return (1.0 - fraction) * lower + fraction * upper;
+        }
+        return lower + fraction * (upper - lower);
     };
     result.median = percentile(0.5);
     result.first_quartile = percentile(0.25);
@@ -58,55 +71,40 @@ std::optional<DescriptiveStatisticsResult> DescriptiveStatistics::calculate(
     result.interquartile_range = result.third_quartile - result.first_quartile;
     result.range = result.maximum - result.minimum;
 
-    long double squared_deviations = 0.0L;
-    for (const double observation : observations) {
-        const long double deviation =
-            static_cast<long double>(observation) - result.mean;
-        squared_deviations += deviation * deviation;
+    detail::CompensatedSum squares;
+    detail::CompensatedSum cubes;
+    detail::CompensatedSum fourth_powers;
+    for (double observation : observations) {
+        const long double delta = center.deviation(observation);
+        const long double square = delta * delta;
+        squares.add(square);
+        cubes.add(square * delta);
+        fourth_powers.add(square * square);
     }
 
-    const long double population_variance =
-        squared_deviations / observations.size();
-    result.population_standard_deviation =
-        std::sqrt(static_cast<double>(population_variance));
-    result.variance = observations.size() >= 2
-        ? static_cast<double>(squared_deviations / (observations.size() - 1))
-        : 0.0;
-    if (observations.size() >= 3 && population_variance > 0.0L) {
-        long double third_moment = 0.0L;
-        for (const double observation : observations) {
-            const long double deviation =
-                static_cast<long double>(observation) - result.mean;
-            third_moment += deviation * deviation * deviation;
-        }
-        const long double n = static_cast<long double>(observations.size());
-        const long double m3 = third_moment / n;
-        const long double m2 = population_variance;
-        result.skewness = static_cast<double>(
-            std::sqrt(n * (n - 1.0L)) / (n - 2.0L) * m3 / std::pow(m2, 1.5L));
+    const long double n = static_cast<long double>(observations.size());
+    const long double m2 = squares.value() / n;
+    result.population_standard_deviation = center.restore(std::sqrt(m2));
+    if (observations.size() >= 2) {
+        const long double sample_variance = squares.value() / (n - 1.0L);
+        result.variance = detail::restore_moment(sample_variance, 2 * center.exponent());
+        result.sample_standard_deviation = center.restore(std::sqrt(sample_variance));
+        result.standard_error_of_mean = center.restore(std::sqrt(sample_variance / n));
+    } else {
+        // A single reading has no sample variance.
+        result.variance = std::numeric_limits<double>::quiet_NaN();
     }
-    if (observations.size() >= 4 && population_variance > 0.0L) {
-        long double fourth_moment = 0.0L;
-        for (const double observation : observations) {
-            const long double deviation =
-                static_cast<long double>(observation) - result.mean;
-            fourth_moment += deviation * deviation * deviation * deviation;
-        }
-        const long double n = static_cast<long double>(observations.size());
-        const long double m4 = fourth_moment / n;
-        const long double m2 = population_variance;
+    // Scale cancels in standardized moments. Never materialize x^4 in original units.
+    if (observations.size() >= 3 && m2 > 0.0L) {
+        const long double m3 = cubes.value() / n;
+        result.skewness = static_cast<double>(
+            std::sqrt(n * (n - 1.0L)) / (n - 2.0L) * m3 / (m2 * std::sqrt(m2)));
+    }
+    if (observations.size() >= 4 && m2 > 0.0L) {
+        const long double m4 = fourth_powers.value() / n;
         result.excess_kurtosis = static_cast<double>(
             ((n - 1.0L) / ((n - 2.0L) * (n - 3.0L)))
                 * ((n + 1.0L) * (m4 / (m2 * m2) - 3.0L) + 6.0L));
-    }
-
-    if (observations.size() >= 2) {
-        const long double sample_variance =
-            squared_deviations / (observations.size() - 1);
-        result.sample_standard_deviation =
-            std::sqrt(static_cast<double>(sample_variance));
-        result.standard_error_of_mean =
-            *result.sample_standard_deviation / std::sqrt(static_cast<double>(observations.size()));
     }
 
     return result;

@@ -91,6 +91,11 @@ private slots:
     void calculatesCorrelation();
     void calculatesTTests();
     void calculatesOneWayAnova();
+    void descriptiveGroupsStayAlignedWithPlots();
+    void correlationsPreserveScaleAndSignificance();
+    void correlationsDistinguishMissingFromZero();
+    void correlationsAlignWorksheetAndHeatmap();
+    void partialCorrelationRequiresNonconstantCompleteCases();
     void buildsInferenceOutput();
     void buildsDescriptiveBoxAndIndividualPlots();
     void buildsNormalityOutputContract();
@@ -574,6 +579,162 @@ void QualityStatisticsTest::calculatesOneWayAnova()
     QCOMPARE(result.total_count, std::size_t{9});
     QCOMPARE(result.total_degrees_of_freedom, std::size_t{8});
     QVERIFY(result.f_statistic > 0.0);
+}
+
+void QualityStatisticsTest::descriptiveGroupsStayAlignedWithPlots()
+{
+    datalab::domain::DataTable table;
+    table.columns = {"X", "Line", "Y"};
+    table.rows = {{"9", "C", "77"}, {"4", "B", "?"}, {"1", "A", "10"},
+                  {"bad", "B", "20"}, {"2", "B", "30"}, {"*", "A", "40"}};
+    datalab::domain::AnalysisConfiguration config;
+    config.variable_columns = {0, 2};
+    config.by_column = 1;
+    config.excluded_rows = {0, 0, 999};
+    auto page = datalab::application::AnalysisService::descriptive(table, config);
+    QVERIFY(!page.tables.empty());
+    QVERIFY(!page.facts.descriptive);
+    QVERIFY(!page.computation_traces.empty());
+    QVERIFY(page.computation_traces.front().title.find("X / B") != std::string::npos);
+    datalab::application::InterpretationService::enrich(page);
+    const auto conclusion = std::find_if(page.interpretation.begin(), page.interpretation.end(),
+        [](const auto& section) { return section.heading == "统计结论"; });
+    QVERIFY(conclusion != page.interpretation.end());
+    QVERIFY(!conclusion->bullets.empty());
+    QVERIFY(conclusion->bullets.front().find("逐行比较") != std::string::npos);
+    const auto& rows = page.tables.front().rows;
+    QCOMPARE(rows.size(), std::size_t(4));
+    QCOMPARE(rows.at(0).at(0), std::string("X / B"));
+    QCOMPARE(rows.at(0).at(1), std::string("2"));
+    QCOMPARE(rows.at(0).at(2), std::string("1"));
+    QCOMPARE(rows.at(1).at(2), std::string("1"));
+    QCOMPARE(rows.at(2).at(2), std::string("1"));
+    QCOMPARE(page.plots.size(), std::size_t(2));
+    const auto& boxes = page.plots.front();
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        QCOMPARE(boxes.box_labels.at(i), rows.at(i).at(0));
+        QCOMPARE(boxes.box_median.at(i), std::stod(rows.at(i).at(9)));
+    }
+    QCOMPARE(page.plots.back().source_rows, std::vector<std::size_t>({1, 4, 2, 3, 4, 2, 5}));
+}
+
+void QualityStatisticsTest::correlationsPreserveScaleAndSignificance()
+{
+    using namespace datalab::domain::statistics;
+    const double base = std::ldexp(1.0, 53);
+    const auto shifted = correlation_matrix({{base, base + 2, base + 4, base + 6}, {-3, 1, -1, 3}});
+    // Centered sums 20, 20 and 16. For n=4, the two-sided null p is 1 - |r|.
+    QCOMPARE(shifted.coefficients[0][1], 0.8);
+    QCOMPARE(shifted.covariances[0][1], 16.0 / 3.0);
+    QCOMPARE(shifted.p_value_matrix()[0][1], 0.2);
+    QVERIFY(std::isnan(shifted.p_value_matrix()[1][1]));
+    for (const double scale : {1.0e-200, 1.0e200}) {
+        const auto result = correlation_matrix({
+            {-3 * scale, -scale, scale, 3 * scale}, {-3 * scale, scale, -scale, 3 * scale}});
+        QCOMPARE(result.coefficients[1][0], 0.8);
+        QCOMPARE(result.p_value_matrix()[0][1], 0.2);
+        QVERIFY(std::isnan(result.covariances[0][1]));
+    }
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    // Normalizing the first column alone can round the last two values to zero.
+    const auto mixed = correlation_matrix(
+        {{1e200, -1e200, 1e-200, -1e-200}, {0, 0, 1e200, -1e200}});
+    QCOMPARE(mixed.covariances[0][1], 2.0 / 3.0);
+    QVERIFY(std::isnan(mixed.coefficients[0][1]));
+    QVERIFY(std::isnan(mixed.p_value_matrix()[0][1]));
+    QVERIFY(std::any_of(mixed.diagnostics.begin(), mixed.diagnostics.end(),
+                        [](const auto& d) { return d.code == "correlation_out_of_range"; }));
+    // Centering only the two small readings would halve this covariance.
+    const auto asymmetric = correlation_matrix(
+        {{1e200, -1e200, 1e-200, 1e-200}, {1e200, 1e200, -1e200, -1e200}});
+    QCOMPARE(asymmetric.covariances[0][1], -2.0 / 3.0);
+    const auto rounded_mean = correlation_matrix({{1e20, -1e20, 1, 1}, {1, 1, -1, -1}});
+    QCOMPARE(rounded_mean.covariances[0][1], -2.0 / 3.0);
+    // Both tiny means must be subtracted even when the raw dot product is zero.
+    const auto disjoint = correlation_matrix(
+        {{1e200, -1e200, 1e-100, 0, 0, 0}, {0, 0, 0, 1e200, -1e200, 1e-100}});
+    QCOMPARE(disjoint.covariances[0][1] / 1e-200, -1.0 / 30.0);
+    const auto ranks = correlation_matrix(
+        {{1, 1, 2, 3, 4}, {4, 4, nan, 2, 1}}, CorrelationMethod::spearman);
+    QCOMPARE(ranks.counts[0][1], std::size_t(4));
+    QCOMPARE(ranks.coefficients[0][1], -1.0);
+    QCOMPARE(ranks.covariances[0][1], -1.5);
+    QCOMPARE(ranks.p_value_matrix()[0][1], 0.0);
+
+    // Published rounded example in Minitab "Methods and formulas for Correlation".
+    const auto example = correlation_matrix(
+        {{45, 78, 24, 51, 13, 13}, {23, 25, 25, 25, 34, 30}}, CorrelationMethod::spearman);
+    QVERIFY(std::abs(example.coefficients[0][1] + 0.678) < 0.0005);
+    QVERIFY(std::abs(example.p_value_matrix()[0][1] - 0.139) < 0.0005);
+}
+
+void QualityStatisticsTest::correlationsDistinguishMissingFromZero()
+{
+    using namespace datalab::domain::statistics;
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const auto result = correlation_matrix({{1, 2, 3, 4}, {1, -1, -1, 1}, {7, 7, 7, 7}, {1, nan}});
+    QCOMPARE(result.coefficients[0][1], 0.0);
+    QCOMPARE(result.p_value_matrix()[0][1], 1.0);
+    QVERIFY(std::isnan(result.coefficients[0][2]));
+    QVERIFY(std::isnan(result.p_value_matrix()[0][2]));
+    QCOMPARE(result.covariances[0][2], 0.0);
+    QCOMPARE(result.counts[0][3], std::size_t(1));
+    QVERIFY(std::isnan(result.covariances[0][3]));
+    QVERIFY(std::isnan(result.coefficients[0][3]));
+    const auto two = correlation_matrix({{1, 2}, {2, 4}});
+    QCOMPARE(two.covariances[0][1], 1.0);
+    QVERIFY(std::isnan(two.coefficients[0][1]));
+    const auto invalid = correlation_matrix({{1, 2, 3, 4}, {1, 2, 4, 3}}, CorrelationMethod::pearson, nan);
+    QVERIFY(!invalid.diagnostics.empty());
+    QCOMPARE(invalid.diagnostics.front().code, std::string("invalid_confidence_level"));
+    for (const auto& pair : invalid.pairs) {
+        QVERIFY(!pair.confidence_lower && !pair.confidence_upper);
+    }
+}
+
+void QualityStatisticsTest::correlationsAlignWorksheetAndHeatmap()
+{
+    datalab::domain::DataTable table;
+    table.columns = {"X", "Y", "Constant"};
+    table.rows = {{"1", " 2 ", "7"}, {"2", "*", "7"}, {"3", "6", "7"},
+                  {"4", "8", "7"}, {"5", "10", "7"}, {"6", "12", "7"}, {"7"}};
+    datalab::domain::AnalysisConfiguration config;
+    config.variable_columns = {0, 1, 2};
+    config.excluded_rows = {2, 2, 1000};
+    const auto page = datalab::application::AnalysisService::correlation(table, config);
+    QVERIFY(page.facts.correlation);
+    QCOMPARE(page.facts.correlation->n, std::size_t(4));
+    QCOMPARE(page.facts.correlation->missing_skipped, std::size_t(2));
+    QVERIFY(!page.plots.empty());
+    QCOMPARE(page.plots.front().source_rows, std::vector<std::size_t>({0, 3, 4, 5}));
+    QVERIFY(!page.tables.empty());
+    QCOMPARE(page.tables.front().rows.at(0).at(3), std::string("*"));
+    const auto heatmap = datalab::application::AnalysisService::correlogram(table, config);
+    QCOMPARE(heatmap.plots.size(), std::size_t(1));
+    const auto& plot = heatmap.plots.front();
+    QCOMPARE(plot.matrix_counts.at(0).at(1), std::size_t(4));
+    QCOMPARE(plot.matrix_values.at(0).at(1), 1.0);
+    QVERIFY(std::isnan(plot.matrix_values.at(0).at(2)));
+    QVERIFY(std::isnan(plot.matrix_p_values.at(0).at(2)));
+}
+
+void QualityStatisticsTest::partialCorrelationRequiresNonconstantCompleteCases()
+{
+    using namespace datalab::domain::statistics;
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const auto result = correlation_matrix(
+        {{1, 2, 3, 4, 5, nan}, {3, 2, 5, 1, 4, 0}, {7, 7, 7, 7, 7, 1}},
+        CorrelationMethod::pearson, 0.95, true);
+    QVERIFY(!result.partial_available);
+    QVERIFY(result.partial_coefficients.empty());
+    QVERIFY(std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
+                        [](const auto& d) { return d.code == "partial_singular"; }));
+    // Three mutually orthogonal contrast columns, with unequal units.
+    const auto valid = correlation_matrix(
+        {{1e200, -1e200, 1e200, -1e200, 0}, {1, 1, -1, -1, 0}, {1, -1, -1, 1, 0}},
+        CorrelationMethod::pearson, 0.95, true);
+    QVERIFY(valid.partial_available);
+    QCOMPARE(valid.partial_coefficients.at(0).at(1), 0.0);
 }
 
 void QualityStatisticsTest::buildsInferenceOutput()

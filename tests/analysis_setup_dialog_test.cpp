@@ -5,6 +5,9 @@
 #include <QDoubleSpinBox>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QSplitter>
+#include <QToolButton>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTest>
@@ -17,6 +20,9 @@ private slots:
     void invalidSubmissionKeepsDialogOpen();
     void commandSchemaHasStableIdentifiers();
     void runButtonUsesAnalysisLabel();
+    void columnSearchUsesVisibleMatchesWithoutRunning();
+    void roleLimitsKeepTheOriginalColumn();
+    void validationOpensAdvancedSettingsAndRestoresHelp();
 };
 
 void AnalysisSetupDialogTest::inputSchemaCreatesTypedControls()
@@ -82,6 +88,80 @@ void AnalysisSetupDialogTest::commandSchemaHasStableIdentifiers()
             QVERIFY(has_tests);
         }
     }
+}
+
+void AnalysisSetupDialogTest::columnSearchUsesVisibleMatchesWithoutRunning()
+{
+    AnalysisSetupDialog dialog(QStringLiteral("相关分析"),
+        {QStringLiteral("C1 A 温度"), QStringLiteral("C2 B 温度"), QStringLiteral("C3 B 转速")});
+    dialog.add_role(QStringLiteral("variables"), QStringLiteral("测量列"), true, false);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto* search = dialog.findChild<QLineEdit*>(QStringLiteral("column_search"));
+    auto* list = dialog.findChild<QListWidget*>(QStringLiteral("available_columns"));
+    auto* matches = dialog.findChild<QLabel*>(QStringLiteral("column_match_count"));
+    auto* splitter = dialog.findChild<QSplitter*>(QStringLiteral("analysis_setup_splitter"));
+    QVERIFY(search && list && matches && splitter);
+    QCOMPARE(splitter->count(), 2);
+    QVERIFY(!splitter->childrenCollapsible());
+    list->setCurrentRow(0);
+    search->setFocus();
+    search->setText(QStringLiteral("  温度   b "));
+    QVERIFY(!list->item(0)->isSelected());
+    QCOMPARE(matches->text(), QStringLiteral("1 / 3"));
+    QTest::keyClick(search, Qt::Key_Return);
+    QCOMPARE(dialog.role_indices(QStringLiteral("variables")), QList<int>({1}));
+    search->setText(QStringLiteral("不存在"));
+    QTest::keyClick(search, Qt::Key_Return);
+    QVERIFY(dialog.isVisible());
+    QTest::keyClick(search, Qt::Key_Escape);
+    QVERIFY(search->text().isEmpty());
+    QVERIFY(dialog.isVisible());
+    search->setText(QStringLiteral("转速"));
+    QTest::keyClick(search, Qt::Key_Down);
+    QCOMPARE(list->currentRow(), 2);
+    QTest::keyClick(list, Qt::Key_Return);
+    QCOMPARE(dialog.role_indices(QStringLiteral("variables")), QList<int>({1, 2}));
+    auto* role = dialog.findChild<QListWidget*>(QStringLiteral("variables"));
+    QVERIFY(role);
+    role->selectAll();
+    QTest::keyClick(role, Qt::Key_Delete);
+    QVERIFY(dialog.role_indices(QStringLiteral("variables")).isEmpty());
+    QVERIFY(dialog.isVisible());
+}
+
+void AnalysisSetupDialogTest::roleLimitsKeepTheOriginalColumn()
+{
+    AnalysisSetupDialog dialog(QStringLiteral("量具"), {"C1", "C2", "C3"});
+    dialog.add_role(QStringLiteral("measurement"), QStringLiteral("测量值"), false, false);
+    auto* list = dialog.findChild<QListWidget*>(QStringLiteral("available_columns"));
+    QVERIFY(list);
+    list->setCurrentRow(0);
+    QTest::keyClick(list, Qt::Key_Return);
+    list->clearSelection();
+    list->item(1)->setSelected(true);
+    list->item(2)->setSelected(true);
+    QTest::keyClick(list, Qt::Key_Return);
+    QCOMPARE(dialog.role_indices(QStringLiteral("measurement")), QList<int>({0}));
+    auto* error = dialog.findChild<QLabel*>(QStringLiteral("error_banner"));
+    QVERIFY(error && error->text().contains(QStringLiteral("测量值")));
+}
+
+void AnalysisSetupDialogTest::validationOpensAdvancedSettingsAndRestoresHelp()
+{
+    AnalysisSetupDialog dialog(QStringLiteral("高级选项"), {});
+    analysis_commands::InputSpec spec{QStringLiteral("custom_value"),
+                                     QStringLiteral("参数"), QStringLiteral("1")};
+    spec.advanced = true;
+    spec.help = QStringLiteral("原始提示");
+    QWidget* field = dialog.add_input(spec);
+    auto* toggle = dialog.findChild<QToolButton*>(QStringLiteral("advanced_toggle"));
+    QVERIFY(field && toggle && !toggle->isChecked());
+    dialog.set_field_error(spec.id, QStringLiteral("错误"));
+    QVERIFY(toggle->isChecked());
+    QVERIFY(field->property("validationError").toBool());
+    dialog.clear_errors();
+    QCOMPARE(field->toolTip(), spec.help);
 }
 
 void AnalysisSetupDialogTest::runButtonUsesAnalysisLabel()

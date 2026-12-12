@@ -42,6 +42,8 @@ public:
     void reset_defaults();
 
 private:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+    void update_role_status();
     void select_into_role();
     void remove_from_role();
     void set_active_role(QListWidget* list);
@@ -50,6 +52,8 @@ private:
 
     QStringList column_labels_;
     std::vector<datalab::domain::ColumnType> column_types_;
+    QLineEdit* column_search_ = nullptr;
+    QLabel* role_status_ = nullptr;
     QListWidget* available_ = nullptr;
     QFormLayout* roles_layout_ = nullptr;
     QFormLayout* advanced_layout_ = nullptr;

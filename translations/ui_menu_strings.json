@@ -1870,6 +1870,96 @@
       "en_us": "Small-category merge threshold %"
     },
     {
+      "id": "dlg.search_columns_accessible",
+      "zh_cn": "搜索工作表列",
+      "en_us": "Search worksheet columns"
+    },
+    {
+      "id": "dlg.search_columns_hint",
+      "zh_cn": "列名、列号或类型  Ctrl+F",
+      "en_us": "Name, ID or type  Ctrl+F"
+    },
+    {
+      "id": "dlg.search_columns_help",
+      "zh_cn": "多个关键词用空格分隔。按 ↓ 选列，回车添加，Esc 清空。",
+      "en_us": "Separate terms with spaces. Use ↓ to select, Enter to add, and Esc to clear."
+    },
+    {
+      "id": "dlg.add_remove_columns",
+      "zh_cn": "回车或双击添加，选中右侧列后按 Delete 移除。",
+      "en_us": "Press Enter or double-click to add. Select on the right and press Delete to remove."
+    },
+    {
+      "id": "dlg.no_matching_columns",
+      "zh_cn": "无匹配列",
+      "en_us": "No matches"
+    },
+    {
+      "id": "dlg.selected_columns",
+      "zh_cn": "已选 %1 列",
+      "en_us": "Selected %1"
+    },
+    {
+      "id": "dlg.required_columns",
+      "zh_cn": "还需 %1 列",
+      "en_us": "Need %1 more"
+    },
+    {
+      "id": "dlg.keep_columns",
+      "zh_cn": "%1 最多可选 %2 列，原选择已保留。",
+      "en_us": "%1 accepts up to %2 columns. The original selection was kept."
+    },
+    {
+      "id": "dlg.min_columns_status",
+      "zh_cn": "%1 至少需要 %2 列，已选 %3 列。",
+      "en_us": "%1 requires at least %2 columns. You selected %3."
+    },
+    {
+      "id": "dlg.max_columns_status",
+      "zh_cn": "%1 最多可选 %2 列，已选 %3 列。",
+      "en_us": "%1 accepts up to %2 columns. You selected %3."
+    },
+    {
+      "id": "result.filter_table",
+      "zh_cn": "筛选当前结果表",
+      "en_us": "Filter the current results table"
+    },
+    {
+      "id": "result.filter_hint",
+      "zh_cn": "筛选当前表  Ctrl+F",
+      "en_us": "Filter this table  Ctrl+F"
+    },
+    {
+      "id": "result.filter_help",
+      "zh_cn": "按单元格内容筛选。回车进入表格，Esc 清空。仅影响此表的复制和 CSV 导出。",
+      "en_us": "Filter by cell content. Enter focuses the table. Esc clears the filter. Applies to copying and CSV export for this table only."
+    },
+    {
+      "id": "result.no_matching_rows",
+      "zh_cn": "无匹配行",
+      "en_us": "No matches"
+    },
+    {
+      "id": "result.match_count",
+      "zh_cn": "%1 / %2 行",
+      "en_us": "%1 / %2 rows"
+    },
+    {
+      "id": "result.export_visible",
+      "zh_cn": "导出当前可见行（CSV）",
+      "en_us": "Export visible rows (CSV)"
+    },
+    {
+      "id": "result.export_table",
+      "zh_cn": "导出统计表",
+      "en_us": "Export results table"
+    },
+    {
+      "id": "result.csv_file",
+      "zh_cn": "CSV 文件 (*.csv)",
+      "en_us": "CSV files (*.csv)"
+    },
+    {
       "id": "dlg.worksheet_columns",
       "zh_cn": "工作表列",
       "en_us": "Worksheet columns"

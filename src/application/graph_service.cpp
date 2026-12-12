@@ -389,6 +389,45 @@ PlotSpec base_plot(const PlotKind kind, const std::string& title,
     return plot;
 }
 
+// Graph Builder uses visible rows for the plotted cells, while analysis N also
+// includes hidden rows. Only the latter case needs a second calculation.
+std::size_t append_correlation_grid(
+    OutputPage& page, const AssembledMatrixColumns& analysis, const AnalysisConfiguration& config,
+    PlotKind kind, const std::string& title, const std::string& subtitle)
+{
+    AssembledMatrixColumns filtered;
+    if (!config.hidden_rows.empty()) {
+        filtered = filter_hidden_from_matrix(analysis, config.hidden_rows);
+    }
+    const auto& display = config.hidden_rows.empty() ? analysis : filtered;
+    const auto& graph = config.graph;
+    auto result = domain::statistics::correlation_plot(
+        display.columns, display.names, graph.correlation_method, graph.confidence_level);
+    auto& correlation = result.correlation;
+    page.diagnostics.insert(page.diagnostics.end(), correlation.diagnostics.begin(),
+                            correlation.diagnostics.end());
+    if (display.source_rows.size() != analysis.source_rows.size()) {
+        const auto full = domain::statistics::correlation_plot(
+            analysis.columns, analysis.names, graph.correlation_method, graph.confidence_level);
+        for (const auto& diagnostic : full.correlation.diagnostics) {
+            const auto same = [&](const DiagnosticMessage& d) { return d.code == diagnostic.code; };
+            if (std::none_of(correlation.diagnostics.begin(), correlation.diagnostics.end(), same)) {
+                page.diagnostics.push_back(diagnostic);
+            }
+        }
+    }
+    PlotSpec plot = base_plot(kind, title, "变量", "变量");
+    plot.subtitle = subtitle;
+    plot.matrix_labels = std::move(result.labels);
+    plot.matrix_p_values = correlation.p_value_matrix();
+    plot.matrix_values = std::move(correlation.coefficients);
+    plot.matrix_counts = std::move(correlation.counts);
+    plot.color_min = -1.0;
+    plot.color_max = 1.0;
+    page.plots.push_back(std::move(plot));
+    return display.source_rows.size();
+}
+
 }  // namespace
 
 OutputPage GraphService::run(
@@ -857,46 +896,9 @@ OutputPage GraphService::correlation(
     const AssembledMatrixColumns analysis_assembled = assemble_numeric_matrix(
         table, graph.variable_columns, {}, configuration.excluded_rows);
 
-    const auto push_correlation_plot = [&](OutputPage& page,
-                                           const AssembledMatrixColumns& analysis_slice,
-                                           const std::string& title,
-                                           const std::string& subtitle) {
-        AssembledMatrixColumns display_slice =
-            filter_hidden_from_matrix(analysis_slice, configuration.hidden_rows);
-        const auto analysis_result = domain::statistics::correlation_plot(
-            analysis_slice.columns, analysis_slice.names, graph.correlation_method,
-            graph.confidence_level);
-        const auto result = domain::statistics::correlation_plot(
-            display_slice.columns, display_slice.names, graph.correlation_method,
-            graph.confidence_level);
-        page.diagnostics.insert(
-            page.diagnostics.end(),
-            result.correlation.diagnostics.begin(),
-            result.correlation.diagnostics.end());
-        page.diagnostics.insert(
-            page.diagnostics.end(),
-            analysis_result.correlation.diagnostics.begin(),
-            analysis_result.correlation.diagnostics.end());
-        PlotSpec plot = base_plot(PlotKind::correlation, title, "变量", "变量");
-        plot.subtitle = subtitle;
-        plot.matrix_labels = result.labels;
-        plot.matrix_values = result.correlation.coefficients;
-        plot.matrix_counts = result.correlation.counts;
-        plot.color_min = -1.0;
-        plot.color_max = 1.0;
-        for (const auto& pair : result.correlation.pairs) {
-            if (pair.p_value.has_value()) {
-                if (plot.matrix_p_values.size() < display_slice.names.size()) {
-                    plot.matrix_p_values.assign(
-                        display_slice.names.size(),
-                        std::vector<double>(display_slice.names.size(), 0.0));
-                }
-                plot.matrix_p_values[pair.first_column][pair.second_column] = *pair.p_value;
-                plot.matrix_p_values[pair.second_column][pair.first_column] = *pair.p_value;
-            }
-        }
-        page.plots.push_back(std::move(plot));
-        return display_slice.source_rows.size();
+    const auto push_correlation_plot = [&](OutputPage& page, const AssembledMatrixColumns& slice,
+                                           const std::string& title, const std::string& subtitle) {
+        return append_correlation_grid(page, slice, configuration, PlotKind::correlation, title, subtitle);
     };
 
     if (!graph.facet_column.has_value()) {
@@ -1621,35 +1623,9 @@ OutputPage GraphService::heatmap(
         const AssembledMatrixColumns analysis_assembled = assemble_numeric_matrix(
             table, graph.variable_columns, {}, configuration.excluded_rows);
 
-        const auto push_corr_heatmap = [&](OutputPage& page,
-                                           const AssembledMatrixColumns& analysis_slice,
-                                           const std::string& title,
-                                           const std::string& subtitle) {
-            AssembledMatrixColumns display_slice =
-                filter_hidden_from_matrix(analysis_slice, configuration.hidden_rows);
-            const auto analysis_correlation = domain::statistics::correlation_plot(
-                analysis_slice.columns, analysis_slice.names, graph.correlation_method,
-                graph.confidence_level);
-            const auto correlation = domain::statistics::correlation_plot(
-                display_slice.columns, display_slice.names, graph.correlation_method,
-                graph.confidence_level);
-            const auto result = domain::statistics::heatmap_from_correlation(correlation);
-            page.diagnostics.insert(
-                page.diagnostics.end(), result.diagnostics.begin(), result.diagnostics.end());
-            page.diagnostics.insert(
-                page.diagnostics.end(),
-                analysis_correlation.correlation.diagnostics.begin(),
-                analysis_correlation.correlation.diagnostics.end());
-            PlotSpec plot = base_plot(PlotKind::heatmap, title, "变量", "变量");
-            plot.subtitle = subtitle;
-            plot.matrix_labels = result.row_labels;
-            plot.matrix_values = result.values;
-            plot.matrix_counts = result.counts;
-            plot.color_min = result.color_min;
-            plot.color_max = result.color_max;
-            // Correlation cells are not observation strata — do not invent member rows.
-            page.plots.push_back(std::move(plot));
-            return display_slice.source_rows.size();
+        const auto push_corr_heatmap = [&](OutputPage& page, const AssembledMatrixColumns& slice,
+                                           const std::string& title, const std::string& subtitle) {
+            return append_correlation_grid(page, slice, configuration, PlotKind::heatmap, title, subtitle);
         };
 
         if (!graph.facet_column.has_value()) {

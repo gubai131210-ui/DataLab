@@ -1,6 +1,7 @@
 #include "domain/graph_assembly.h"
 
 #include "domain/column_extract.h"
+#include "domain/row_visibility.h"
 
 #include <algorithm>
 #include <limits>
@@ -28,9 +29,9 @@ AssembledGraphColumns assemble_graph_columns(
     const bool require_numeric_first)
 {
     AssembledGraphColumns result;
+    const auto excluded = to_row_set(excluded_rows);
     for (std::size_t row_index = 0; row_index < table.rows.size(); ++row_index) {
-        if (std::find(excluded_rows.cbegin(), excluded_rows.cend(), row_index)
-            != excluded_rows.cend()) {
+        if (is_row_excluded(row_index, excluded)) {
             continue;
         }
         const auto& row = table.rows[row_index];
@@ -91,9 +92,9 @@ AssembledGraphColumns assemble_time_series_columns(
     const std::vector<std::size_t>& excluded_rows)
 {
     AssembledGraphColumns result;
+    const auto excluded = to_row_set(excluded_rows);
     for (std::size_t row_index = 0; row_index < table.rows.size(); ++row_index) {
-        if (std::find(excluded_rows.cbegin(), excluded_rows.cend(), row_index)
-            != excluded_rows.cend()) {
+        if (is_row_excluded(row_index, excluded)) {
             continue;
         }
         const auto& row = table.rows[row_index];
@@ -152,21 +153,25 @@ AssembledMatrixColumns assemble_numeric_matrix(
             result.names.back() = table.columns[column];
         }
     }
+    std::vector<double> values;
+    values.reserve(columns.size());
+    const auto excluded = to_row_set(excluded_rows);
     for (std::size_t row_index = 0; row_index < table.rows.size(); ++row_index) {
-        if (std::find(excluded_rows.cbegin(), excluded_rows.cend(), row_index)
-            != excluded_rows.cend()) {
+        if (is_row_excluded(row_index, excluded)) {
             continue;
         }
-        std::vector<double> values;
-        values.reserve(columns.size());
+        values.clear();
         bool any_finite = false;
         bool complete = true;
         for (const std::size_t column : columns) {
             double value = 0.0;
-            if (column >= table.rows[row_index].size()
+            if (column >= table.columns.size() || column >= table.rows[row_index].size()
                 || is_missing_cell(table.rows[row_index][column])
                 || !parse_finite_number(table.rows[row_index][column], value)) {
                 complete = false;
+                if (complete_case) {
+                    break;
+                }
                 values.push_back(std::numeric_limits<double>::quiet_NaN());
                 continue;
             }

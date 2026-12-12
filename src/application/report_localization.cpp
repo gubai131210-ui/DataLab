@@ -8494,6 +8494,8 @@ void localize_visibility_limitation_bullets(
                      "interp.spc_ewma_limits_only"},
                     {"CUSUM 使用累计和决策间隔信号，不套用 Shewhart 特殊原因规则（beyond_control_limit 等）；信号点需结合原始行调查，不是删点指令。",
                      "interp.spc_cusum_not_shewhart"},
+                    {"各行分别报告有效观测数、缺失数和均值。请按变量和分组逐行比较，不能据此判定过程合格。",
+                     "interp.descriptive_multiple_rows"},
                     {"未发现当前规则能够自动判定的异常；请结合现场工艺、规格要求和图表进行确认。",
                      "interp.spc_no_auto_anomaly"},
                     {"将统计结果与规格、风险等级、历史基线和现场特殊原因结合后再采取措施。",

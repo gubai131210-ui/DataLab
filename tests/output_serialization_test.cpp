@@ -1,7 +1,11 @@
 #include "domain/quality_types.h"
 #include "infrastructure/output_serialization.h"
 
+#include <QJsonDocument>
 #include <QtTest/QtTest>
+
+#include <cmath>
+#include <limits>
 
 class OutputSerializationTest final : public QObject {
     Q_OBJECT
@@ -9,6 +13,7 @@ class OutputSerializationTest final : public QObject {
 private slots:
     void preservesAnalysisConfiguration();
     void preservesMultiSeriesPlot();
+    void preservesUnavailableMatrixCells();
     void preservesLegacySpecialCausePolicy();
     void preservesStructuredAnalysisFacts();
 };
@@ -133,6 +138,26 @@ void OutputSerializationTest::preservesAnalysisConfiguration()
     QVERIFY(restored.facts.spc.has_value());
     QCOMPARE(*restored.facts.spc->out_of_control_count, std::size_t{2});
     QCOMPARE(restored.interpretation.size(), std::size_t{1});
+}
+
+void OutputSerializationTest::preservesUnavailableMatrixCells()
+{
+    datalab::domain::OutputPage page;
+    datalab::domain::PlotSpec plot;
+    plot.kind = datalab::domain::PlotKind::heatmap;
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    plot.matrix_values = {{1.0, nan}, {nan, 0.0}};
+    plot.matrix_p_values = {{nan, 0.0}, {0.0, nan}};
+    page.plots.push_back(plot);
+    const QJsonDocument json(datalab::infrastructure::output_page_to_json(page));
+    const auto restored = datalab::infrastructure::output_page_from_json(
+        QJsonDocument::fromJson(json.toJson()).object());
+    QCOMPARE(restored.plots.size(), std::size_t(1));
+    const auto& back = restored.plots.front();
+    QVERIFY(std::isnan(back.matrix_values.at(0).at(1)));
+    QVERIFY(std::isnan(back.matrix_p_values.at(0).at(0)));
+    QCOMPARE(back.matrix_values.at(1).at(1), 0.0);
+    QCOMPARE(back.matrix_p_values.at(0).at(1), 0.0);
 }
 
 void OutputSerializationTest::preservesMultiSeriesPlot()
