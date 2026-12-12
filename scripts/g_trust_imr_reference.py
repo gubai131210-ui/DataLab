@@ -8,11 +8,12 @@ Accessed: 2026-09-05 UTC+8
 Method (match domain IndividualsMovingRangeOptions defaults):
   MR_i = max(window) - min(window), length=2
   MR_bar = mean(MR)
-  d2(2) = 1.128 (ASTM/AIAG table as in SpcConstants)
+  d2(2) = 1.128, d3(2) = 0.8525 (Minitab unbiasing constants, table 1)
+  https://support.minitab.com/en-us/minitab/help-and-how-to/quality-and-process-improvement/control-charts/how-to/variables-charts-for-subgroups/i-mr-r-s-chart/methods-and-formulas/unbiasing-constants-d2-d3-and-d4/
   sigma = MR_bar / d2
   I: CL = mean(x), UCL/LCL = CL ± 3*sigma
   MR: CL = MR_bar, UCL = D4*MR_bar, LCL = D3*MR_bar
-  D4 = 1 + 3*d3/d2, D3 = max(0, 1 - 3*d3/d2), d3(2)=0.853
+  D4 = 1 + 3*d3/d2, D3 = max(0, 1 - 3*d3/d2), d3(2)=0.8525
 
 Dependencies: Python 3.10+ stdlib only (csv, math, pathlib). float64.
 
@@ -33,7 +34,7 @@ INPUT = ROOT / "tests" / "fixtures" / "minitab" / "converted" / "imr_ref_golden_
 OUTPUT = ROOT / "tests" / "fixtures" / "minitab" / "expected" / "imr_ref_golden.tsv"
 
 D2 = 1.128
-D3 = 0.853
+D3 = 0.8525
 
 
 def d4(d2: float, d3: float) -> float:

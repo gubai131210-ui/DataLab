@@ -2,6 +2,14 @@
 
 供内部验收人员使用。先完成[发布前 P0 检查](release-readiness-2026-12-12.md)，再安排小范围试用。工具只读对照样本，不连接现场系统。数据、参考清单和日志请保存在项目目录以外。
 
+## 试用前的自动检查
+
+[78baba8 的 Windows 独立分析版记录](https://github.com/gubai131210-ui/DataLab/actions/runs/48968667879)中，Release 编译和分层检查通过。115 个 CTest 目标中 77 个通过、38 个失败，未跳过目标。验收工具的小样本回归通过，导入、数值基准、报告与界面等仍有失败。该提交不具备批量分发条件。后续以相应提交的实际结果为准。
+
+在 Qt Creator 的 CMake 配置中启用 `DATALAB_QT_TEST_LOGS=ON` 后，通过 CTest 运行的目标会在构建目录写出 `<目标名>.qtlog`。查看 `FAIL!` 或 `QFATAL` 对应的函数，Windows 下的 `failure location` 和其他平台的 `Loc` 会标明源文件与行号。未启用时保留原测试输出方式。不要将含实际数据的日志上传到公开仓库。
+
+数值基准修订采用 [Minitab 表 1](https://support.minitab.com/en-us/minitab/help-and-how-to/quality-and-process-improvement/control-charts/how-to/variables-charts-for-subgroups/i-mr-r-s-chart/methods-and-formulas/unbiasing-constants-d2-d3-and-d4/) 的 d₃(2) = 0.8525 和 d₃(5) = 0.8641。由 D₄ = 1 + 3d₃/d₂ 计算，四行 I-MR 样本的 MR 上限为 3.2672872340，CamshaftLength 的 R 上限为 5.7514084265。这是公开常数和公式对照，仍需要独立软件导出验证。
+
 ## 在 Qt Creator 中运行
 
 用同一个 MinGW 64 位 Release 配置构建项目。测试面板的 `acceptance_workflow_test` 只做小样本回归。选择运行目标 `DataLabAcceptance`，在“项目 → 运行 → 命令行参数”中填入一组参数。工具单独运行，不随客户端压缩包分发。

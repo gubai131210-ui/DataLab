@@ -36,7 +36,7 @@ jobs:
           $compiler = (Resolve-Path -LiteralPath $bin -ErrorAction Stop).Path
           $env:PATH = "$compiler;$env:PATH"
           $compiler | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDATALAB_ANALYTICS_ONLY=ON `
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDATALAB_ANALYTICS_ONLY=ON -DDATALAB_QT_TEST_LOGS=ON `
             "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR" "-DCMAKE_C_COMPILER=$compiler/gcc.exe" `
             "-DCMAKE_CXX_COMPILER=$compiler/g++.exe"
       - name: Build
@@ -107,18 +107,34 @@ jobs:
             Write-Host "::error::Failed targets: $names"
             $names | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
           }
+          $locations = @()
           foreach ($case in $failed) {
             $name = $case.GetAttribute('name')
+            $file = Join-Path 'build' "$name.qtlog"
             $lines = $case.InnerText -split '\r?\n'
-            $reason = $lines | Where-Object { $_ -match '^\s*(?:FAIL!|QFATAL)\s*:' } | Select-Object -First 1
-            if (!$reason) {
-              $reason = $lines | Where-Object { $_ -notmatch '^\s*PASS' -and $_ -match 'exception|timeout|not run|error|crash' } | Select-Object -First 1
+            if (Test-Path -LiteralPath $file) {
+              $lines = @(Get-Content -LiteralPath $file -Encoding UTF8)
             }
-            if (!$reason) {
-              $reason = $case.GetAttribute('status')
+            # Publish test identifiers and source locations, never sample values.
+            $functions = @()
+            foreach ($line in $lines) {
+              if ($line -match '^\s*(?:FAIL!|QFATAL)\s*:\s*(?<id>[A-Za-z0-9_:]+)') {
+                $functions += $Matches.id
+              } elseif ($functions.Count -and $line -match '([A-Za-z0-9_]+\.(?:cpp|h))\((\d+)\)(?:\]|\s*:\s*(?:failure|message) location)') {
+                $functions[-1] += "@$($Matches[1])#$($Matches[2])"
+              }
             }
-            $reason = "$reason".Replace('%','%25')
-            Write-Host "::error::$name - $($reason.Substring(0,[Math]::Min(400,$reason.Length)))"
+            if (!$functions.Count) { $functions = @($case.GetAttribute('status')) }
+            $locations += "$name - $($functions -join ', ')"
+          }
+          if ($locations.Count) {
+            $locations | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+            # Leave room for the overall list and the step's final error.
+            $width = [int][Math]::Ceiling($locations.Count / 8.0)
+            for ($i = 0; $i -lt $locations.Count; $i += $width) {
+              $group = $locations | Select-Object -Skip $i -First $width
+              Write-Host "::error::$($group -join ' | ')"
+            }
           }
           if (!$cases.Count -or $failed.Count -or !$pilot -or $pilot.SelectSingleNode('skipped')) {
             throw 'Missing or failed tests. Check the CTest summary.'

@@ -42,9 +42,12 @@ void ColumnExtractImportTest::distinguishesMissingAndInvalidCells()
 {
     datalab::domain::DataTable table;
     table.columns = {"Value"};
-    table.rows = {{"1"}, {"NA"}, {"not-a-number"}, {""}};
+    // 数值占有效单元格的 9/10，达到数值列的判定比例；唯一的文本单元格标为无效。
+    table.rows = {{"1"}, {"NA"}, {"not-a-number"}, {""},
+                  {"2"}, {"3"}, {"4"}, {"5"}, {"6"}, {"7"}, {"8"}, {"9"}};
 
     datalab::domain::populate_data_table_contract(table);
+    QCOMPARE(table.column_types[0], datalab::domain::ColumnType::numeric);
     QCOMPARE(table.cell_states[0][0], datalab::domain::CellState::valid);
     QCOMPARE(table.cell_states[1][0], datalab::domain::CellState::missing);
     QCOMPARE(table.cell_states[2][0], datalab::domain::CellState::invalid);
@@ -53,6 +56,16 @@ void ColumnExtractImportTest::distinguishesMissingAndInvalidCells()
     const auto result = datalab::domain::extract_numeric_column(table, 0, {});
     QCOMPARE(result.missing_count, std::size_t{2});
     QCOMPARE(result.invalid_count, std::size_t{1});
+
+    // Below the 90% threshold text is a category. Explicit numeric
+    // extraction must still flag non-numeric cells, preserving missing counts.
+    table.rows.resize(4);
+    datalab::domain::populate_data_table_contract(table);
+    QCOMPARE(table.column_types[0], datalab::domain::ColumnType::categorical);
+    QCOMPARE(table.cell_states[2][0], datalab::domain::CellState::valid);
+    const auto mixed = datalab::domain::extract_numeric_column(table, 0, {});
+    QCOMPARE(mixed.missing_count, std::size_t{2});
+    QCOMPARE(mixed.invalid_count, std::size_t{1});
 
     datalab::domain::DataTable categorical;
     categorical.columns = {"Group"};

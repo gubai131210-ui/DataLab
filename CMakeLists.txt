@@ -920,10 +920,19 @@ add_custom_target(package_dist
 # ---------------------------------------------------------------------------
 enable_testing()
 
+option(DATALAB_QT_TEST_LOGS "Write a separate plain-text QtTest log per target" OFF)
+function(register_datalab_qt_test name)
+    if(DATALAB_QT_TEST_LOGS)
+        add_test(NAME ${name} COMMAND ${name} -o -,txt -o "${CMAKE_CURRENT_BINARY_DIR}/${name}.qtlog,txt")
+    else()
+        add_test(NAME ${name} COMMAND ${name})
+    endif()
+endfunction()
+
 function(add_datalab_test name source)
     qt_add_executable(${name} ${source})
     target_link_libraries(${name} PRIVATE ${ARGN} Qt6::Test)
-    add_test(NAME ${name} COMMAND ${name})
+    register_datalab_qt_test(${name})
 endfunction()
 # Keep the acceptance runner outside the client package. Long runs are opt-in.
 add_library(datalab_acceptance STATIC
@@ -1068,7 +1077,7 @@ target_compile_definitions(minitab_fixture_test
         DATALAB_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
-add_test(NAME minitab_fixture_test COMMAND minitab_fixture_test)
+register_datalab_qt_test(minitab_fixture_test)
 
 add_datalab_test(chart_geometry_test tests/chart_geometry_test.cpp datalab_reporting)
 add_datalab_test(chart_plot_context_test tests/chart_plot_context_test.cpp datalab_reporting)
@@ -1110,7 +1119,7 @@ target_compile_definitions(minitab_formula_golden_test
         DATALAB_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
-add_test(NAME minitab_formula_golden_test COMMAND minitab_formula_golden_test)
+register_datalab_qt_test(minitab_formula_golden_test)
 
 qt_add_executable(minitab_numerical_golden_test
     tests/minitab_numerical_golden_test.cpp
@@ -1133,7 +1142,7 @@ target_compile_definitions(minitab_numerical_golden_test
         DATALAB_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
-add_test(NAME minitab_numerical_golden_test COMMAND minitab_numerical_golden_test)
+register_datalab_qt_test(minitab_numerical_golden_test)
 
 add_datalab_test(import_state_reset_test tests/import_state_reset_test.cpp datalab_domain datalab_infrastructure)
 
@@ -1330,7 +1339,7 @@ target_compile_definitions(excel_table_importer_test
         DATALAB_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
-add_test(NAME excel_table_importer_test COMMAND excel_table_importer_test)
+register_datalab_qt_test(excel_table_importer_test)
 
 add_datalab_test(
     project_repository_test
@@ -1356,7 +1365,7 @@ target_link_libraries(icon_resource_test
         Qt6::Test
 )
 
-add_test(NAME icon_resource_test COMMAND icon_resource_test)
+register_datalab_qt_test(icon_resource_test)
 
 install(TARGETS DataLab
     BUNDLE  DESTINATION .

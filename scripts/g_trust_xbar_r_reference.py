@@ -14,7 +14,8 @@ Input note:
 Method (match ControlCharts::xbar_range_dual balanced design):
   Xbar_i = mean(subgroup); R_i = max - min
   Xbar_bar = mean(Xbar_i); R_bar = mean(R_i)
-  d2,d3 from ASTM/AIAG table (same as SpcConstants)
+  d2,d3 from Minitab unbiasing constants, table 1 (retain published precision)
+  https://support.minitab.com/en-us/minitab/help-and-how-to/quality-and-process-improvement/control-charts/how-to/variables-charts-for-subgroups/i-mr-r-s-chart/methods-and-formulas/unbiasing-constants-d2-d3-and-d4/
   A2 = 3 / (d2 * sqrt(n))
   D3 = max(0, 1 - 3*d3/d2); D4 = 1 + 3*d3/d2
   Xbar: CL=Xbar_bar, UCL/LCL = Xbar_bar ± A2*R_bar
@@ -52,15 +53,15 @@ D2_TABLE = {
     10: 3.078,
 }
 D3_TABLE = {
-    2: 0.853,
-    3: 0.888,
-    4: 0.880,
-    5: 0.864,
-    6: 0.848,
-    7: 0.833,
-    8: 0.820,
-    9: 0.808,
-    10: 0.797,
+    2: 0.8525,
+    3: 0.8884,
+    4: 0.8798,
+    5: 0.8641,
+    6: 0.8480,
+    7: 0.8332,
+    8: 0.8198,
+    9: 0.8078,
+    10: 0.7971,
 }
 
 VALUE_COL = "Machine 1"
