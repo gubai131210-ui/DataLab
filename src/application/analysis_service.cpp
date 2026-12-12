@@ -1504,6 +1504,14 @@ void append_group_to_distribution_plots(
         plots.outliers.x_values.push_back(static_cast<double>(group_index));
         plots.outliers.values.push_back(outlier);
     }
+    // Allocate once for the common single-column case. Keep vector growth
+    // geometric for subsequent groups instead of reallocating per group.
+    if (plots.individuals.values.empty()) {
+        plots.individuals.x_values.reserve(values.size());
+        plots.individuals.values.reserve(values.size());
+        plots.individuals.source_rows.reserve(source_rows.size());
+        plots.individuals.point_groups.reserve(values.size());
+    }
     for (std::size_t index = 0; index < values.size(); ++index) {
         plots.individuals.x_values.push_back(static_cast<double>(group_index));
         plots.individuals.values.push_back(values[index]);
@@ -1549,12 +1557,11 @@ OutputPage finalize_page(OutputPage page)
             page.method_metadata.source_rows.end(),
             plot.source_rows.begin(), plot.source_rows.end());
     }
-    std::sort(page.method_metadata.source_rows.begin(),
-              page.method_metadata.source_rows.end());
-    page.method_metadata.source_rows.erase(
-        std::unique(page.method_metadata.source_rows.begin(),
-                    page.method_metadata.source_rows.end()),
-        page.method_metadata.source_rows.end());
+    auto& source_rows = page.method_metadata.source_rows;
+    if (!std::is_sorted(source_rows.begin(), source_rows.end())) {
+        std::sort(source_rows.begin(), source_rows.end());
+    }
+    source_rows.erase(std::unique(source_rows.begin(), source_rows.end()), source_rows.end());
     page.method_metadata.diagnostic_codes.clear();
     for (const auto& diagnostic : page.diagnostics) {
         if (std::find(page.method_metadata.diagnostic_codes.begin(),

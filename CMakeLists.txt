@@ -925,6 +925,26 @@ function(add_datalab_test name source)
     target_link_libraries(${name} PRIVATE ${ARGN} Qt6::Test)
     add_test(NAME ${name} COMMAND ${name})
 endfunction()
+# Keep the acceptance runner outside the client package. Long runs are opt-in.
+add_library(datalab_acceptance STATIC
+    tools/acceptance/reference_check.cpp
+    tools/acceptance/reference_check.h
+    tools/acceptance/workload.cpp
+    tools/acceptance/workload.h
+)
+target_include_directories(datalab_acceptance PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/tools/acceptance")
+target_link_libraries(datalab_acceptance
+    PUBLIC datalab_application datalab_infrastructure
+    PRIVATE Qt6::Sql
+)
+add_executable(DataLabAcceptance tools/acceptance/main.cpp)
+target_link_libraries(DataLabAcceptance PRIVATE datalab_acceptance)
+target_compile_definitions(DataLabAcceptance PRIVATE DATALAB_ACCEPTANCE_CONFIG="$<CONFIG>")
+if(WIN32)
+    target_link_libraries(DataLabAcceptance PRIVATE psapi)
+endif()
+add_datalab_test(acceptance_workflow_test tests/acceptance_workflow_test.cpp datalab_acceptance)
+
 add_datalab_test(descriptive_statistics_test tests/descriptive_statistics_test.cpp datalab_domain)
 add_datalab_test(analytics_correctness_regression_test tests/analytics_correctness_regression_test.cpp datalab_domain)
 add_datalab_test(analysis_workspace_regression_test tests/analysis_workspace_regression_test.cpp datalab_ui)

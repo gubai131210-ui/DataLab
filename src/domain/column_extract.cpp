@@ -301,7 +301,9 @@ std::string validate_data_table_contract(const DataTable& table)
         return "导入元数据中的列数与列名不一致。";
     }
     std::unordered_set<RowId> seen;
-    seen.reserve(table.row_ids.size());
+    // Imported rows normally have IDs 0..n-1. Track only deviations and check
+    // them against the implicit prefix as well as other non-sequential IDs.
+    std::size_t sequential_prefix = 0;
     for (std::size_t row = 0; row < table.rows.size(); ++row) {
         if (table.rows[row].size() != table.columns.size()) {
             return "第 " + std::to_string(row + 1) + " 行的字段数与列数不一致。";
@@ -309,7 +311,10 @@ std::string validate_data_table_contract(const DataTable& table)
         if (table.cell_states[row].size() != table.columns.size()) {
             return "第 " + std::to_string(row + 1) + " 行的单元格状态数与列数不一致。";
         }
-        if (!seen.insert(table.row_ids[row]).second) {
+        const RowId id = table.row_ids[row];
+        if (sequential_prefix == row && id == row) {
+            ++sequential_prefix;
+        } else if (id < sequential_prefix || !seen.insert(id).second) {
             return "导入结果包含重复的 RowId。";
         }
     }
