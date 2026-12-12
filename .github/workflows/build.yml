@@ -71,18 +71,57 @@ jobs:
       - name: Layering check
         run: ./tools/check_layering.ps1
       - name: Test
+        id: tests
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          $details = 0
-          ctest --test-dir build --no-tests=error --output-on-failure --timeout 300 --output-junit results.xml 2>&1 | ForEach-Object {
-            $line = $_.ToString()
-            Write-Host $line
-            if ($details -lt 10 -and $line -match '^\s*(?:FAIL!|QFATAL)\s*:\s*(?<test>[A-Za-z0-9_:]+)') {
-              Write-Host "::error::QtTest $($Matches.test)"
-              $details++
+          ctest --test-dir build --no-tests=error --output-on-failure --timeout 300 --output-junit "$env:GITHUB_WORKSPACE/results.xml"
+      - name: Report test outcomes
+        if: always() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure')
+        run: |
+          if (!(Test-Path -LiteralPath results.xml)) {
+            $fallback = 'build/Testing/Temporary/LastTestsFailed.log'
+            if (Test-Path -LiteralPath $fallback) {
+              $failed = Get-Content -LiteralPath $fallback -Encoding UTF8
+              Write-Host "::error::CTest failures: $($failed -join ', ')"
             }
+            throw 'CTest did not write its JUnit report.'
           }
-          exit $LASTEXITCODE
+          [xml]$report = Get-Content -LiteralPath results.xml -Encoding UTF8 -Raw
+          $cases = @($report.SelectNodes('//testcase'))
+          $failed = @($report.SelectNodes('//testcase[failure or error]'))
+          $skipped = @($report.SelectNodes('//testcase[skipped]'))
+          $summary = "CTest total $($cases.Count), failed $($failed.Count), skipped $($skipped.Count)"
+          Write-Host "::notice::$summary"
+          $summary | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          $pilot = $report.SelectSingleNode("//testcase[@name='acceptance_workflow_test']")
+          if ($pilot) {
+            Write-Host "::notice::acceptance_workflow_test - $($pilot.GetAttribute('status'))"
+          }
+          if ($skipped.Count) {
+            $names = ($skipped | ForEach-Object { $_.GetAttribute('name') }) -join ', '
+            Write-Host "::warning::Skipped targets: $names"
+          }
+          if ($failed.Count) {
+            $names = ($failed | ForEach-Object { $_.GetAttribute('name') }) -join ', '
+            Write-Host "::error::Failed targets: $names"
+            $names | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          }
+          foreach ($case in $failed) {
+            $name = $case.GetAttribute('name')
+            $lines = $case.InnerText -split '\r?\n'
+            $reason = $lines | Where-Object { $_ -match '^\s*(?:FAIL!|QFATAL)\s*:' } | Select-Object -First 1
+            if (!$reason) {
+              $reason = $lines | Where-Object { $_ -notmatch '^\s*PASS' -and $_ -match 'exception|timeout|not run|error|crash' } | Select-Object -First 1
+            }
+            if (!$reason) {
+              $reason = $case.GetAttribute('status')
+            }
+            $reason = "$reason".Replace('%','%25')
+            Write-Host "::error::$name - $($reason.Substring(0,[Math]::Min(400,$reason.Length)))"
+          }
+          if (!$cases.Count -or $failed.Count -or !$pilot -or $pilot.SelectSingleNode('skipped')) {
+            throw 'Missing or failed tests. Check the CTest summary.'
+          }
       - name: Verify portable Release package
         run: cmake --build build --target package_dist
