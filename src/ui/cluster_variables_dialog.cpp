@@ -1,6 +1,7 @@
 #include "ui/cluster_variables_dialog.h"
 
 #include <QFormLayout>
+#include <QLabel>
 #include <QHBoxLayout>
 #include <QMessageBox>
 #include <QVBoxLayout>

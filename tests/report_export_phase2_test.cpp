@@ -1,3 +1,7 @@
+// The export helpers return typed values. Failed assertions must stop the
+// test without expanding to a bare return inside these lambdas (Qt 6.8+).
+#define QTEST_THROW_ON_FAIL
+
 #include "application/analysis_service.h"
 #include "application/graph_service.h"
 #include "application/interpretation_service.h"
@@ -545,7 +549,7 @@ private slots:
         QVERIFY2(
             bytes.contains(report_id) || bytes.contains("report_id="),
             "PDF should embed report_id header literal when QPainter draws ASCII");
-        if (!facts_hash.empty()) {
+        if (!facts_hash.isEmpty()) {
             QVERIFY2(
                 bytes.contains(facts_hash) || bytes.contains("facts_hash="),
                 "PDF should embed facts_hash header literal when present");

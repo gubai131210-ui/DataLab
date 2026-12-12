@@ -1,6 +1,7 @@
 #include "ui/life_data_regression_dialog.h"
 
 #include <QFormLayout>
+#include <QLabel>
 #include <QHBoxLayout>
 #include <QMessageBox>
 #include <QVBoxLayout>

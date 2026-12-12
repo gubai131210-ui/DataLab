@@ -1,6 +1,7 @@
 #include "ui/analyze_variability_dialog.h"
 
 #include <QAbstractItemView>
+#include <QLabel>
 #include <QHBoxLayout>
 #include <QMessageBox>
 #include <QVBoxLayout>
@@ -47,7 +48,7 @@ AnalyzeVariabilityDialog::AnalyzeVariabilityDialog(
     factor_wrap->addWidget(new QLabel(QStringLiteral("因子列（2 水平）"), layout_body));
     factor_wrap->addWidget(factor_list_, 1);
     auto* rep_wrap = new QVBoxLayout();
-    rep_wrap->addWidget(new QLabel(QStringLiteral("重复响应列")), layout_body);
+    rep_wrap->addWidget(new QLabel(QStringLiteral("重复响应列"), layout_body));
     rep_wrap->addWidget(replicate_list_, 1);
     layout_h->addLayout(factor_wrap, 1);
     layout_h->addLayout(rep_wrap, 1);

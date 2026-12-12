@@ -1,6 +1,7 @@
 #include "ui/glm_three_factor_dialog.h"
 
 #include <QFormLayout>
+#include <QLabel>
 #include <QHBoxLayout>
 #include <QMessageBox>
 #include <QVBoxLayout>
