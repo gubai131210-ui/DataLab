@@ -40,7 +40,26 @@ jobs:
             "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR" "-DCMAKE_C_COMPILER=$compiler/gcc.exe" `
             "-DCMAKE_CXX_COMPILER=$compiler/g++.exe"
       - name: Build
-        run: cmake --build build --parallel 2
+        run: |
+          # Keep independent diagnostics visible even when the raw logs require sign-in.
+          $reported = 0
+          cmake --build build --parallel 2 -- -k 5 2>&1 | ForEach-Object {
+            $line = $_.ToString()
+            Write-Host $line
+            if ($reported -lt 10) {
+              $message = $line.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')
+              if ($line -match '^(?<path>.+?):(?<row>\d+):(?:\d+:)?\s*(?:fatal )?error:') {
+                $path = $Matches.path.Replace('\','/').Replace("$($pwd.Path.Replace('\','/'))/",'')
+                $path = $path.Replace('%','%25').Replace(':','%3A').Replace(',','%2C')
+                Write-Host "::error file=$path,line=$($Matches.row)::$message"
+                $reported++
+              } elseif ($line -match 'undefined reference|multiple definition|fatal error:|AutoMoc .*error|^FAILED:') {
+                Write-Host "::error::$message"
+                $reported++
+              }
+            }
+          }
+          exit $LASTEXITCODE
       - name: Layering check
         run: ./tools/check_layering.ps1
       - name: Test
