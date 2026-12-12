@@ -113,6 +113,95 @@ void apply_special_cause_selection(
         datalab::domain::statistics::parse_special_cause_tests(text);
 }
 
+std::vector<InputSpec> classification_inputs()
+{
+    InputSpec method{QStringLiteral("classification_method"), QStringLiteral("分析方法"),
+                     QStringLiteral("lda")};
+    method.kind = InputKind::choice;
+    method.choices = {
+        {QStringLiteral("lda"), QStringLiteral("线性判别 · 训练集描述")},
+        {QStringLiteral("compare"), QStringLiteral("交叉验证 · 比较两个模型")},
+        {QStringLiteral("gaussian_nb"), QStringLiteral("交叉验证 · 高斯朴素贝叶斯")},
+        {QStringLiteral("knn"), QStringLiteral("交叉验证 · K 近邻")}};
+    method.help = QStringLiteral("交叉验证只用训练行估计标准化参数。重复测量同一零件时，可用零件编号作为批次。");
+    InputSpec folds{QStringLiteral("cv_folds"), QStringLiteral("验证折数"), QStringLiteral("5")};
+    folds.kind = InputKind::integer;
+    folds.minimum = 2;
+    folds.maximum = 20;
+    folds.help = QStringLiteral("不选批次时按类别分层，每类有效行数至少等于折数。选批次后同一批次整批留出。");
+    InputSpec k{QStringLiteral("cv_neighbors"), QStringLiteral("邻居数 K"), QStringLiteral("5")};
+    k.kind = InputKind::integer;
+    k.minimum = 1;
+    k.help = QStringLiteral("标准化后按欧氏距离等权投票。K 不能超过任一折的训练行数。大数据可单独选朴素贝叶斯。");
+    return {method, folds, k};
+}
+
+AnalysisApplyResult apply_classification(
+    AnalysisConfiguration& config, const datalab::application::AnalysisIntent& intent)
+{
+    datalab::domain::DiscriminantConfiguration settings;
+    const auto method = normalize(intent.line_text("classification_method"));
+    if (!method.empty()) {
+        settings.method = method;
+    }
+    if (settings.method != "lda" && settings.method != "compare"
+        && settings.method != "gaussian_nb" && settings.method != "knn") {
+        return apply_error(QStringLiteral("方法无效"), QStringLiteral("请重新选择分类方法。"),
+                           QStringLiteral("classification_method"));
+    }
+    const int response = intent.first_role_index("response");
+    if (response < 0) {
+        return apply_error(QStringLiteral("未选择响应"), QStringLiteral("请选择类别响应列。"),
+                           QStringLiteral("response"));
+    }
+    settings.response_column = static_cast<std::size_t>(response);
+    if (settings.method != "lda") {
+        const int batch = intent.first_role_index("cv_batch");
+        if (batch == response) {
+            return apply_error(QStringLiteral("批次无效"), QStringLiteral("批次列不能与类别列相同。"),
+                               QStringLiteral("cv_batch"));
+        }
+        if (batch >= 0) {
+            settings.batch_column = static_cast<std::size_t>(batch);
+        }
+        if (!intent.line_text("cv_folds").empty()) {
+            const auto folds = intent.line_int("cv_folds");
+            if (!folds || *folds < 2 || *folds > 20) {
+                return apply_error(QStringLiteral("折数无效"), QStringLiteral("请输入 2 至 20 的整数。"),
+                                   QStringLiteral("cv_folds"));
+            }
+            settings.folds = static_cast<std::size_t>(*folds);
+        }
+        if (settings.method != "gaussian_nb" && !intent.line_text("cv_neighbors").empty()) {
+            const auto k = intent.line_int("cv_neighbors");
+            if (!k || *k < 1) {
+                return apply_error(QStringLiteral("邻居数无效"), QStringLiteral("请输入正整数。"),
+                                   QStringLiteral("cv_neighbors"));
+            }
+            settings.neighbors = static_cast<std::size_t>(*k);
+        }
+    }
+    auto& columns = settings.predictor_columns;
+    for (const auto index : intent.role_indices("predictors")) {
+        const auto column = static_cast<std::size_t>(index);
+        if (index < 0 || column == settings.response_column || column == settings.batch_column
+            || std::find(columns.begin(), columns.end(), column) != columns.end()) {
+            return apply_error(QStringLiteral("预测列无效"),
+                               QStringLiteral("预测变量不能重复，也不能包含类别或批次列。"),
+                               QStringLiteral("predictors"));
+        }
+        columns.push_back(column);
+    }
+    if (columns.empty()) {
+        return apply_error(QStringLiteral("未选择预测变量"), QStringLiteral("请至少选择一个数值预测列。"),
+                           QStringLiteral("predictors"));
+    }
+    config.analysis_name = settings.method == "lda" ? "线性判别分析" : "分类模型交叉验证";
+    config.chart_type = "discriminant";
+    config.discriminant = std::move(settings);
+    return {};
+}
+
 InputSpec one_way_method_input()
 {
     InputSpec spec{QStringLiteral("one_way_method"), QStringLiteral("分析方法"),
@@ -2450,35 +2539,18 @@ const std::vector<AnalysisCommand>& all()
             QStringLiteral("回归")},
         {
             QStringLiteral("discriminant"),
-            QStringLiteral("线性判别分析"),
-            QStringLiteral("Discriminant Analysis"),
+            QStringLiteral("线性判别与分类验证"),
+            QStringLiteral("线性判别与分类验证"),
             QStringLiteral("统计"),
             QStringLiteral("scatter"),
             false, true,
-            {{QStringLiteral("response"), QStringLiteral("类别响应"), false, false},
-             {QStringLiteral("predictors"), QStringLiteral("数值预测变量"), true, false}},
-            {},
-            [](AnalysisConfiguration& c, const datalab::application::AnalysisIntent& d) -> AnalysisApplyResult {
-                const int response = d.first_role_index("response");
-                if (response < 0) {
-                    return apply_error(QStringLiteral("未选择响应"),
-                                       QStringLiteral("请选择类别响应列。"));
-                }
-                c.analysis_name = "线性判别分析";
-                c.chart_type = "discriminant";
-                c.discriminant.response_column = static_cast<std::size_t>(response);
-                for (const int column : d.role_indices("predictors")) {
-                    if (column >= 0) {
-                        c.discriminant.predictor_columns.push_back(
-                            static_cast<std::size_t>(column));
-                    }
-                }
-                if (c.discriminant.predictor_columns.empty()) {
-                    return apply_error(QStringLiteral("未选择预测变量"),
-                                       QStringLiteral("请至少选择一个数值预测列。"));
-                }
-                return {};
-            },
+            {{QStringLiteral("response"), QStringLiteral("类别响应"), false, false,
+              {datalab::domain::ColumnType::categorical, datalab::domain::ColumnType::numeric}},
+             {QStringLiteral("predictors"), QStringLiteral("数值预测变量"), true, false,
+              {datalab::domain::ColumnType::numeric}},
+             {QStringLiteral("cv_batch"), QStringLiteral("批次 / 零件编号"), false, true}},
+            classification_inputs(),
+            apply_classification,
             AnalysisService::discriminant,
             QStringLiteral("多变量")},
         {

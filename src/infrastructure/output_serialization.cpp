@@ -1320,6 +1320,19 @@ void write_interpretation_facts(
                     static_cast<int>(facts.discriminant->predictor_count));
         disc.insert(QStringLiteral("train_accuracy"),
                     optional_number(facts.discriminant->train_accuracy));
+        if (!facts.discriminant->validation.empty()) {
+            QJsonArray scores;
+            for (const auto& score : facts.discriminant->validation) {
+                QJsonObject item;
+                item.insert(QStringLiteral("method"), QString::fromStdString(score.method));
+                item.insert(QStringLiteral("accuracy"), score.accuracy);
+                item.insert(QStringLiteral("balanced_accuracy"), score.balanced_accuracy);
+                item.insert(QStringLiteral("macro_f1"), score.macro_f1);
+                item.insert(QStringLiteral("errors"), static_cast<qint64>(score.errors));
+                scores.append(item);
+            }
+            disc.insert(QStringLiteral("validation"), scores);
+        }
         serialized.insert(QStringLiteral("discriminant"), disc);
     }
     if (facts.ccf.has_value()) {
@@ -3821,6 +3834,17 @@ void read_interpretation_facts(
             discriminant.value(QStringLiteral("predictor_count")).toInt(0));
         value.train_accuracy =
             read_optional(discriminant.value(QStringLiteral("train_accuracy")));
+        for (const auto entry : discriminant.value(QStringLiteral("validation")).toArray()) {
+            const auto item = entry.toObject();
+            const auto method = item.value(QStringLiteral("method")).toString().toStdString();
+            const auto accuracy = read_optional(item.value(QStringLiteral("accuracy")));
+            const auto balanced = read_optional(item.value(QStringLiteral("balanced_accuracy")));
+            const auto f1 = read_optional(item.value(QStringLiteral("macro_f1")));
+            const auto errors = read_optional_size(item.value(QStringLiteral("errors")));
+            if ((method == "gaussian_nb" || method == "knn") && accuracy && balanced && f1 && errors) {
+                value.validation.push_back({method, *accuracy, *balanced, *f1, *errors});
+            }
+        }
         facts.discriminant = std::move(value);
     }
     const QJsonObject ccf = serialized.value(QStringLiteral("ccf")).toObject();
@@ -5782,6 +5806,17 @@ QJsonObject output_page_to_json(const domain::OutputPage& page)
                   static_cast<qint64>(page.configuration.time_series.validation_horizon));
     object.insert(QStringLiteral("validation_step"),
                   static_cast<qint64>(page.configuration.time_series.validation_step));
+    const auto& classification = page.configuration.discriminant;
+    if (classification.response_column || classification.method != "lda") {
+        QJsonObject options;
+        options.insert(QStringLiteral("method"), QString::fromStdString(classification.method));
+        options.insert(QStringLiteral("response"), optional_size(classification.response_column));
+        options.insert(QStringLiteral("predictors"), size_array(classification.predictor_columns));
+        options.insert(QStringLiteral("batch"), optional_size(classification.batch_column));
+        options.insert(QStringLiteral("folds"), static_cast<qint64>(classification.folds));
+        options.insert(QStringLiteral("neighbors"), static_cast<qint64>(classification.neighbors));
+        object.insert(QStringLiteral("classification_options"), options);
+    }
     object.insert(QStringLiteral("pca_variable_columns"),
                   size_array(page.configuration.pca.variable_columns));
     object.insert(QStringLiteral("pca_mode"),
@@ -6613,6 +6648,16 @@ domain::OutputPage output_page_from_json(const QJsonObject& object)
     page.configuration.time_series.validation_step =
         static_cast<std::size_t>(object.value(QStringLiteral("validation_step"))
                                       .toInteger(1));
+    const auto classification = object.value(QStringLiteral("classification_options")).toObject();
+    if (!classification.isEmpty()) {
+        auto& cfg = page.configuration.discriminant;
+        cfg.method = classification.value(QStringLiteral("method")).toString("lda").toStdString();
+        cfg.response_column = read_optional_size(classification.value(QStringLiteral("response")));
+        cfg.batch_column = read_optional_size(classification.value(QStringLiteral("batch")));
+        cfg.predictor_columns = to_sizes(classification.value(QStringLiteral("predictors")).toArray());
+        cfg.folds = read_optional_size(classification.value(QStringLiteral("folds"))).value_or(5);
+        cfg.neighbors = read_optional_size(classification.value(QStringLiteral("neighbors"))).value_or(5);
+    }
     page.configuration.pca.variable_columns =
         to_sizes(object.value(QStringLiteral("pca_variable_columns")).toArray());
     page.configuration.pca.mode =

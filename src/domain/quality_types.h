@@ -403,6 +403,10 @@ struct AcceleratedLifeConfiguration {
 struct DiscriminantConfiguration {
     std::optional<std::size_t> response_column;
     std::vector<std::size_t> predictor_columns;
+    std::string method = "lda";
+    std::optional<std::size_t> batch_column;
+    std::size_t folds = 5;
+    std::size_t neighbors = 5;
 };
 
 struct CcfConfiguration {
@@ -1811,11 +1815,20 @@ struct AcceleratedLifeFacts {
     std::optional<double> b90_at_use_stress;
 };
 
+struct ClassificationScore {
+    std::string method;
+    double accuracy = 0.0;
+    double balanced_accuracy = 0.0;
+    double macro_f1 = 0.0;
+    std::size_t errors = 0;
+};
+
 struct DiscriminantFacts {
     std::size_t n = 0;
     std::size_t class_count = 0;
     std::size_t predictor_count = 0;
     std::optional<double> train_accuracy;
+    std::vector<ClassificationScore> validation;
 };
 
 struct CcfFacts {

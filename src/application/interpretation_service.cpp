@@ -1558,7 +1558,22 @@ void InterpretationService::enrich(domain::OutputPage& page)
             + "。系数描述相对参考类别的对数优势证据。");
         limitations.bullets.push_back("非有序 Logistic；非 Minitab golden。");
     }
-    if (page.facts.discriminant.has_value()) {
+    if (page.facts.discriminant && !page.facts.discriminant->validation.empty()) {
+        for (const auto& score : page.facts.discriminant->validation) {
+            std::ostringstream text;
+            text.precision(5);
+            text << (score.method == "knn" ? "K 近邻" : "高斯朴素贝叶斯")
+                 << "在留出行上误判 " << score.errors << " 行，准确率 "
+                 << 100 * score.accuracy << "%，平衡准确率 " << 100 * score.balanced_accuracy
+                 << "%，宏平均 F1 为 " << score.macro_f1 << "。";
+            conclusion.bullets.push_back(text.str());
+        }
+        advice.bullets.push_back(
+            "优先检查关键缺陷类的漏判数和召回率。混淆矩阵按实际类别分行，非对角项表示误判。");
+        limitations.bullets.push_back(page.configuration.discriminant.batch_column
+            ? "同一批次只进入一个验证折。上线前请用未参与选模的新批次复核。"
+            : "当前按类别分层。如同一零件或批次有重复记录，请指定批次列后重新验证。");
+    } else if (page.facts.discriminant.has_value()) {
         const auto& facts = *page.facts.discriminant;
         conclusion.bullets.push_back(
             "线性判别：N = " + std::to_string(facts.n)

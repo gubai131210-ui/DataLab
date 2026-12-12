@@ -6,6 +6,9 @@
 
 ## 自动化证据
 
+- [x] [分类数值验证](research/classification-validation-2026-12-12.md)覆盖 75 组输入，15,293 项检查通过，含逐行预测、分折、指标与异常输入。
+- [x] 独立 C++ 结果装配检查覆盖分类比较、单模型结果、误判原表行、留出标签交换、常量列及缺失排除。
+
 - [x] [Welch 和 Games–Howell 离线对照](research/welch-numeric-checks-2026-12-12.md)覆盖 109 组输入，3,293 项检查通过。脚本为 `scripts/verify_welch_numeric.py`。
 - [x] 独立 C++ 结果页检查覆盖缺失行、组对回溯、N/F 绑定和百万行模拟数据。此处仅检查数据装配与计算过程。
 
@@ -220,6 +223,10 @@
 - [x] Track B4–B5：I-MR 历史/阶段参数表；`special_cause_rules` 交叉 Run Chart/ANOM/Zone。
 
 ## 中文路径 Qt Creator 手工验收
+
+- [ ] 运行 `analysis_setup_dialog_test` 和 `p3_batch3_ordinal_lda_ccf_correlogram_test`。旧判别分析默认保持 LDA，交叉验证显示批次和折数，仅用贝叶斯时隐藏 K。
+- [ ] 对[模拟批次数据](../samples/statistical_inference/classification_batches.csv)执行双模型比较，核对误判 11 / 14 行。点选热图 HighR 行、OK 列，对照实际原表行，重开报告检查参数、计数、计算过程和解释。
+- [ ] 核对分类验证对重复列、类别列混入预测列、批次数不足、训练集缺类、过大的 K 的提示。LDA 奇异输入不得生成准确率。
 
 - [ ] 运行 `analysis_intent_test`、`quality_statistics_test`、`output_serialization_test`、`chart_renderer_test`，检查新增方法、无效置信水平、分数自由度、零对显著与差值零线。
 - [ ] 导入 [三机台读数](../samples/statistical_inference/welch_machines.csv)，选单因素 ANOVA，`Measurement` 为响应，`Machine` 为因子。95% Welch + Games–Howell 应仅 A−C 显著。单击组对检查源行，悬停检查完整标签。

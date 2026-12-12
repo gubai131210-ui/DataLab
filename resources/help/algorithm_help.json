@@ -14198,22 +14198,31 @@
     },
     {
       "id": "discriminant",
-      "title": "线性判别分析",
+      "title": "线性判别与分类验证",
       "category": "多变量",
       "menu_path": "统计 > 多变量",
       "aliases": [
         "discriminant",
-        "LDA"
+        "线性判别分析",
+        "LDA",
+        "机器学习",
+        "KNN",
+        "K 近邻",
+        "GaussianNB",
+        "高斯朴素贝叶斯",
+        "交叉验证",
+        "混淆矩阵"
       ],
-      "implemented_status": "formula_reference",
-      "purpose": "用等协方差线性判别对类别响应分类并报告混淆矩阵。",
-      "method_overview": "类均值、合并协方差、线性得分与先验。",
-      "input_description": "类别响应 + ≥1 数值预测；≥2 类。",
-      "missing_value_policy": "空单元格、*、NA、N/A、NaN 视为缺失。跳过不完整行。",
+      "implemented_status": "implemented",
+      "purpose": "描述类别的可分性，或用留出记录比较 K 近邻和高斯朴素贝叶斯对不同缺陷的识别能力。",
+      "method_overview": "线性判别默认展示训练表现。交叉验证可单独运行一个模型，也可在相同分折上比较两种模型。每个验证样本只预测一次。",
+      "input_description": "类别响应可为文本或数值编码。选择至少一个数值预测列。若同批次或同一零件有多次测量，请选择批次或零件编号作为分组列。",
+      "missing_value_policy": "先排除指定行，再跳过无效响应、预测值或已选批次缺失的行。只用完整记录建立类别。",
       "calculation_steps": [
-        "估计类均值与合并协方差",
-        "线性得分分类",
-        "输出混淆矩阵"
+        "选择线性判别，或切换到交叉验证并设置折数。K 近邻还需指定邻居数。",
+        "未选批次时按类别分层。选择批次时按批次整体留出，检查每折训练集都包含全部类别。",
+        "每折只用训练行计算均值和标准差，忽略训练折内恒定的预测列。",
+        "汇总全部留出行的预测，核对误判记录、混淆矩阵、召回率和平衡准确率。"
       ],
       "symbol_definitions": [
         {
@@ -14226,14 +14235,34 @@
         }
       ],
       "decision_rules": [
-        "训练准确率不能外推为工艺判定。"
+        "训练准确率只描述训练样本。评估新批次时应重点看按批次留出后的各类召回率。",
+        "某类未被预测时，精确率显示为横线。该类有实际样本时召回率和 F1 均为零。",
+        "K 近邻等距离时优先取原表较早的行。投票或贝叶斯得分相同，按类别名的 UTF-8 字节顺序取首项。"
       ],
-      "invalid_input_conditions": "类过小或协方差奇异。",
-      "output_description": "类均值、混淆矩阵、LD 投影散点。",
-      "output_interpretation": "看类可分性与误分模式。",
+      "invalid_input_conditions": "至少两类。线性判别要求每类至少两行且合并协方差可逆。分层验证每类行数至少等于折数。分批验证批次数至少等于折数，训练折不能缺类。K 不得超过任一折训练行数。",
+      "output_description": "线性判别显示类均值、训练混淆矩阵和判别得分。交叉验证显示指标表、各类漏判数及混淆计数。类别不超过 24 个时显示热图，更多类别用非零计数表。",
+      "output_interpretation": "热图每行对应实际类别，各列为预测类别，数值是行内百分比。检查非对角项和误判记录，重点关注关键缺陷误判为合格的次数。",
       "assumptions_and_boundaries": "不做 QDA；非 Minitab golden。",
       "interpretation_limits": "解释层只陈述统计证据，不写过程合格、量具通过或规格已满足。",
       "formula_blocks": [
+        {
+          "title": "训练折标准化与 K 近邻",
+          "plain_text": "z = (x − μ训练) / σ训练，d² = Σ(zⱼ − zᵢⱼ)²。",
+          "explanation": "标准差的分母为训练行数。选距离最小的 K 条训练记录，每条一票。",
+          "conditions": "只在相同验证折内比较。"
+        },
+        {
+          "title": "高斯朴素贝叶斯",
+          "plain_text": "g_c = log π_c − ½Σ[log v_cj + (z_j − μ_cj)² / v_cj]。",
+          "explanation": "π_c 为训练折类别比例，v_cj 为类内总体方差加 10⁻⁹，取得分最高的类别。",
+          "conditions": "假设给定类别后各特征条件独立，类内近似正态。"
+        },
+        {
+          "title": "不均衡类别的评价",
+          "plain_text": "召回率 = 正确数 / 实际数。F1 = 2 × 正确数 / (实际数 + 预测数)。",
+          "explanation": "各类别召回率等权平均得到平衡准确率，各类别 F1 等权平均得到宏平均 F1。",
+          "conditions": "先合并留出预测，再按实际类别计数。"
+        },
         {
           "title": "线性得分",
           "plain_text": "δ_c(x)=x'Σ^{-1}μ_c−½μ_c'Σ^{-1}μ_c+log π_c。",
@@ -14244,6 +14273,30 @@
       ],
       "reference_links": [
         {
+          "label": "scikit-learn · K 近邻",
+          "url": "https://scikit-learn.org/stable/modules/generated/sklearn.neighbors.KNeighborsClassifier.html",
+          "accessed": "2026-12-12",
+          "kind": "reference"
+        },
+        {
+          "label": "scikit-learn · 高斯朴素贝叶斯",
+          "url": "https://scikit-learn.org/stable/modules/generated/sklearn.naive_bayes.GaussianNB.html",
+          "accessed": "2026-12-12",
+          "kind": "reference"
+        },
+        {
+          "label": "scikit-learn · 批次隔离",
+          "url": "https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.GroupKFold.html",
+          "accessed": "2026-12-12",
+          "kind": "reference"
+        },
+        {
+          "label": "scikit-learn · 平衡准确率",
+          "url": "https://scikit-learn.org/stable/modules/generated/sklearn.metrics.balanced_accuracy_score.html",
+          "accessed": "2026-12-12",
+          "kind": "reference"
+        },
+        {
           "label": "官方多元分析总览",
           "url": "https://support.minitab.com/en-us/minitab/help-and-how-to/statistical-modeling/multivariate/supporting-topics/basics/multivariate-analyses-in-minitab/",
           "accessed": "2026-08-21",
@@ -14251,6 +14304,11 @@
         }
       ],
       "source_documents": [
+        {
+          "label": "分类模型验证记录",
+          "path": "docs/research/classification-validation-2026-12-12.md",
+          "section": ""
+        },
         {
           "label": "P3 research",
           "path": "docs/research/p3_discriminant.md",

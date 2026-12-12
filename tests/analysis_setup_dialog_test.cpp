@@ -1,6 +1,7 @@
 #include "ui/analysis_commands.h"
 #include "ui/analysis_setup_dialog.h"
 
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QLabel>
@@ -17,6 +18,7 @@ class AnalysisSetupDialogTest final : public QObject {
 
 private slots:
     void inputSchemaCreatesTypedControls();
+    void switchesClassificationControls();
     void invalidSubmissionKeepsDialogOpen();
     void commandSchemaHasStableIdentifiers();
     void runButtonUsesAnalysisLabel();
@@ -24,6 +26,48 @@ private slots:
     void roleLimitsKeepTheOriginalColumn();
     void validationOpensAdvancedSettingsAndRestoresHelp();
 };
+
+void AnalysisSetupDialogTest::switchesClassificationControls()
+{
+    const auto* command = analysis_commands::find(QStringLiteral("discriminant"));
+    QVERIFY(command);
+    AnalysisSetupDialog dialog(command->dialog_title, {"Class", "Value", "Batch"});
+    for (const auto& role : command->roles) {
+        dialog.add_role(role);
+    }
+    for (const auto& input : command->inputs) {
+        dialog.add_input(input);
+    }
+    auto* method = dialog.findChild<QComboBox*>(QStringLiteral("classification_method"));
+    auto* batch = dialog.findChild<QListWidget*>(QStringLiteral("cv_batch"));
+    auto* folds = dialog.findChild<QSpinBox*>(QStringLiteral("cv_folds"));
+    auto* k = dialog.findChild<QSpinBox*>(QStringLiteral("cv_neighbors"));
+    QVERIFY(method && batch && folds && k);
+    dialog.show();
+    QVERIFY(batch->isHidden() && folds->isHidden() && k->isHidden());
+    method->setCurrentIndex(method->findData(QStringLiteral("compare")));
+    QVERIFY(!batch->isHidden() && !folds->isHidden() && !k->isHidden());
+    QCOMPARE(folds->value(), 5);
+    method->setCurrentIndex(method->findData(QStringLiteral("gaussian_nb")));
+    QVERIFY(!batch->isHidden() && !folds->isHidden() && k->isHidden());
+    method->setCurrentIndex(method->findData(QStringLiteral("lda")));
+    QVERIFY(batch->isHidden() && folds->isHidden() && k->isHidden());
+
+    datalab::application::AnalysisIntent intent;
+    intent.roles["response"] = {0};
+    intent.roles["predictors"] = {1};
+    intent.roles["cv_batch"] = {2};
+    datalab::domain::AnalysisConfiguration config;
+    QVERIFY(command->apply(config, intent).valid);
+    QVERIFY(!config.discriminant.batch_column);
+    intent.inputs["classification_method"] = "compare";
+    QVERIFY(command->apply(config, intent).valid);
+    QVERIFY(config.discriminant.batch_column && *config.discriminant.batch_column == 2);
+    intent.roles["predictors"] = {1, 2};
+    QVERIFY(!command->apply(config, intent).valid);
+    intent.roles["predictors"] = {0};
+    QVERIFY(!command->apply(config, intent).valid);
+}
 
 void AnalysisSetupDialogTest::inputSchemaCreatesTypedControls()
 {

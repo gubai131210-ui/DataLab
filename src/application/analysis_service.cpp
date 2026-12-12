@@ -5,6 +5,7 @@
 #include "application/doe_pages.h"
 #include "application/output_builder.h"
 #include "application/welch_page.h"
+#include "application/classification_page.h"
 
 #include "domain/column_extract.h"
 #include "domain/graph_assembly.h"
@@ -88,7 +89,6 @@
 #include "domain/statistics/nominal_logistic.h"
 #include "domain/statistics/nonparametric_capability.h"
 #include "domain/statistics/accelerated_life.h"
-#include "domain/statistics/discriminant.h"
 #include "domain/statistics/ccf.h"
 #include "domain/statistics/correlation.h"
 #include "domain/statistics/stepwise_regression.h"
@@ -1548,9 +1548,9 @@ OutputPage finalize_page(OutputPage page)
     }
 
     for (const StatisticTable& table : page.tables) {
-        // ANOVA owns structured facts. User-defined levels such as "P",
-        // "Cpk" or "Power" are never labels of unrelated facts.
-        if (page.facts.anova.has_value()) {
+        // Factor and class names can be "P", "Cpk" or "Power". These
+        // analyses populate their own facts and never need label inference.
+        if (page.facts.anova.has_value() || page.facts.discriminant.has_value()) {
             break;
         }
         for (const std::vector<std::string>& row : table.rows) {
@@ -14067,134 +14067,15 @@ OutputPage AnalysisService::discriminant(
     const DataTable& table,
     const AnalysisConfiguration& configuration)
 {
-    if (!configuration.discriminant.response_column.has_value()
-        || configuration.discriminant.predictor_columns.empty()) {
-        return error_page("线性判别", "Discriminant Analysis",
-                          "请选择类别响应与至少一个数值预测列。");
+    auto page = make_classification_page(table, configuration);
+    if (!page.facts.discriminant) {
+        return page;
     }
-    const std::size_t response_column = *configuration.discriminant.response_column;
-    std::vector<std::string> class_labels;
-    std::map<std::string, std::size_t> class_index_map;
-    for (std::size_t row = 0; row < table.rows.size(); ++row) {
-        if (std::find(configuration.excluded_rows.cbegin(),
-                      configuration.excluded_rows.cend(), row)
-            != configuration.excluded_rows.cend()) {
-            continue;
-        }
-        if (response_column >= table.rows[row].size()) {
-            continue;
-        }
-        const std::string& cell = table.rows[row][response_column];
-        if (is_missing_cell(cell)) {
-            continue;
-        }
-        if (class_index_map.find(cell) == class_index_map.end()) {
-            class_index_map[cell] = class_labels.size();
-            class_labels.push_back(cell);
-        }
-    }
-    if (class_labels.size() < 2) {
-        return error_page("线性判别", "Discriminant Analysis",
-                          "至少需要两个类别。");
-    }
-    std::vector<std::size_t> class_index;
-    std::vector<std::vector<double>> predictors;
-    std::vector<std::size_t> source_rows;
-    for (std::size_t row = 0; row < table.rows.size(); ++row) {
-        if (std::find(configuration.excluded_rows.cbegin(),
-                      configuration.excluded_rows.cend(), row)
-            != configuration.excluded_rows.cend()) {
-            continue;
-        }
-        if (response_column >= table.rows[row].size()) {
-            continue;
-        }
-        const std::string& cell = table.rows[row][response_column];
-        if (is_missing_cell(cell) || class_index_map.find(cell) == class_index_map.end()) {
-            continue;
-        }
-        std::vector<double> values;
-        bool valid = true;
-        for (const std::size_t column : configuration.discriminant.predictor_columns) {
-            if (column >= table.rows[row].size()) {
-                valid = false;
-                break;
-            }
-            const auto parsed = parse_numeric_cell(table.rows[row][column]);
-            if (!parsed.has_value()) {
-                valid = false;
-                break;
-            }
-            values.push_back(*parsed);
-        }
-        if (!valid) {
-            continue;
-        }
-        class_index.push_back(class_index_map[cell]);
-        predictors.push_back(std::move(values));
-        source_rows.push_back(row);
-    }
-    const auto result = datalab::domain::statistics::linear_discriminant(
-        class_index, predictors, class_labels);
-    OutputPage page;
-    page.id = new_id("discriminant");
-    page.title = "线性判别分析";
-    page.method_name = "Linear Discriminant Analysis";
-    page.configuration = configuration;
-    page.parameter_summary = "N = " + std::to_string(result.observation_count)
-        + "    类数 = " + std::to_string(result.class_count)
-        + "    准确率 ≈ " + format_number(result.train_accuracy);
-    page.diagnostics = result.diagnostics;
-    StatisticTable means;
-    means.title = "类均值";
-    means.headers = {"Class", "N"};
-    for (const std::size_t column : configuration.discriminant.predictor_columns) {
-        means.headers.push_back(column_label(table, column));
-    }
-    for (std::size_t cls = 0; cls < result.class_means.size(); ++cls) {
-        std::vector<std::string> row = {
-            cls < class_labels.size() ? class_labels[cls] : "?",
-            cls < result.class_sizes.size() ? std::to_string(result.class_sizes[cls]) : "*"};
-        for (double value : result.class_means[cls]) {
-            row.push_back(format_number(value));
-        }
-        means.rows.push_back(std::move(row));
-    }
-    page.tables.push_back(std::move(means));
-    StatisticTable confusion;
-    confusion.title = "训练集混淆矩阵";
-    confusion.headers = {"Actual \\ Predicted"};
-    for (const std::string& label : class_labels) {
-        confusion.headers.push_back(label);
-    }
-    for (std::size_t actual = 0; actual < result.confusion.size(); ++actual) {
-        std::vector<std::string> row = {
-            actual < class_labels.size() ? class_labels[actual] : "?"};
-        for (std::size_t predicted = 0; predicted < result.confusion[actual].size();
-             ++predicted) {
-            row.push_back(std::to_string(result.confusion[actual][predicted]));
-        }
-        confusion.rows.push_back(std::move(row));
-    }
-    page.tables.push_back(std::move(confusion));
-    if (result.ld1.size() == result.ld2.size() && !result.ld1.empty()) {
-        PlotSpec plot;
-        plot.kind = PlotKind::scatter;
-        plot.title = "LD 投影（示意）";
-        plot.x_axis_title = "LD1";
-        plot.y_axis_title = "LD2";
-        plot.x_values = result.ld1;
-        plot.values = result.ld2;
-        plot.source_rows = source_rows;
-        page.plots.push_back(std::move(plot));
-    }
-    domain::DiscriminantFacts facts;
-    facts.n = result.observation_count;
-    facts.class_count = result.class_count;
-    facts.predictor_count = result.predictor_count;
-    facts.train_accuracy = result.train_accuracy;
-    page.facts.discriminant = facts;
-    return finalize_page(std::move(page));
+    // Matrix cells reference sets of rows, not individual point indices.
+    auto rows = std::move(page.method_metadata.source_rows);
+    auto output = finalize_page(std::move(page));
+    output.method_metadata.source_rows = std::move(rows);
+    return output;
 }
 
 OutputPage AnalysisService::ccf(

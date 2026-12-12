@@ -282,6 +282,8 @@ add_library(datalab_domain STATIC
     src/domain/statistics/accelerated_life.h
     src/domain/statistics/discriminant.cpp
     src/domain/statistics/discriminant.h
+    src/domain/statistics/classification_cv.cpp
+    src/domain/statistics/classification_cv.h
     src/domain/statistics/ccf.cpp
     src/domain/statistics/ccf.h
     src/domain/statistics/stepwise_regression.cpp
@@ -352,6 +354,8 @@ add_library(datalab_application STATIC
     src/application/analysis_service.cpp
     src/application/welch_page.cpp
     src/application/welch_page.h
+    src/application/classification_page.cpp
+    src/application/classification_page.h
     src/application/analysis_service.h
     src/application/interpretation_service.cpp
     src/application/interpretation_service.h

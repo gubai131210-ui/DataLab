@@ -20,6 +20,9 @@ class P3Batch3OrdinalLdaCcfCorrelogramTest final : public QObject {
 private slots:
     void ordinalRecoversOrderedSignal();
     void ldaSeparatesTwoClasses();
+    void classificationValidationUsesHeldOutRows();
+    void heldOutLabelsCannotBreakPredictionTies();
+    void rejectsNonEstimableClassifications();
     void ccfPeakAtLagZeroForAlignedSeries();
     void correlogramPageAndRoundTrip();
 };
@@ -43,19 +46,138 @@ void P3Batch3OrdinalLdaCcfCorrelogramTest::ordinalRecoversOrderedSignal()
 
 void P3Batch3OrdinalLdaCcfCorrelogramTest::ldaSeparatesTwoClasses()
 {
-    // # source: formula_reference — two well-separated classes → high accuracy.
+    // Include independent within-class variation in both predictors. A
+    // perfectly collinear pair belongs to the singular-input test below.
     std::vector<std::vector<double>> predictors;
     std::vector<std::size_t> classes;
     for (int i = 0; i < 20; ++i) {
-        predictors.push_back({0.1 * i, 0.05 * i});
+        predictors.push_back({0.1 * i, 0.05 * i + 0.01 * (i % 3)});
         classes.push_back(0);
-        predictors.push_back({8.0 + 0.1 * i, 9.0 + 0.05 * i});
+        predictors.push_back({8.0 + 0.1 * i, 9.0 + 0.05 * i + 0.01 * (i % 3)});
         classes.push_back(1);
     }
     const auto result = datalab::domain::statistics::linear_discriminant(
         classes, predictors, {"A", "B"});
     QVERIFY(result.train_accuracy > 0.9);
     QCOMPARE(result.class_count, std::size_t{2});
+}
+
+void P3Batch3OrdinalLdaCcfCorrelogramTest::classificationValidationUsesHeldOutRows()
+{
+    DataTable table;
+    table.columns = {"Class", "X", "Lot"};
+    table.rows = {{"P", "0", "A"}, {"ghost", "NA", "A"}, {"Cpk", "10", "A"},
+                  {"P", "1", "B"}, {"Cpk", "9", "B"}, {"P", "10", "C"},
+                  {"Cpk", "0", "C"}, {"P", "0", "D"}, {"Cpk", "10", "D"},
+                  {"excluded", "4", "E"}, {"missing batch", "4", ""}};
+    AnalysisConfiguration config;
+    auto& cfg = config.discriminant;
+    cfg.method = "compare";
+    cfg.folds = 2;
+    cfg.neighbors = 1;
+    cfg.response_column = 0;
+    cfg.predictor_columns = {1};
+    cfg.batch_column = 2;
+    for (std::size_t i = 0; i < table.rows.size(); ++i) {
+        table.row_ids.push_back(1000 + i);
+    }
+    config.excluded_rows = {9};
+    const auto page = datalab::application::AnalysisService::discriminant(table, config);
+    QVERIFY(page.facts.discriminant && !page.facts.capability);
+    const auto& facts = *page.facts.discriminant;
+    QVERIFY(!facts.train_accuracy);
+    QCOMPARE(facts.validation.size(), std::size_t{2});
+    QCOMPARE(facts.n, std::size_t{8});
+    QCOMPARE(facts.class_count, std::size_t{2});
+    QCOMPARE(page.method_metadata.missing_count, std::size_t{2});
+    QCOMPARE(page.method_metadata.source_rows.size(), std::size_t{8});
+    QCOMPARE(page.plots.size(), std::size_t{2});
+    QCOMPARE(page.computation_traces.size(), std::size_t{2});
+    const auto& knn = page.plots.at(1);
+    QCOMPARE(knn.member_source_rows.size(), std::size_t{4});
+    QCOMPARE(knn.member_source_rows.at(1), std::vector<std::size_t>({6}));
+    QCOMPARE(knn.member_source_rows.at(2), std::vector<std::size_t>({5}));
+    QCOMPARE(knn.matrix_values.at(0).at(1), 25.0);
+    QCOMPARE(facts.validation[1].accuracy, 0.75);
+    QCOMPARE(facts.validation[1].balanced_accuracy, 0.75);
+    const auto& errors = page.tables.back();
+    QVERIFY(!errors.row_ids.empty());
+    QCOMPARE(errors.row_ids.size(), errors.rows.size());
+    for (std::size_t i = 0; i < errors.rows.size(); ++i) {
+        QCOMPARE(errors.rows[i][0], std::to_string(errors.row_ids[i]));
+        QVERIFY(errors.row_ids[i] >= 1000 && errors.row_ids[i] <= 1008);
+    }
+    const auto saved = datalab::infrastructure::output_page_to_json(page);
+    auto restored = datalab::infrastructure::output_page_from_json(saved);
+    QVERIFY(restored.facts.discriminant.has_value());
+    QCOMPARE(restored.configuration.discriminant.method, cfg.method);
+    QCOMPARE(restored.configuration.discriminant.batch_column, cfg.batch_column);
+    QCOMPARE(restored.configuration.discriminant.predictor_columns, cfg.predictor_columns);
+    QCOMPARE(restored.configuration.discriminant.response_column, cfg.response_column);
+    QCOMPARE(restored.configuration.discriminant.neighbors, cfg.neighbors);
+    QCOMPARE(restored.configuration.discriminant.folds, cfg.folds);
+    QCOMPARE(restored.facts.discriminant->validation.at(1).errors, std::size_t{2});
+    QCOMPARE(restored.plots.at(1).member_source_rows.at(1), knn.member_source_rows.at(1));
+    QCOMPARE(restored.tables.back().row_ids, errors.row_ids);
+    datalab::application::InterpretationService::enrich(restored);
+    QVERIFY(!restored.interpretation.empty());
+}
+
+void P3Batch3OrdinalLdaCcfCorrelogramTest::heldOutLabelsCannotBreakPredictionTies()
+{
+    DataTable table;
+    table.columns = {"Class", "X", "Lot"};
+    table.rows = {{"A", "0", "hold"}, {"B", "2", "hold"},
+                  {"B", "-1", "train"}, {"A", "1", "train"}};
+    AnalysisConfiguration config;
+    auto& cfg = config.discriminant;
+    cfg.method = "compare";
+    cfg.folds = 2;
+    cfg.neighbors = 2;
+    cfg.response_column = 0;
+    cfg.predictor_columns = {1};
+    cfg.batch_column = 2;
+    for (int iteration = 0; iteration < 2; ++iteration) {
+        const auto page = datalab::application::AnalysisService::discriminant(table, config);
+        QCOMPARE(page.plots.size(), std::size_t{2});
+        for (const auto& plot : page.plots) {
+            QCOMPARE(plot.matrix_labels.at(0), std::string{"A"});
+            // X=0 stays in the predicted-A column even after swapping its true label.
+            const auto& rows = plot.member_source_rows.at(iteration == 0 ? 0 : 2);
+            QVERIFY(!rows.empty() && rows.front() == 0);
+        }
+        std::swap(table.rows[0][0], table.rows[1][0]);
+    }
+}
+
+void P3Batch3OrdinalLdaCcfCorrelogramTest::rejectsNonEstimableClassifications()
+{
+    DataTable table;
+    table.columns = {"Class", "X", "Y"};
+    table.rows = {{"P", "0", "0"}, {"P", "1", "2"},
+                  {"Q", "3", "6"}, {"Q", "4", "8"}};
+    AnalysisConfiguration config;
+    auto& cfg = config.discriminant;
+    cfg.response_column = 0;
+    cfg.predictor_columns = {1, 2};
+    const auto failed = datalab::application::AnalysisService::discriminant(table, config);
+    QVERIFY(!failed.facts.discriminant);
+    QVERIFY(failed.tables.empty() && failed.plots.empty());
+    QVERIFY(!failed.diagnostics.empty());
+    QCOMPARE(failed.diagnostics.front().code, std::string{"lda_singular"});
+    const auto same = datalab::domain::statistics::linear_discriminant(
+        {0, 0, 1, 1}, {{0.0}, {2.0}, {0.0}, {2.0}}, {"A", "B"});
+    QCOMPARE(same.predicted.size(), std::size_t{4});
+    QVERIFY(same.ld1.empty() && same.ld2.empty());
+    cfg.method = "compare";
+    cfg.folds = 2;
+    cfg.neighbors = 3;
+    const auto bad = datalab::application::AnalysisService::discriminant(table, config);
+    QVERIFY(!bad.facts.discriminant && bad.tables.empty() && bad.plots.empty());
+    QCOMPARE(bad.diagnostics.at(0).code, std::string{"cv_neighbors"});
+    cfg.batch_column = 1;
+    const auto leak = datalab::application::AnalysisService::discriminant(table, config);
+    QCOMPARE(leak.diagnostics.at(0).code, std::string{"classification_roles"});
 }
 
 void P3Batch3OrdinalLdaCcfCorrelogramTest::ccfPeakAtLagZeroForAlignedSeries()

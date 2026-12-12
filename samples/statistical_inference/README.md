@@ -39,6 +39,17 @@ SS、MS、F、P-Value。
 - A 与 B、B 与 C 均未检出显著差异。不能据此认定三台机均值相同。
 - 如只需总体判断，可选 **不等方差 · Welch 总体检验**，不计算两两比较。
 
+## classification_batches.csv
+
+100 行模拟测量，分成 10 批。类别为 OK、Thin（偏薄）和 HighR（高电阻）。
+
+1. 打开 **统计 → 多变量 → 线性判别与分类验证**，选择 **交叉验证 · 比较两个模型**。
+2. 类别响应选 `Outcome`，预测变量选 `Thickness`、`Resistance`、`Temperature`，批次选 `Batch`。
+3. 保留 5 折和 K=5。K 近邻应误判 11 行，高斯朴素贝叶斯应误判 14 行。
+4. 在混淆矩阵中找到 HighR 行、OK 列。两个模型都把 4 个高电阻样本判成 OK。对照误判表中的批次和原表行号。
+
+详见[验证记录](../../docs/research/classification-validation-2026-12-12.md)。
+
 ## regression.csv
 
 DataLab 菜单：**统计 → 线性回归**。第一列 `Response` 为响应变量，

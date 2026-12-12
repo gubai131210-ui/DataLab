@@ -116,7 +116,7 @@
 | nonparametric_capability | nonparametric_capability | nonparametric_capability | algorithm_wave4_track_test |
 | cox_regression | cox_regression | cox_regression | algorithm_wave4_track_test |
 | accelerated_life | accelerated_life | accelerated_life | algorithm_wave2_track_test |
-| discriminant | discriminant | discriminant | p3_batch3_ordinal_lda_ccf_correlogram_test |
+| discriminant（lda / compare / gaussian_nb / knn） | discriminant → make_classification_page | discriminant（train_accuracy 或 validation） | verify_classification_numeric.py / p3_batch3_ordinal_lda_ccf_correlogram_test / analysis_setup_dialog_test |
 | ccf | ccf | ccf | p3_batch3_ordinal_lda_ccf_correlogram_test |
 | correlogram | correlogram | correlogram | p3_batch3_ordinal_lda_ccf_correlogram_test |
 | stepwise_regression | stepwise_regression | stepwise_regression | p3_track_h_stepwise_km_pb_test |

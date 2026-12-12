@@ -937,6 +937,33 @@ QWidget* AnalysisSetupDialog::add_input(const analysis_commands::InputSpec& spec
     target_layout->addRow(
         make_field_label(display_label, QStringLiteral(":/icons/settings.svg"), optional, this),
         editor);
+    if (spec.id == QStringLiteral("classification_method")) {
+        auto* method = qobject_cast<QComboBox*>(editor);
+        const auto refresh = [this, method] {
+            const auto id = method->currentData().toString();
+            const bool validate = id != QStringLiteral("lda");
+            if (auto* batch = role_list(QStringLiteral("cv_batch"))) {
+                if (!validate && active_role_ == batch) {
+                    set_active_role(role_list(QStringLiteral("predictors")));
+                }
+                roles_layout_->setRowVisible(batch, validate);
+            }
+            if (auto* folds = findChild<QSpinBox*>(QStringLiteral("cv_folds"))) {
+                roles_layout_->setRowVisible(folds, validate);
+            }
+            if (auto* k = findChild<QSpinBox*>(QStringLiteral("cv_neighbors"))) {
+                roles_layout_->setRowVisible(k, validate && id != QStringLiteral("gaussian_nb"));
+            }
+        };
+        if (method) {
+            connect(method, &QComboBox::currentIndexChanged, this, refresh);
+            refresh();
+        }
+    } else if (spec.id == QStringLiteral("cv_folds") || spec.id == QStringLiteral("cv_neighbors")) {
+        const auto method = line_text(QStringLiteral("classification_method"));
+        roles_layout_->setRowVisible(editor, method != QStringLiteral("lda")
+            && (spec.id == QStringLiteral("cv_folds") || method != QStringLiteral("gaussian_nb")));
+    }
     if (spec.id == QStringLiteral("historical_center")) {
         if (auto* sigma = findChild<QWidget*>(QStringLiteral("historical_sigma_z"))) {
             sigma->setEnabled(!line_text(spec.id).isEmpty());
