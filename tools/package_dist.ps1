@@ -19,7 +19,8 @@ $ReleaseStage = 'validate-cache'
 trap {
     if ($env:GITHUB_ACTIONS -eq 'true') {
         $line = $_.InvocationInfo.ScriptLineNumber
-        Write-Host "::error file=tools/package_dist.ps1,line=${line}::Release packaging failed at $ReleaseStage (line $line)."
+        $cause = $_.Exception.GetBaseException().GetType().Name
+        Write-Host "::error file=tools/package_dist.ps1,line=$($line)::Release packaging failed at $ReleaseStage (line $line, $cause)."
     }
     break
 }
@@ -29,8 +30,35 @@ function Resolve-DeliveryPath([string]$Path) {
     return [IO.Path]::GetFullPath($Path)
 }
 
+# Use the same SHA-256 implementation for every binary and ZIP entry. The
+# CMake child shell need not have the PowerShell hash module on its path.
+function Get-DeliveryStreamHash([System.IO.Stream]$Stream) {
+    $algorithm = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $digest = $algorithm.ComputeHash($Stream)
+        return [System.BitConverter]::ToString($digest).Replace('-', '')
+    } finally {
+        $algorithm.Dispose()
+    }
+}
+
 function Get-DeliveryHash([string]$Path) {
-    return (Get-FileHash -Algorithm SHA256 -LiteralPath $Path -ErrorAction Stop).Hash
+    # Permit concurrent readers, never a writer, while hashing release files.
+    for ($attempt = 0; ; $attempt++) {
+        try {
+            $inputFile = [System.IO.File]::OpenRead($Path)
+            break
+        } catch [System.IO.IOException] {
+            $reason = $_.Exception.GetBaseException().HResult -band 0xffff
+            if ($attempt -ge 4 -or $reason -notin @(32, 33)) { throw }
+            Start-Sleep -Milliseconds (250 * ($attempt + 1))
+        }
+    }
+    try {
+        return (Get-DeliveryStreamHash -Stream $inputFile)
+    } finally {
+        $inputFile.Dispose()
+    }
 }
 
 function Get-CacheEntry([string]$Name) {
@@ -168,8 +196,9 @@ try {
         & cmake --build $BuildDir --target DataLab DataLabLicenseAdmin --parallel 4
         if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
     }
-    $ReleaseStage = 'verify-receipts'
+    $ReleaseStage = 'verify-client-receipt'
     $app = Read-ReleaseReceipt 'DataLab.exe'
+    $ReleaseStage = 'verify-administrator-receipt'
     $admin = Read-ReleaseReceipt 'DataLabLicenseAdmin.exe'
     if ($app.QtVersion -ne $admin.QtVersion -or $app.AnalyticsOnly -ne $admin.AnalyticsOnly) {
         throw 'Client and administrator kit or build profile mismatch.'
@@ -208,7 +237,7 @@ try {
             if (!$expected.ContainsKey($relative)) { throw "Unexpected client entry: $relative" }
             $stream = $entry.Open()
             try {
-                $actual = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
+                $actual = Get-DeliveryStreamHash -Stream $stream
             } finally {
                 $stream.Dispose()
             }
