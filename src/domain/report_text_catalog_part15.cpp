@@ -233,7 +233,7 @@ const ReportTextEntry kReportTextCatalogPart15[] = {
  "二元 Logistic 已收敛%1。仍需检查残差和独立样本上的预测表现%2%3。系数解释依赖事件编码和 complete-case 样本。",
  "Binary logistic converged%1. Check residuals and assess predictions on independent data%2%3. Coefficient interpretation depends on event coding and the complete-case sample."},
 {"interp.pca_summary",
- "PCA 模式为 %1，保留 %2 个主成分%3，检测到 %4 个 T²/Q 异常观测。异常阈值只作诊断，T²/Q 超限不是过程合格或失控判定。",
+ "PCA 模式为 %1，保留 %2 个主成分%3，检测到 %4 个 T²/Q 异常观测。T²/Q 超限提示复核异常观测和过程背景，单独使用无法判断过程状态。",
  "PCA mode is %1, retaining %2 principal component(s)%3; detected %4 T²/Q anomaly observation(s). Anomaly thresholds are diagnostic only—T²/Q exceedances are not process pass/fail or out-of-control decisions."},
 {"interp.kmeans_summary",
  "K-Means：k = %1，N = %2，变量数 = %3，迭代 = %4%5%6。簇标签只描述相对邻近结构，不能写成过程或批次判定。",

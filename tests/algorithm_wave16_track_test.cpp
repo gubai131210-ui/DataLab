@@ -167,8 +167,18 @@ void AlgorithmWave16TrackTest::fineGrayRegressionFactsSerializeRoundTrip()
     config.fine_gray_regression.target_failure_mode = "wear";
     config.fine_gray_regression.covariate_mode = "binary";
     auto page = datalab::application::AnalysisService::fine_gray_regression(table, config);
+    QVERIFY(page.facts.fine_gray_regression.has_value());
     const QJsonObject json = datalab::infrastructure::output_page_to_json(page);
     const auto restored = datalab::infrastructure::output_page_from_json(json);
+    const auto& saved = restored.configuration.fine_gray_regression;
+    QCOMPARE(saved.target_failure_mode, std::string("wear"));
+    QCOMPARE(saved.covariate_mode, std::string("binary"));
+    QCOMPARE(saved.group_column, config.fine_gray_regression.group_column);
+    const auto replay = datalab::application::AnalysisService::fine_gray_regression(
+        table, restored.configuration);
+    QVERIFY(replay.facts.fine_gray_regression.has_value());
+    QVERIFY(replay.facts.fine_gray_regression->beta.has_value());
+    QCOMPARE(replay.facts.fine_gray_regression->beta, page.facts.fine_gray_regression->beta);
     QVERIFY(restored.facts.fine_gray_regression.has_value());
     QCOMPARE(restored.facts.fine_gray_regression->algorithm_id,
              page.facts.fine_gray_regression->algorithm_id);

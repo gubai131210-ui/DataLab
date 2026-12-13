@@ -4352,13 +4352,13 @@ void localize_visibility_limitation_bullets(
                        && bullet.find(" 个主成分") != std::string::npos
                        && ends_with(
                            bullet,
-                           "。异常阈值只作诊断，T²/Q 超限不是过程合格或失控判定。")) {
+                           "。T²/Q 超限提示复核异常观测和过程背景，单独使用无法判断过程状态。")) {
                 const bool en = language != "zh-CN" && language != "zh";
                 const std::string body = bullet.substr(
                     std::string("PCA 模式为 ").size(),
                     bullet.size() - std::string("PCA 模式为 ").size()
                         - std::string(
-                              "。异常阈值只作诊断，T²/Q 超限不是过程合格或失控判定。")
+                              "。T²/Q 超限提示复核异常观测和过程背景，单独使用无法判断过程状态。")
                               .size());
                 const auto ret_mark = body.find("，保留 ");
                 const auto pc_mark = body.find(" 个主成分", ret_mark);
@@ -7253,11 +7253,11 @@ void localize_visibility_limitation_bullets(
                     "%1",
                     status);
             } else if (starts_with(bullet, "Box-Cox 选定 λ = ")
-                       && ends_with(bullet, "。概率图只是诊断，不能写成数据已正态。")) {
+                       && ends_with(bullet, "。概率图仅供检查分布形态，请结合拟合优度检验。")) {
                 const std::string body = bullet.substr(
                     std::string("Box-Cox 选定 λ = ").size(),
                     bullet.size() - std::string("Box-Cox 选定 λ = ").size()
-                        - std::string("。概率图只是诊断，不能写成数据已正态。").size());
+                        - std::string("。概率图仅供检查分布形态，请结合拟合优度检验。").size());
                 const auto nm = body.find("，有效观测 N = ");
                 if (nm != std::string::npos) {
                     const std::string lambda = body.substr(0, nm);
@@ -7301,7 +7301,7 @@ void localize_visibility_limitation_bullets(
 
             } else if (
                 bullet
-                == "规格限无法变换或顺序无效，已跳过变换后的过程能力表。") {
+                == "规格限无法变换或顺序无效，已跳过变换后过程能力表。") {
                 bullet = domain::resolve_report_text(
                     "interp.box_cox_spec_limit_gate", language, missing_out)
                              .text;

@@ -25,6 +25,7 @@ QString reason_display(const std::string& reason_key)
     static const QHash<QString, QString> k_reasons = {
         {QStringLiteral("reason.univariate_describe"), QStringLiteral("单变量描述与分布")},
         {QStringLiteral("reason.imr"), QStringLiteral("个体计量控制图")},
+        {QStringLiteral("reason.subgroup"), QStringLiteral("若分类列表示合理子组，可比较组内极差和组间均值")},
         {QStringLiteral("reason.capability"),
          QStringLiteral("过程能力（规格在对话框中填写）")},
         {QStringLiteral("reason.two_sample_compare"), QStringLiteral("两组数值比较")},

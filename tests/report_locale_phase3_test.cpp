@@ -597,7 +597,7 @@ private slots:
             "单样本泊松率方法为 exact，λ̂ = 2.5，H0: λ = 2，P = 0.1。"
             "P 值只描述与假设发生率的证据强度，不是规格判定。",
             "Box-Cox 选定 λ = 0.5，有效观测 N = 40，变换后标准化 SD = 1.1。"
-            "概率图只是诊断，不能写成数据已正态。"};
+            "概率图仅供检查分布形态，请结合拟合优度检验。"};
         page.interpretation.push_back(conclusion);
         datalab::domain::InterpretationSection limitations;
         limitations.heading = "限制与数据质量";
@@ -1139,7 +1139,7 @@ private slots:
             "仍需检查残差和独立样本上的预测表现；检测到 2 个高杠杆观测；最大 VIF = 3.1。"
             "系数解释依赖事件编码和 complete-case 样本。",
             "PCA 模式为 correlation，保留 3 个主成分，有效观测 50，检测到 4 个 T²/Q 异常观测。"
-            "异常阈值只作诊断，T²/Q 超限不是过程合格或失控判定。",
+            "T²/Q 超限提示复核异常观测和过程背景，单独使用无法判断过程状态。",
             "K-Means：k = 3，N = 90，变量数 = 4，迭代 = 12（已收敛）；总簇内平方和 ≈ 18.5。"
             "簇标签只描述相对邻近结构，不能写成过程或批次判定。",
             "CART 单树任务 = classification，N = 100，预测变量 = 5，结点 = 11，叶 = 6；"

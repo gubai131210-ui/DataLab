@@ -773,7 +773,7 @@ const std::vector<AnalysisCommand>& all()
                         QStringLiteral("outlier_method"),
                         d.line_text("method"),
                         QStringLiteral("method"),
-                        QStringLiteral("方法"))) {
+                        QStringLiteral("方法"), true)) {
                     return *err;
                 }
                 c.inference.confidence_level = d.line_number("confidence").value_or(95.0);
@@ -1086,7 +1086,7 @@ const std::vector<AnalysisCommand>& all()
                         QStringLiteral("two_poisson_comparison"),
                         d.line_text("comparison"),
                         QStringLiteral("comparison"),
-                        QStringLiteral("比较量"))) {
+                        QStringLiteral("比较量"), true)) {
                     return *err;
                 }
                 return {};
@@ -4724,7 +4724,9 @@ const std::vector<AnalysisCommand>& all()
              {QStringLiteral("group"), QStringLiteral("分组列（Log-rank / Fine-Gray 二分类，可选）"), false, true},
              {QStringLiteral("covariate"), QStringLiteral("协变量列（Fine-Gray 连续/多列，可选；≥2 列走多协变量 IPCW，优先于二分类）"), true, true}},
             {catalog_input(QStringLiteral("model"), QStringLiteral("模型"),
-                           QStringLiteral("reliability_model"))},
+                           QStringLiteral("reliability_model")),
+             {QStringLiteral("target_mode"), QStringLiteral("Fine-Gray 目标失效模式（留空按名称排序取首项）"),
+              QStringLiteral("")}},
             [](AnalysisConfiguration& c, const datalab::application::AnalysisIntent& d) -> AnalysisApplyResult {
                 const int time = d.first_role_index("time");
                 const int event = d.first_role_index("event");
@@ -4735,6 +4737,12 @@ const std::vector<AnalysisCommand>& all()
                 }
                 c.analysis_name = "Reliability Analysis";
                 c.chart_type = "reliability";
+                // A new selection replaces all optional column roles from the previous run.
+                c.reliability.event_column.reset();
+                c.reliability.censoring_type_column.reset();
+                c.reliability.interval_left_column.reset();
+                c.reliability.interval_right_column.reset();
+                c.reliability.exposure_column.reset();
                 c.reliability.time_column = static_cast<std::size_t>(time);
                 if (event >= 0) {
                     c.reliability.event_column = static_cast<std::size_t>(event);
@@ -4760,6 +4768,10 @@ const std::vector<AnalysisCommand>& all()
                     c.reliability.exposure_column = static_cast<std::size_t>(exposure);
                 }
                 const int failure_mode = d.first_role_index("failure_mode");
+                c.reliability.fine_gray_target_mode =
+                    QString::fromStdString(d.line_text("target_mode")).trimmed().toStdString();
+                c.reliability.failure_mode_column.reset();
+                c.reliability.group_column.reset();
                 if (failure_mode >= 0) {
                     c.reliability.failure_mode_column = static_cast<std::size_t>(failure_mode);
                 }
@@ -4782,6 +4794,12 @@ const std::vector<AnalysisCommand>& all()
                     return apply_error(
                         QStringLiteral("协变量过多"),
                         QStringLiteral("Fine-Gray 多协变量最多 5 列。"));
+                }
+                if (!c.reliability.fine_gray_target_mode.empty()
+                    && (failure_mode < 0 || (group < 0 && c.reliability.covariate_columns.empty()))) {
+                    return apply_error(QStringLiteral("Fine-Gray 参数不足"),
+                        QStringLiteral("指定目标失效模式时，请选择失效模式列和分组列或协变量列。"),
+                        QStringLiteral("target_mode"));
                 }
                 if (auto err = assign_catalog_enum(
                         c.reliability.model,
@@ -7180,7 +7198,7 @@ const std::vector<AnalysisCommand>& all()
                         QStringLiteral("tolerance_method"),
                         d.line_text("method"),
                         QStringLiteral("method"),
-                        QStringLiteral("方法"))) {
+                        QStringLiteral("方法"), true)) {
                     return *err;
                 }
                 // Dual-write for older configs that only read variance_method.
@@ -7443,12 +7461,13 @@ const std::vector<AnalysisCommand>& all()
             false, true,
             {{QStringLiteral("time"), QStringLiteral("时间"), false, false},
              {QStringLiteral("event"), QStringLiteral("事件/删失"), false, false},
-             {QStringLiteral("failure_mode"), QStringLiteral("失效原因"), false, false}},
+             {QStringLiteral("failure_mode"), QStringLiteral("失效原因"), false, false},
+             {QStringLiteral("group"), QStringLiteral("分组列"), false, true},
+             {QStringLiteral("covariate"), QStringLiteral("协变量列"), false, true},
+             {QStringLiteral("covariates"), QStringLiteral("多协变量列"), true, true}},
             {{QStringLiteral("target_mode"), QStringLiteral("目标失效原因"), QStringLiteral("")},
-             {QStringLiteral("covariate_mode"), QStringLiteral("协变量模式"), QStringLiteral("binary")},
-             {QStringLiteral("group"), QStringLiteral("分组列"), QStringLiteral("")},
-             {QStringLiteral("covariate"), QStringLiteral("协变量列"), QStringLiteral("")},
-             {QStringLiteral("covariates"), QStringLiteral("多协变量列"), QStringLiteral("")}},
+             catalog_input(QStringLiteral("covariate_mode"), QStringLiteral("协变量模式"),
+                           QStringLiteral("fine_gray_covariate_mode"))},
             [](AnalysisConfiguration& c, const datalab::application::AnalysisIntent& d) -> AnalysisApplyResult {
                 const int time = d.first_role_index("time");
                 const int event = d.first_role_index("event");
@@ -7459,24 +7478,29 @@ const std::vector<AnalysisCommand>& all()
                 }
                 c.analysis_name = "Fine-Gray 竞争风险回归";
                 c.chart_type = "fine_gray_regression";
+                c.fine_gray_regression = {};
                 c.fine_gray_regression.time_column = static_cast<std::size_t>(time);
                 c.fine_gray_regression.event_column = static_cast<std::size_t>(event);
                 c.fine_gray_regression.failure_mode_column =
                     static_cast<std::size_t>(failure_mode);
-                const std::string target = normalize(d.line_text("target_mode"));
-                if (!target.empty()) {
-                    c.fine_gray_regression.target_failure_mode = target;
+                c.fine_gray_regression.target_failure_mode =
+                    QString::fromStdString(d.line_text("target_mode")).trimmed().toStdString();
+                if (auto err = assign_catalog_enum(
+                        c.fine_gray_regression.covariate_mode,
+                        QStringLiteral("fine_gray_covariate_mode"), d.line_text("covariate_mode"),
+                        QStringLiteral("covariate_mode"), QStringLiteral("协变量模式"), true)) {
+                    return *err;
                 }
-                const std::string mode = normalize(d.line_text("covariate_mode"));
-                c.fine_gray_regression.covariate_mode =
-                    mode.empty() ? "binary" : mode;
                 const int group = d.first_role_index("group");
                 const int covariate = d.first_role_index("covariate");
                 const std::vector<int> covariates = d.role_indices("covariates");
                 if (c.fine_gray_regression.covariate_mode == "multi") {
-                    if (covariates.size() < 2) {
-                        return apply_error(QStringLiteral("参数不足"),
-                                           QStringLiteral("多协变量模式需要至少两列。"));
+                    if (covariates.size() < 2 || covariates.size() > 5
+                        || std::any_of(covariates.begin(), covariates.end(), [](int column) {
+                            return column < 0;
+                        })) {
+                        return apply_error(QStringLiteral("参数无效"),
+                                           QStringLiteral("多协变量模式需要 2 至 5 个有效列。"));
                     }
                     for (const int column : covariates) {
                         c.fine_gray_regression.covariate_columns.push_back(

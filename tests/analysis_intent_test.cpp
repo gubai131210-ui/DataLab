@@ -21,6 +21,7 @@ private slots:
     void appliesOneSampleEquivalenceCommand();
     void appliesImrRsCommand();
     void appliesOutlierTestCommand();
+    void replacesReliabilityRolesOnReuse();
 };
 
 void AnalysisIntentTest::collectsRoleAndTextValues()
@@ -176,6 +177,9 @@ void AnalysisIntentTest::appliesToleranceIntervalCommand()
     QCOMPARE(configuration.inference.confidence_level, 0.99);
     QCOMPARE(configuration.inference.alternative, std::string{"two_sided"});
     QCOMPARE(configuration.inference.tolerance_method, std::string{"normal"});
+    intent.inputs["method"] = "unknown_option";
+    datalab::domain::AnalysisConfiguration invalid;
+    QVERIFY(!command->apply(invalid, intent).valid);
 
     intent.inputs["method"] = "nonparametric";
     datalab::domain::AnalysisConfiguration np_configuration;
@@ -261,6 +265,10 @@ void AnalysisIntentTest::appliesTwoPoissonRateCommand()
     QCOMPARE(configuration.inference.second_events_column, std::optional<std::size_t>(2));
     QCOMPARE(configuration.inference.second_trials_column, std::optional<std::size_t>(3));
     QCOMPARE(configuration.inference.proportion_method, std::string{"normal"});
+    QCOMPARE(configuration.inference.rate_comparison, std::string{"difference"});
+    intent.inputs["comparison"] = "unknown_option";
+    datalab::domain::AnalysisConfiguration invalid;
+    QVERIFY(!command->apply(invalid, intent).valid);
 }
 
 void AnalysisIntentTest::appliesOneSampleEquivalenceCommand()
@@ -325,6 +333,9 @@ void AnalysisIntentTest::appliesOutlierTestCommand()
     QCOMPARE(configuration.inference.confidence_level, 0.95);
     QCOMPARE(configuration.inference.alternative, std::string{"two_sided"});
     QCOMPARE(configuration.inference.outlier_method, std::string{"grubbs"});
+    intent.inputs["method"] = "unknown_option";
+    datalab::domain::AnalysisConfiguration invalid;
+    QVERIFY(!command->apply(invalid, intent).valid);
 
     intent.inputs["method"] = "dixon_r10";
     datalab::domain::AnalysisConfiguration dixon_configuration;
@@ -332,6 +343,41 @@ void AnalysisIntentTest::appliesOutlierTestCommand()
         command->apply(dixon_configuration, intent);
     QVERIFY(dixon_result.valid);
     QCOMPARE(dixon_configuration.inference.outlier_method, std::string{"dixon_r10"});
+}
+
+void AnalysisIntentTest::replacesReliabilityRolesOnReuse()
+{
+    const auto* command = analysis_commands::find(QStringLiteral("reliability"));
+    QVERIFY(command != nullptr);
+    datalab::domain::AnalysisConfiguration config;
+    datalab::application::AnalysisIntent initial;
+    initial.roles["time"] = {0};
+    initial.roles["censor_type"] = {1};
+    initial.roles["interval_left"] = {2};
+    initial.roles["interval_right"] = {3};
+    initial.roles["exposure"] = {4};
+    initial.roles["failure_mode"] = {5};
+    initial.roles["covariate"] = {6, 7};
+    initial.inputs["target_mode"] = "  Wear A  ";
+    initial.inputs["model"] = "kaplan_meier";
+    QVERIFY(command->apply(config, initial).valid);
+    QCOMPARE(config.reliability.fine_gray_target_mode, std::string("Wear A"));
+
+    datalab::application::AnalysisIntent next;
+    next.roles["time"] = {0};
+    next.roles["event"] = {1};
+    next.inputs["model"] = "kaplan_meier";
+    QVERIFY(command->apply(config, next).valid);
+    QVERIFY(config.reliability.event_column.has_value());
+    QVERIFY(!config.reliability.censoring_type_column.has_value());
+    QVERIFY(!config.reliability.interval_left_column.has_value());
+    QVERIFY(!config.reliability.interval_right_column.has_value());
+    QVERIFY(!config.reliability.exposure_column.has_value());
+    QVERIFY(!config.reliability.failure_mode_column.has_value());
+    QVERIFY(config.reliability.covariate_columns.empty());
+    QVERIFY(config.reliability.fine_gray_target_mode.empty());
+    QVERIFY(command->apply(config, initial).valid);
+    QVERIFY(!config.reliability.event_column.has_value());
 }
 
 QTEST_MAIN(AnalysisIntentTest)

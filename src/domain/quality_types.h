@@ -264,6 +264,7 @@ struct ReliabilityConfiguration {
     std::optional<std::size_t> time_unit_column;
     std::optional<std::size_t> failure_mode_column;
     std::optional<std::size_t> exposure_column;
+    std::string fine_gray_target_mode;  // Empty selects the first observed mode in lexical order.
     // Fine-Gray covariates: one continuous column, or multiple (multi IPCW).
     // If covariate_columns.size() >= 2 → multi; else first/single → continuous; else group → binary.
     std::optional<std::size_t> covariate_column;

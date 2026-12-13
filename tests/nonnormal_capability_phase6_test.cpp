@@ -336,10 +336,14 @@ private slots:
         // With interleaved modes, Rule-1 should stay clear so gate can name bimodality.
         QCOMPARE(QString::fromStdString(page.facts.capability->stability_screen_status),
                  QStringLiteral("clear"));
-        // Hartigan may also flag well-separated modes; gate prefers Hartigan over histogram.
-        const QString gate = QString::fromStdString(page.facts.capability->gate_status);
-        QVERIFY(gate == QStringLiteral("bimodality_suspected")
-                || gate == QStringLiteral("hartigan_dip_evidence_against"));
+        // Prefer a selected mixture over the dip test and the descriptive histogram.
+        const auto& facts = *page.facts.capability;
+        const std::string expected_gate =
+            facts.mixture_status == "preferred_kcomp" ? "mixture_preferred_kcomp"
+            : facts.mixture_status == "preferred_2comp" ? "mixture_preferred_2comp"
+            : facts.hartigan_dip_status == "evidence_against" ? "hartigan_dip_evidence_against"
+                                                              : "bimodality_suspected";
+        QCOMPARE(facts.gate_status, expected_gate);
         bool saw_bimodal = false;
         for (const auto& diagnostic : page.diagnostics) {
             if (diagnostic.code == "capability_bimodality_suspected") {
@@ -505,11 +509,13 @@ private slots:
                  QStringLiteral("evidence_against"));
         QVERIFY(page.facts.capability->hartigan_dip_p_value.has_value());
         QVERIFY(*page.facts.capability->hartigan_dip_p_value < 0.05);
-        // Stability may also signal; never open pass/fail either way.
-        QVERIFY(page.facts.capability->gate_status == "stability_screen_signals"
-                || page.facts.capability->gate_status == "hartigan_dip_evidence_against"
-                || page.facts.capability->gate_status == "bimodality_suspected"
-                || page.facts.capability->gate_status == "stability_unverified");
+        const auto& facts = *page.facts.capability;
+        const std::string expected_gate =
+            facts.stability_screen_status == "signals" ? "stability_screen_signals"
+            : facts.mixture_status == "preferred_kcomp" ? "mixture_preferred_kcomp"
+            : facts.mixture_status == "preferred_2comp" ? "mixture_preferred_2comp"
+                                                        : "hartigan_dip_evidence_against";
+        QCOMPARE(facts.gate_status, expected_gate);
         bool saw = false;
         for (const auto& diagnostic : page.diagnostics) {
             if (diagnostic.code == "capability_hartigan_dip_evidence_against") {

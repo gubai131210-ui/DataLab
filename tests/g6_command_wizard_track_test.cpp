@@ -221,9 +221,13 @@ void G6CommandWizardTrackTest::t14_intentFiltersStrongly()
 {
     const RecommendResult result =
         recommend({ColumnType::numeric}, CommandWizardIntent::control_chart);
-    for (const auto& item : result.recommendations) {
-        QCOMPARE(QString::fromStdString(item.command_id), QStringLiteral("imr"));
-    }
+    QCOMPARE(result.recommendations.size(), std::size_t{1});
+    QCOMPARE(result.recommendations.front().command_id, std::string{"imr"});
+
+    const auto grouped = recommend(
+        {ColumnType::numeric, ColumnType::categorical}, CommandWizardIntent::control_chart);
+    QCOMPARE(grouped.recommendations.size(), std::size_t{1});
+    QCOMPARE(grouped.recommendations.front().command_id, std::string{"xbar_r"});
 }
 
 void G6CommandWizardTrackTest::t15_allRecommendedIdsFindable()

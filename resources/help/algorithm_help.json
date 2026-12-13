@@ -14614,8 +14614,12 @@
       ],
       "symbol_definitions": [
         {
-          "symbol": "Cp/Cpk",
-          "meaning": "组内/整体能力（逐批）"
+          "symbol": "s",
+          "meaning": "当前批次的样本标准差"
+        },
+        {
+          "symbol": "LSL / USL",
+          "meaning": "规格下限和上限"
         }
       ],
       "decision_rules": [
@@ -14626,13 +14630,21 @@
       "output_interpretation": "比较各批 Cpk/Ppk 与样本量。",
       "assumptions_and_boundaries": "正态 + 样本 σ；非 Between/Within；非 Automated。",
       "interpretation_limits": "禁止批次合格/过程已稳定等结论性措辞。",
-      "formula_blocks": [],
+      "formula_blocks": [
+        {
+          "title": "逐批双侧能力",
+          "plain_text": "Cp = (USL − LSL)/(6s)，Cpk = min(USL − x̄, x̄ − LSL)/(3s)。仅适用于两侧规格齐全且 s > 0 的批次。",
+          "lines": [
+            "Cp = (USL − LSL)/(6s)，Cpk = min(USL − x̄, x̄ − LSL)/(3s)。仅适用于两侧规格齐全且 s > 0 的批次。"
+          ]
+        }
+      ],
       "reference_links": [
         {
-          "label": "Minitab 能力分析总览",
-          "url": "https://support.minitab.com/en-us/minitab/help-and-how-to/quality-and-process-improvement/capability-analysis/supporting-topics/basics/capability-analyses-in-minitab/",
-          "accessed": "2026-08-22",
-          "kind": "minitab"
+          "label": "NIST 过程能力指标",
+          "url": "https://www.itl.nist.gov/div898/handbook/pmc/section1/pmc16.htm",
+          "kind": "public",
+          "accessed": "2026-12-13"
         }
       ],
       "source_documents": [
@@ -15044,7 +15056,27 @@
       ],
       "formula_sources": [],
       "references": [],
-      "status": "partial"
+      "status": "partial",
+      "invalid_input_conditions": "缺少对应驱动、找不到表或列、无法建立连接时，先修正导入设置。",
+      "output_interpretation": "核对导入行数、列类型和缺失单元格。空字符串与数据库中的 NULL 含义不同。",
+      "interpretation_limits": "预览只显示部分数据。设置行数上限时，结果不能代表全表。",
+      "formula_blocks": [
+        {
+          "title": "取数顺序",
+          "plain_text": "按筛选条件取行，按排序键排列后应用行数上限，再将所选列写入工作表。",
+          "lines": [
+            "按筛选条件取行，按排序键排列后应用行数上限，再将所选列写入工作表。"
+          ]
+        }
+      ],
+      "reference_links": [
+        {
+          "label": "Qt SQL 查询与结果读取",
+          "url": "https://doc.qt.io/qt-6/qsqlquery.html",
+          "kind": "public",
+          "accessed": "2026-12-13"
+        }
+      ]
     },
     {
       "id": "report_templates",
@@ -15088,7 +15120,7 @@
         "客户版必须保留关键风险与限制。",
         "未验证前不得声称 PDF/A 或 PDF/UA 合规。"
       ],
-      "assumptions_and_boundaries": "报告语言当前按 ADR 0006 为 zh-CN；双语属 Phase 3。manifest 与 PDF/A 验证属 Phase 2。",
+      "assumptions_and_boundaries": "英文报告可能保留部分原文，请检查翻译提示。请以导出清单中的验证状态为准。",
       "output_description": "PDF；审计版另有 audit JSON。JSON schema 含 profile、evidence、provenance、source_page Facts。",
       "interpretation_guidance": "先看风险/限制，再看工程师细节；审计版用于追溯快照与版本，不是新的统计结论。",
       "limitations": "Phase 1 不包含 PDF/A·UA 验证器、完整双语与跨页表头增强。",
@@ -15113,6 +15145,26 @@
       "test_targets": [
         "report_profile_phase1_test",
         "report_contract_phase0_test"
+      ],
+      "invalid_input_conditions": "没有可用的分析输出页时，请先执行分析。导出前请确认保存位置可写。",
+      "output_interpretation": "客户版突出风险，工程师版展开诊断，审计版保留可追溯的分析证据。",
+      "interpretation_limits": "切换模板不重新拟合模型。导出成功不能作为 PDF/A 或 PDF/UA 合规证明。",
+      "formula_blocks": [
+        {
+          "title": "模板一致性",
+          "plain_text": "同一结果页切换模板前后，统计事实指纹 facts_hash 应保持一致。",
+          "lines": [
+            "同一结果页切换模板前后，统计事实指纹 facts_hash 应保持一致。"
+          ]
+        }
+      ],
+      "reference_links": [
+        {
+          "label": "Qt PDF 文档输出",
+          "url": "https://doc.qt.io/qt-6/qpdfwriter.html",
+          "kind": "public",
+          "accessed": "2026-12-13"
+        }
       ]
     },
     {
@@ -15996,6 +16048,1371 @@
       ],
       "source_documents": [{"label": "P6 RTP", "path": "docs/research/p6_reliability_test_plan.md", "section": ""}],
       "wiring": {"command_id": "reliability_test_plan", "service_method": "reliability_test_plan", "facts_type": "reliability_test_plan", "primary_test": "algorithm_wave6_track_test"}
+    },
+    {
+      "implemented_status": "formula_reference",
+      "missing_value_policy": "整行有效；跳过缺失单元格。",
+      "calculation_steps": [
+        "按对话框选择列。",
+        "只保留整行有效的观测。",
+        "按公式计算并输出。"
+      ],
+      "symbol_definitions": [
+        {
+          "symbol": "原始行号",
+          "meaning": "原始工作表行"
+        }
+      ],
+      "decision_rules": [
+        "悬停应能回到原始行。"
+      ],
+      "invalid_input_conditions": "缺必要列或非数值列无效时诊断。",
+      "output_description": "输出表或 PlotSpec。",
+      "output_interpretation": "按公开公式实现、未与参考软件核对 窄化实现。",
+      "assumptions_and_boundaries": "未与 Minitab 输出核对。",
+      "interpretation_limits": "解释层只陈述统计证据。",
+      "formula_blocks": [
+        {
+          "title": "Formula",
+          "plain_text": "Y_ME = y 对全部主效应列做无截距最小二乘的拟合值；Y_2nd = y − Y_ME。第一步因 DSD 主效应与二阶项正交，直接用 y 按 AICc 向前选择主效应；第二步用 Y_2nd 在活跃因子的平方项和交互项里按 AICc 向前选择。",
+          "note": "按公开公式实现、未与参考软件核对",
+          "lines": [
+            "把响应拆成两部分：$Y_{ME}$ 是 $y$ 对全部主效应列做无截距最小二乘的拟合值，$Y_{2nd} = y - Y_{ME}$。",
+            "第一步：因 DSD 主效应与二阶项正交，直接用观测响应 $y$ 对各主效应按 AICc 向前选择，得到活跃的主效应。",
+            "第二步：用 $Y_{2nd}$ 对活跃因子的平方项和它们之间的交互项按 AICc 向前选择。"
+          ]
+        }
+      ],
+      "reference_links": [
+        {
+          "label": "Primary",
+          "url": "https://support.minitab.com/",
+          "accessed": "2026-09-01",
+          "kind": "minitab"
+        }
+      ],
+      "id": "analyze_definitive_screening",
+      "title": "分析确定性筛选设计",
+      "category": "DOE",
+      "menu_path": "统计 > DOE",
+      "aliases": [
+        "analyze_definitive_screening",
+        "分析确定性筛选设计"
+      ],
+      "purpose": "YME/Y2nd + AICc stepwise 分析 DSD。",
+      "method_overview": "主效应与二阶项正交分解（YME/Y2nd）+ 两阶段 AICc 逐步回归分析 DSD。",
+      "input_description": "专用多页向导选择列与选项。",
+      "source_documents": [
+        {
+          "label": "p13",
+          "path": "docs/research/p13_analyze_definitive_screening.md"
+        }
+      ],
+      "wiring": {
+        "command_id": "analyze_definitive_screening",
+        "service_method": "AnalysisService::analyze_definitive_screening",
+        "facts_type": "analyze_definitive_screening",
+        "primary_test": "algorithm_wave13_track_test"
+      }
+    },
+    {
+      "id": "anom_attribute",
+      "title": "属性 ANOM（二项/泊松）",
+      "category": "ANOVA",
+      "menu_path": "统计 > ANOVA",
+      "aliases": [
+        "anom_attribute",
+        "属性 ANOM（二项/泊松）"
+      ],
+      "implemented_status": "formula_reference",
+      "purpose": "在二项或泊松假定下，比较各组比例/计数是否偏离总体中心（Minitab 属性 ANOM）。",
+      "method_overview": "二项：p̄、s=√(p̄(1−p̄)/n)；泊松：c̄、s=√c̄；LDL/UDL = 中心 ± h·s·√((k−1)/k)，h = z_{1−α/(2k)}。≠ 正态均值 anom。",
+      "input_description": "分布 binomial|poisson；响应列；二项需样本量列或常数检验数；可选因子列分组。",
+      "missing_value_policy": "空单元格、*、NA、N/A、NaN 视为缺失。N 为有效数值个数，N* 为缺失个数。分析跳过缺失单元格，不从工作表删除行。图上保留原始行号。重导入另一份数据后，旧排除行、旧输出页与旧撤销记录全部失效。",
+      "calculation_steps": [
+        "按因子分组聚合缺陷/计数。",
+        "算 p̄ 或 c̄ 与尺度 s。",
+        "算 UDL/LDL 并标记超出组。",
+        "输出决策限表、组表与 ANOM 图。"
+      ],
+      "symbol_definitions": [
+        {
+          "symbol": "p̄ / c̄",
+          "meaning": "总体比例或泊松均值"
+        },
+        {
+          "symbol": "s",
+          "meaning": "尺度（二项或泊松）"
+        },
+        {
+          "symbol": "UDL/LDL",
+          "meaning": "决策限"
+        },
+        {
+          "symbol": "α",
+          "meaning": "族误差率"
+        }
+      ],
+      "decision_rules": [
+        "不得写已证明同比例/同计数或必须删除组。",
+        "正态均值请用 anom 命令。",
+        "近似限不是 Minitab exact h golden。"
+      ],
+      "invalid_input_conditions": "组数<2、二项不等 n、比例/计数非法时诊断。",
+      "output_description": "决策限表、组比例/计数表、带中心线与 UDL/LDL 的 ANOM 图。",
+      "output_interpretation": "先看哪些组超出限，再结合工程背景调查。",
+      "assumptions_and_boundaries": "二项要求等 n；泊松 λ̄<5 时警告。",
+      "interpretation_limits": "显著只说明至少有一个水平的均值不同，要看多重比较和效应大小；不显著不等于各水平相同。",
+      "formula_blocks": [
+        {
+          "title": "属性 ANOM 决策限",
+          "plain_text": "LDL/UDL = 中心 ± z_{1−α/(2k)}·s·√((k−1)/k)。",
+          "explanation": "",
+          "conditions": "按公开公式实现、未与参考软件核对；Minitab 正态近似。",
+          "note": "",
+          "lines": [
+            "$UDL,\\; LDL = 中心 \\pm z_{1-\\alpha/(2k)} \\cdot s\\sqrt{\\frac{k-1}{k}}$"
+          ]
+        }
+      ],
+      "reference_links": [
+        {
+          "label": "ANOM Binomial",
+          "url": "https://support.minitab.com/en-us/minitab/help-and-how-to/statistical-modeling/anova/how-to/analysis-of-means/methods-and-formulas/binomial-data/",
+          "accessed": "2026-09-01",
+          "kind": "minitab"
+        },
+        {
+          "label": "ANOM Poisson",
+          "url": "https://support.minitab.com/en-us/minitab/help-and-how-to/statistical-modeling/anova/how-to/analysis-of-means/methods-and-formulas/poisson-data/",
+          "accessed": "2026-09-01",
+          "kind": "minitab"
+        }
+      ],
+      "source_documents": [
+        {
+          "label": "W16-4 调研",
+          "path": "docs/research/p16_anom_attribute.md",
+          "section": ""
+        }
+      ],
+      "wiring": {
+        "command_id": "anom_attribute",
+        "service_method": "anom_attribute",
+        "facts_type": "anom_attribute",
+        "primary_test": "quality_statistics_test"
+      }
+    },
+    {
+      "id": "chi_square_mosaic_link",
+      "title": "卡方–马赛克联动",
+      "category": "探索性图形",
+      "menu_path": "图形 > 分布与单变量",
+      "aliases": [
+        "chi_square_mosaic_link",
+        "Chi-Square Mosaic Link"
+      ],
+      "implemented_status": "orchestration",
+      "purpose": "同一分类列组合输出卡方调整残差表/热图与马赛克图。",
+      "method_overview": "GraphService 编排；复用 chi_square 与 mosaic_plot domain；单元颜色不表示显著性合格。",
+      "input_description": "行/列分类列（必填）；可选第三分类列用于马赛克。",
+      "missing_value_policy": "按 chi_square 与 mosaic_plot 整行有效规则。",
+      "calculation_steps": [
+        "选择行/列分类列",
+        "调用 AnalysisService::chi_square",
+        "调用 GraphService::mosaic 同列",
+        "合并表、热图与马赛克图"
+      ],
+      "symbol_definitions": [
+        {
+          "symbol": "Adj residual",
+          "meaning": "调整残差 r/√[E(1−n_i+/n)(1−n_+j/n)]"
+        }
+      ],
+      "decision_rules": [
+        "p 小不等于因果。",
+        "马赛克面积∝计数/比例，颜色不伪造合格判定。"
+      ],
+      "invalid_input_conditions": "缺行/列分类列或两列相同。",
+      "output_description": "卡方表、残差热图、马赛克图 + ChiSquareMosaicLinkFacts。",
+      "output_interpretation": "先看卡方与调整残差，再用马赛克查看列组合结构。",
+      "assumptions_and_boundaries": "编排层；不改 chi_square / mosaic_plot domain。",
+      "interpretation_limits": "不写合格判定或因果结论。",
+      "formula_blocks": [
+        {
+          "title": "Adjusted residual",
+          "plain_text": "r_adj = (O_ij − E_ij) / √[E_ij (1 − p_i·)(1 − p_·j)]",
+          "explanation": "与 chi_square 调整残差热图一致",
+          "conditions": "2×2 及以上列联表",
+          "note": "按公开公式实现、未与参考软件核对",
+          "lines": [
+            "$r_{adj} = \\frac{O_{ij} - E_{ij}}{\\sqrt{E_{ij}\\,(1 - p_{i\\cdot})(1 - p_{\\cdot j})}}$"
+          ]
+        }
+      ],
+      "reference_links": [
+        {
+          "label": "Minitab Cross Tabulation and Chi-Square",
+          "url": "https://support.minitab.com/en-us/minitab/help-and-how-to/statistics/tables/how-to/cross-tabulation-and-chi-square/interpret-the-results/all-statistics-and-graphs/tabulated-statistics/",
+          "accessed": "2026-09-01",
+          "kind": "minitab"
+        }
+      ],
+      "source_documents": [
+        {
+          "label": "Wave-16 W16-3",
+          "path": "docs/research/p16_chi_square_mosaic_link.md",
+          "section": ""
+        }
+      ],
+      "wiring": {
+        "command_id": "chi_square_mosaic_link",
+        "service_method": "GraphService::chi_square_mosaic_link",
+        "facts_type": "chi_square_mosaic_link",
+        "primary_test": "algorithm_wave16_track_test"
+      }
+    },
+    {
+      "id": "control_chart_oc",
+      "title": "控制图 OC / ARL 曲线",
+      "category": "质量工具",
+      "menu_path": "质量工具 > 质量图 / 规划",
+      "aliases": [
+        "control_chart_oc",
+        "控制图 OC / ARL 曲线",
+        "OC 曲线",
+        "ARL",
+        "平均运行长度"
+      ],
+      "implemented_status": "formula_reference",
+      "purpose": "在选定子组大小和控制限宽度下，看 Xbar、P 或 C 图对过程变化有多灵敏：过程变了以后一个点不报警的概率 β，以及平均要画多少个点才报警（ARL）。",
+      "method_overview": "只考虑“单点超出控制限”一条规则，假定各点独立、受控参数已知。Xbar 图用正态分布算，P 图用二项分布算，C 图用泊松分布算。",
+      "input_description": "不读工作表。选图类型；Xbar 图和 P 图填子组大小（最多 6 个，用逗号分开）；P 图填受控时的不合格品率 p0，C 图填受控时的缺陷数均值 c0；控制限的 Sigma 倍数默认 3。",
+      "missing_value_policy": "这个命令不读工作表，没有缺失值处理。",
+      "calculation_steps": [
+        "按受控参数和 Sigma 倍数 L 算控制限。",
+        "对一组过程状态（均值偏移 δ、不合格品率 p 或缺陷数均值 λ）算一个点落在控制限内的概率 β。",
+        "ARL = 1 / (1 − β)；β = 1 时 ARL 为无穷大。",
+        "输出控制限与受控误报表、OC / ARL 表、OC 曲线图和 ARL 曲线图（纵轴取常用对数）。"
+      ],
+      "symbol_definitions": [
+        {
+          "symbol": "L",
+          "meaning": "控制限的 Sigma 倍数"
+        },
+        {
+          "symbol": "δ",
+          "meaning": "均值偏移量，以过程标准差为单位"
+        },
+        {
+          "symbol": "β",
+          "meaning": "过程处在某一状态时，一个点不报警的概率"
+        },
+        {
+          "symbol": "ARL",
+          "meaning": "出现第一次报警平均要画的点数"
+        }
+      ],
+      "decision_rules": [
+        "受控时的 ARL 越长，误报越少；过程变化后的 ARL 越短，发现得越快。",
+        "结果只说明图的灵敏度，不判断过程是否受控。"
+      ],
+      "invalid_input_conditions": "子组大小不是 1 到 100000 的整数、超过 6 个、p0 不在 0 和 1 之间、c0 不大于 0 或 Sigma 倍数不在 (0, 10] 时提示。",
+      "output_description": "控制限与受控时的误报表、OC 与 ARL 表、OC 曲线图、ARL 曲线图。",
+      "output_interpretation": "先看受控时的误报概率和 ARL，再看关心的变化量对应的 β 和 ARL 是否可以接受；多个子组大小时比较各条曲线。",
+      "assumptions_and_boundaries": "不含其他特殊原因规则；不考虑用样本估计控制限带来的影响；不做 R、S、U、NP 图的 OC 曲线。P 图和 C 图的点落在控制限上不算超出。",
+      "interpretation_limits": "实际启用多条规则、参数由样本估计或数据自相关时，ARL 会和这里的值不同。",
+      "formula_blocks": [
+        {
+          "title": "Xbar 图",
+          "plain_text": "β(δ) = Φ(L − δ√n) − Φ(−L − δ√n)。",
+          "explanation": "",
+          "conditions": "按公开公式实现、未与参考软件核对。",
+          "note": "",
+          "lines": [
+            "$\\beta(\\delta) = \\Phi\\left(L - \\delta\\sqrt{n}\\right) - \\Phi\\left(-L - \\delta\\sqrt{n}\\right)$"
+          ]
+        },
+        {
+          "title": "P 图",
+          "plain_text": "LCL, UCL = p0 ∓ L√(p0(1−p0)/n)，截到 [0, 1]；β(p) = P(n·LCL ≤ D ≤ n·UCL)，D ~ Bin(n, p)。",
+          "explanation": "",
+          "conditions": "按公开公式实现、未与参考软件核对。",
+          "note": "",
+          "lines": [
+            "$LCL,\\; UCL = p_0 \\mp L\\sqrt{\\frac{p_0(1-p_0)}{n}}$",
+            "控制限截到 $[0, 1]$ 之内。",
+            "$\\beta(p) = P(n \\cdot LCL \\le D \\le n \\cdot UCL), \\quad D \\sim Bin(n, p)$"
+          ]
+        },
+        {
+          "title": "C 图",
+          "plain_text": "LCL, UCL = c0 ∓ L√c0，下限不小于 0；β(λ) = P(LCL ≤ X ≤ UCL)，X ~ Poisson(λ)。",
+          "explanation": "",
+          "conditions": "按公开公式实现、未与参考软件核对。",
+          "note": "",
+          "lines": [
+            "$LCL,\\; UCL = c_0 \\mp L\\sqrt{c_0}$",
+            "下限不小于 0。",
+            "$\\beta(\\lambda) = P(LCL \\le X \\le UCL), \\quad X \\sim Poisson(\\lambda)$"
+          ]
+        },
+        {
+          "title": "ARL",
+          "plain_text": "ARL = 1 / (1 − β)。",
+          "explanation": "",
+          "conditions": "各点独立时成立。",
+          "note": "",
+          "lines": [
+            "$ARL = \\frac{1}{1 - \\beta}$"
+          ]
+        }
+      ],
+      "reference_links": [
+        {
+          "label": "NIST/SEMATECH e-Handbook 6.3.2 计量值控制图",
+          "url": "https://www.itl.nist.gov/div898/handbook/pmc/section3/pmc32.htm",
+          "accessed": "2026-12-01",
+          "kind": "public"
+        }
+      ],
+      "source_documents": [
+        {
+          "label": "维护用公式底稿",
+          "path": "docs/statistical-methodology.md",
+          "section": ""
+        }
+      ],
+      "wiring": {
+        "command_id": "control_chart_oc",
+        "service_method": "control_chart_oc",
+        "facts_type": "oc_curve",
+        "primary_test": "oc_curve_test"
+      }
+    },
+    {
+      "id": "cox_counting_process",
+      "title": "Cox 计数过程",
+      "category": "可靠性",
+      "menu_path": "统计 > 可靠性",
+      "aliases": [
+        "cox_counting_process",
+        "Cox Counting Process"
+      ],
+      "implemented_status": "formula_reference",
+      "purpose": "计数过程形式 Cox 比例风险：区间 (Start,End] + Case ID + Efron ties + 稳健 VC。",
+      "method_overview": "风险集 Start<t≤End；Efron tie 偏似然；Lin–Wei 三明治稳健方差按 Case ID 折叠。",
+      "input_description": "Start、End、Event、Case ID、协变量列；整行有效。",
+      "missing_value_policy": "缺测行排除；保留原始行号。",
+      "calculation_steps": [
+        "校验 Start<End",
+        "构建风险集",
+        "Newton–Raphson 偏似然",
+        "稳健 SE/HR"
+      ],
+      "symbol_definitions": [
+        {
+          "symbol": "HR",
+          "meaning": "exp(β) 相对风险"
+        }
+      ],
+      "decision_rules": [
+        "HR 只描述关联证据，不写因果。"
+      ],
+      "invalid_input_conditions": "Start≥End、无事件、奇异信息矩阵。",
+      "output_description": "模型摘要与系数/HR 表；CoxCountingProcessFacts。",
+      "output_interpretation": "与固定 PH cox_regression 分流；复发/区间数据用本命令。",
+      "assumptions_and_boundaries": "按公开公式实现、未与参考软件核对；未与 Minitab 输出核对。",
+      "interpretation_limits": "禁止过程合格、已证明因果。",
+      "formula_blocks": [
+        {
+          "title": "Counting process partial likelihood",
+          "plain_text": "ℓ(β)=Σ [β'Z − log Σ_{R(t)} exp(β'Z)] at event End times.",
+          "explanation": "",
+          "conditions": "Efron ties default",
+          "note": "按公开公式实现、未与参考软件核对 / cox_counting_process",
+          "lines": [
+            "$\\ell(\\beta) = \\sum_{事件}\\left[\\beta^{T}Z_i - \\ln\\sum_{j \\in R(t_i)}\\exp(\\beta^{T}Z_j)\\right]$",
+            "求和在每个事件的结束时刻进行，$R(t)$ 是时刻 $t$ 处于风险中的区间。"
+          ]
+        }
+      ],
+      "reference_links": [
+        {
+          "label": "Minitab Cox CP Methods",
+          "url": "https://support.minitab.com/en-us/minitab/help-and-how-to/statistical-modeling/reliability/how-to/cox-regression/counting-process-form/methods-and-formulas/methods/",
+          "accessed": "2026-09-01",
+          "kind": "minitab"
+        }
+      ],
+      "source_documents": [
+        {
+          "label": "Wave-15",
+          "path": "docs/research/p15_cox_counting_process.md",
+          "section": ""
+        }
+      ],
+      "wiring": {
+        "command_id": "cox_counting_process",
+        "service_method": "cox_counting_process",
+        "facts_type": "cox_counting_process",
+        "primary_test": "algorithm_wave15_track_test"
+      }
+    },
+    {
+      "id": "definitive_screening_design",
+      "title": "确定性筛选设计",
+      "category": "DOE",
+      "menu_path": "统计 > DOE",
+      "aliases": [
+        "definitive_screening_design",
+        "DSD"
+      ],
+      "implemented_status": "formula_reference",
+      "purpose": "4～12 连续因子；会议矩阵 D=[C;-C;0]；3 水平编码。",
+      "method_overview": "会议矩阵构造；可选中心复制；随机化 Run Order。",
+      "input_description": "因子名与 -1/0/+1 水平；中心复制 0～4。",
+      "missing_value_policy": "设计生成不读响应。",
+      "calculation_steps": [
+        "会议矩阵",
+        "叠 -C 与中心行",
+        "奇数 k 扩列",
+        "随机化"
+      ],
+      "symbol_definitions": [
+        {
+          "symbol": "C",
+          "meaning": "会议矩阵"
+        },
+        {
+          "symbol": "D",
+          "meaning": "[C;-C;0]"
+        }
+      ],
+      "decision_rules": [
+        "非 factorial/split_plot 对话框。"
+      ],
+      "invalid_input_conditions": "因子<4或>12、中心复制>4。",
+      "output_description": "Design Summary、Design Table。",
+      "output_interpretation": "Standard/Run Order + 因子列。",
+      "assumptions_and_boundaries": "3 水平窄化；非 2 水平析因。",
+      "interpretation_limits": "禁止宣称最优设计。",
+      "formula_blocks": [
+        {
+          "title": "DSD",
+          "plain_text": "D = [C; -C; 0]",
+          "explanation": "",
+          "conditions": "",
+          "note": "按公开公式实现、未与参考软件核对",
+          "lines": [
+            "$D = \\begin{pmatrix} C \\\\ -C \\\\ 0 \\end{pmatrix}$",
+            "$C$ 是会议矩阵，最后一行是中心点。"
+          ]
+        }
+      ],
+      "reference_links": [
+        {
+          "label": "Minitab DSD Overview",
+          "url": "https://support.minitab.com/en-us/minitab/help-and-how-to/statistical-modeling/doe/how-to/screening/create-definitive-screening-design/before-you-start/overview/",
+          "accessed": "2026-09-01",
+          "kind": "minitab"
+        }
+      ],
+      "source_documents": [
+        {
+          "label": "P12 DSD",
+          "path": "docs/research/p12_definitive_screening_design.md",
+          "section": ""
+        }
+      ],
+      "wiring": {
+        "command_id": "definitive_screening_design",
+        "service_method": "definitive_screening_design",
+        "facts_type": "definitive_screening_design",
+        "primary_test": "algorithm_wave12_track_test"
+      }
+    },
+    {
+      "id": "doe_d_optimal",
+      "title": "D-最优设计",
+      "category": "DOE",
+      "menu_path": "统计 > DOE",
+      "aliases": [
+        "d-optimal",
+        "fedorov",
+        "doe_d_optimal"
+      ],
+      "implemented_status": "formula_reference",
+      "purpose": "在 2^k 全因子候选集中用 Fedorov 交换选取 n 个运行点，最大化 det(X'X)。",
+      "method_overview": "候选 = 2 水平全因子；模型 = 截距 + 主效应 + 可选 2FI；多随机起点 + 交换直至无改进。",
+      "input_description": "2～6 个 2 水平因子、上下界、运行数 n、是否含 2FI、随机起点数与 seed。",
+      "missing_value_policy": "设计生成不读工作表缺失。",
+      "calculation_steps": [
+        "生成 2^k 候选设计矩阵行",
+        "随机起点选取 n 行并 Fedorov 交换",
+        "记录 log|det(X'X)| 与交换迭代",
+        "输出设计矩阵与 DoeDOptimalFacts"
+      ],
+      "symbol_definitions": [
+        {
+          "symbol": "det(X'X)",
+          "meaning": "D-最优准则（模型信息矩阵行列式）"
+        }
+      ],
+      "decision_rules": [
+        "n 须 ≥ 模型项数且 < 2^k。",
+        "不宣称与 Minitab 种子 oracle 一致。"
+      ],
+      "invalid_input_conditions": "因子数 ∉ [2,6]、n 非法、边界非法、重复 ID。",
+      "output_description": "设计信息、因素定义、设计矩阵（编码/实际水平）。",
+      "output_interpretation": "log|det| 越大通常信息越充分；仍须结合实验目标解读。",
+      "assumptions_and_boundaries": "按公开公式实现、未与参考软件核对；专用 doe_d_optimal_dialog；≠ 厂商软件核对。",
+      "interpretation_limits": "解释层只陈述设计结构与 det 指标，不写预测质量已最优。",
+      "formula_blocks": [
+        {
+          "title": "Fedorov 交换",
+          "plain_text": "det(M′)/det(M) = (1+d_j)(1−d_i)+d_ij²，d_ij = x_iᵀ M⁻¹ x_j，M = XᵀX。",
+          "explanation": "",
+          "conditions": "2^k 候选，n < 2^k",
+          "note": "AS 295 / Fedorov-Wynn",
+          "lines": [
+            "把设计里的点 $x_i$ 换成候选点 $x_j$ 后：",
+            "$\\frac{\\det(M')}{\\det(M)} = (1 + d_j)(1 - d_i) + d_{ij}^2$",
+            "$d_i = x_i^{T}(X^{T}X)^{-1}x_i, \\quad d_{ij} = x_i^{T}(X^{T}X)^{-1}x_j$"
+          ]
+        }
+      ],
+      "reference_links": [
+        {
+          "label": "AS 295",
+          "url": "https://doi.org/10.2307/2986264",
+          "accessed": "2026-09-01",
+          "kind": "paper"
+        }
+      ],
+      "source_documents": [
+        {
+          "label": "W18-1 research",
+          "path": "docs/research/p18_doe_d_optimal.md",
+          "section": ""
+        }
+      ],
+      "wiring": {
+        "command_id": "doe_d_optimal",
+        "service_method": "doe_d_optimal",
+        "facts_type": "doe_d_optimal",
+        "primary_test": "algorithm_wave18_track_test"
+      }
+    },
+    {
+      "implemented_status": "formula_reference",
+      "missing_value_policy": "整行有效；跳过缺失单元格。",
+      "calculation_steps": [
+        "按对话框选择列。",
+        "只保留整行有效的观测。",
+        "按公式计算并输出。"
+      ],
+      "symbol_definitions": [
+        {
+          "symbol": "原始行号",
+          "meaning": "原始工作表行"
+        }
+      ],
+      "decision_rules": [
+        "悬停应能回到原始行。"
+      ],
+      "invalid_input_conditions": "缺必要列或非数值列无效时诊断。",
+      "output_description": "输出表或 PlotSpec。",
+      "output_interpretation": "按公开公式实现、未与参考软件核对 窄化实现。",
+      "assumptions_and_boundaries": "未与 Minitab 输出核对。",
+      "interpretation_limits": "解释层只陈述统计证据。",
+      "formula_blocks": [
+        {
+          "title": "Formula",
+          "plain_text": "每个有效观测画一个点，位置由观测值决定。选择分组布局时各组分开排列；打开抖动时，每个点在分组方向上加一个小的偏移，避免完全重叠。",
+          "note": "按公开公式实现、未与参考软件核对",
+          "lines": [
+            "每个有效观测画一个点，位置由观测值决定。",
+            "选择分组布局时各组分开排列；打开抖动时，每个点在分组方向上加一个小的偏移，避免完全重叠。"
+          ]
+        }
+      ],
+      "reference_links": [
+        {
+          "label": "Primary",
+          "url": "https://support.minitab.com/",
+          "accessed": "2026-09-01",
+          "kind": "minitab"
+        }
+      ],
+      "id": "dotplot",
+      "title": "点图",
+      "category": "探索性图形",
+      "menu_path": "图形 > 分布与单变量",
+      "aliases": [
+        "dotplot",
+        "点图"
+      ],
+      "purpose": "一维分布点图，可选分组与 jitter。",
+      "method_overview": "一维分布点图，可选分组与 jitter。 按公开公式实现、未与参考软件核对 窄化。",
+      "input_description": "Y 变量可多选：每列生成一张点图（small multiples）。可选分组与 jitter。",
+      "source_documents": [
+        {
+          "label": "p13",
+          "path": "docs/research/p13_dotplot.md"
+        }
+      ],
+      "wiring": {
+        "command_id": "dotplot",
+        "service_method": "GraphService::run",
+        "facts_type": "—",
+        "primary_test": "algorithm_wave13_track_test"
+      }
+    },
+    {
+      "id": "fine_gray_regression",
+      "title": "Fine-Gray 竞争风险回归",
+      "category": "可靠性",
+      "menu_path": "统计 > 可靠性",
+      "aliases": [
+        "fine_gray_regression",
+        "Fine-Gray Regression",
+        "竞争风险回归"
+      ],
+      "implemented_status": "formula_reference",
+      "purpose": "IPCW 加权 Fine-Gray 子分布风险回归：包装 fine_gray.cpp（binary/continuous/multi）。",
+      "method_overview": "Geskus 风格 IPCW 删失生存权重 + 加权偏似然；目标原因子分布 HR。",
+      "input_description": "时间、事件/删失、失效原因列；二分类分组或连续/多协变量；exact+right 删失。",
+      "missing_value_policy": "缺测行排除；left/interval 自动排除。",
+      "calculation_steps": [
+        "构建 CensoringObservation",
+        "KM 估计删失生存 G(t)",
+        "IPCW 加权偏似然 Newton",
+        "子分布 HR 与 Wald P"
+      ],
+      "symbol_definitions": [
+        {
+          "symbol": "HR",
+          "meaning": "exp(β) 子分布相对风险"
+        }
+      ],
+      "decision_rules": [
+        "HR 只描述关联证据，不写因果。"
+      ],
+      "invalid_input_conditions": "无标注失效、分组非二水平、奇异信息矩阵、协变量缺失。",
+      "output_description": "Fine-Gray 系数/HR 表；FineGrayRegressionFacts。",
+      "output_interpretation": "≠ cause-specific Cox；专用 fine_gray_regression_dialog。",
+      "assumptions_and_boundaries": "按公开公式实现、未与参考软件核对；未对齐 R survival::finegray。",
+      "interpretation_limits": "禁止过程合格、已证明因果。",
+      "formula_blocks": [
+        {
+          "title": "IPCW Fine-Gray partial likelihood",
+          "plain_text": "ℓ(β)=Σ w_i δ_i [β'Z_i − log Σ_{j∈R(t_i)} w_j exp(β'Z_j)]；w=1/Ĝ(t_i−)。",
+          "explanation": "",
+          "conditions": "exact failure + right censor only",
+          "note": "按公开公式实现、未与参考软件核对 / fine_gray_*_ipcw",
+          "lines": [
+            "$\\ell(\\beta) = \\sum_{i} w_i\\,\\delta_i\\left[\\beta^{T}Z_i - \\ln\\sum_{j \\in R(t_i)} w_j\\exp(\\beta^{T}Z_j)\\right]$",
+            "$w_i = \\frac{1}{\\hat{G}(t_i^{-})}$",
+            "$\\hat{G}$ 是删失时间的 Kaplan–Meier 估计。"
+          ]
+        }
+      ],
+      "reference_links": [
+        {
+          "label": "MCW TR061 IPCW Fine-Gray",
+          "url": "https://www.mcw.edu/-/media/MCW/Departments/Biostatistics/tr061.pdf",
+          "accessed": "2026-09-01",
+          "kind": "primary"
+        }
+      ],
+      "source_documents": [
+        {
+          "label": "Wave-16 W16-2",
+          "path": "docs/research/p16_fine_gray_regression.md",
+          "section": ""
+        }
+      ],
+      "wiring": {
+        "command_id": "fine_gray_regression",
+        "service_method": "fine_gray_regression",
+        "facts_type": "fine_gray_regression",
+        "primary_test": "algorithm_wave16_track_test"
+      }
+    },
+    {
+      "id": "graph_gallery",
+      "title": "探索性图形画廊",
+      "category": "探索性图形",
+      "menu_path": "图形 > 探索性图形",
+      "aliases": [
+        "graph_gallery",
+        "Graph Gallery"
+      ],
+      "implemented_status": "graph_reference",
+      "purpose": "在相同列角色下切换 scatter/bar/box/histogram/dotplot 候选图型。",
+      "method_overview": "GraphService 编排；无拖拽画布；列角色复用。",
+      "input_description": "X/Y/类别/分组列；选择画廊图型。",
+      "missing_value_policy": "按各图命令 整行有效规则。",
+      "calculation_steps": [
+        "分配列角色",
+        "选择画廊图型",
+        "委托 GraphService::run",
+        "输出 GraphGalleryFacts"
+      ],
+      "symbol_definitions": [
+        {
+          "symbol": "kind",
+          "meaning": "所选图形类型，例如散点图、箱线图或直方图"
+        }
+      ],
+      "decision_rules": [
+        "画廊只切换图型，不重写分析算法。"
+      ],
+      "invalid_input_conditions": "缺必需列、未知图型。",
+      "output_description": "PlotSpec + graph_gallery 摘要。",
+      "output_interpretation": "EDA 探索；非 Graph Builder 全量。",
+      "assumptions_and_boundaries": "窄化画廊；无拖拽；graph_reference。",
+      "interpretation_limits": "不写合格判定。",
+      "formula_blocks": [
+        {
+          "title": "作图规则",
+          "plain_text": "先按所选图形检查列角色，再按各图形的缺失值策略生成对应图表。",
+          "lines": [
+            "先按所选图形检查列角色，再按各图形的缺失值策略生成对应图表。"
+          ]
+        }
+      ],
+      "reference_links": [
+        {
+          "label": "Minitab Graph Builder",
+          "url": "https://support.minitab.com/en-us/minitab/help-and-how-to/graphs/graph-builder/overview/",
+          "accessed": "2026-09-01",
+          "kind": "minitab"
+        }
+      ],
+      "source_documents": [
+        {
+          "label": "Wave-15",
+          "path": "docs/research/p15_graph_gallery.md",
+          "section": ""
+        }
+      ],
+      "wiring": {
+        "command_id": "graph_gallery",
+        "service_method": "GraphService::graph_gallery",
+        "facts_type": "graph_gallery",
+        "primary_test": "algorithm_wave15_track_test"
+      }
+    },
+    {
+      "implemented_status": "formula_reference",
+      "missing_value_policy": "整行有效；跳过缺失单元格。",
+      "calculation_steps": [
+        "按对话框选择列。",
+        "只保留整行有效的观测。",
+        "按公式计算并输出。"
+      ],
+      "symbol_definitions": [
+        {
+          "symbol": "原始行号",
+          "meaning": "原始工作表行"
+        }
+      ],
+      "decision_rules": [
+        "悬停应能回到原始行。"
+      ],
+      "invalid_input_conditions": "缺必要列或非数值列无效时诊断。",
+      "output_description": "输出表或 PlotSpec。",
+      "output_interpretation": "按公开公式实现、未与参考软件核对 窄化实现。",
+      "assumptions_and_boundaries": "未与 Minitab 输出核对。",
+      "interpretation_limits": "解释层只陈述统计证据。",
+      "formula_blocks": [
+        {
+          "title": "Formula",
+          "plain_text": "各分量满足 L_i ≤ x_i ≤ U_i、Σx_i = 1 和用户给出的线性约束。候选点有三类：一个分量取上界、其余分量取下界的点；纯组分点；两个分量各占 0.5 的边中点。保留其中满足全部约束的点；阶数不小于 2 时再加上这些点的重心。",
+          "note": "按公开公式实现、未与参考软件核对",
+          "lines": [
+            "各分量满足 $L_i \\le x_i \\le U_i$、$\\sum_{i} x_i = 1$，以及用户给出的线性约束。",
+            "候选点有三类：一个分量取上界、其余分量取下界的点；纯组分点；两个分量各占 0.5 的边中点。保留其中满足全部约束的点。",
+            "阶数不小于 2 时，再加上这些点的重心（重心也要满足约束）：",
+            "$\\bar{x} = \\frac{1}{V}\\sum_{v=1}^{V} x^{(v)}$"
+          ]
+        }
+      ],
+      "reference_links": [
+        {
+          "label": "Primary",
+          "url": "https://support.minitab.com/",
+          "accessed": "2026-09-01",
+          "kind": "minitab"
+        }
+      ],
+      "id": "mixture_extreme_vertices_design",
+      "title": "极端顶点混料设计",
+      "category": "DOE",
+      "menu_path": "统计 > DOE",
+      "aliases": [
+        "mixture_extreme_vertices_design",
+        "极端顶点混料设计"
+      ],
+      "purpose": "XVERT 窄化极端顶点混料设计。",
+      "method_overview": "XVERT 窄化极端顶点混料设计。 按公开公式实现、未与参考软件核对 窄化。",
+      "input_description": "专用多页向导选择列与选项。",
+      "source_documents": [
+        {
+          "label": "p13",
+          "path": "docs/research/p13_mixture_extreme_vertices_design.md"
+        }
+      ],
+      "wiring": {
+        "command_id": "mixture_extreme_vertices_design",
+        "service_method": "AnalysisService::mixture_extreme_vertices_design",
+        "facts_type": "mixture_extreme_vertices_design",
+        "primary_test": "algorithm_wave13_track_test"
+      }
+    },
+    {
+      "id": "mosaic_plot",
+      "title": "马赛克图",
+      "category": "探索性图形",
+      "menu_path": "图形 > 分布与单变量",
+      "aliases": [
+        "mosaic_plot",
+        "mosaic",
+        "马赛克图"
+      ],
+      "implemented_status": "implemented",
+      "purpose": "2～3 个分类列的组合频数/比例可视化。",
+      "method_overview": "矩形面积正比于计数或比例；组合数≤30 门禁。",
+      "input_description": "选择 2～3 分类列；整行有效。",
+      "missing_value_policy": "空分类单元格跳过该行。",
+      "calculation_steps": [
+        "聚合组合",
+        "排序",
+        "生成条形/面积图"
+      ],
+      "symbol_definitions": [
+        {
+          "symbol": "原始行号",
+          "meaning": "原始工作表行"
+        }
+      ],
+      "decision_rules": [
+        "超 30 组合报错。"
+      ],
+      "invalid_input_conditions": "列数非 2～3、组合过多、空列。",
+      "output_description": "组合标签 + 值 PlotSpec。",
+      "output_interpretation": "EDA；推断用卡方等分析命令。",
+      "assumptions_and_boundaries": "非 Minitab %MOSAIC golden。",
+      "interpretation_limits": "不写合格判定。",
+      "formula_blocks": [
+        {
+          "title": "Mosaic area",
+          "plain_text": "area ∝ count or proportion per category combination.",
+          "explanation": "Minitab macro mosaic narrow scope.",
+          "conditions": "2-3 columns",
+          "note": "",
+          "lines": [
+            "每个矩形的面积与该类别组合的计数（或比例）成正比。"
+          ]
+        }
+      ],
+      "reference_links": [
+        {
+          "label": "Minitab Mosaic Macro",
+          "url": "https://support.minitab.com/en-us/minitab/macro-library/macro-files/graphs-macros/mosaic/",
+          "accessed": "2026-09-01",
+          "kind": "minitab"
+        }
+      ],
+      "source_documents": [
+        {
+          "label": "p14",
+          "path": "docs/research/p14_mosaic_plot.md",
+          "section": ""
+        }
+      ],
+      "wiring": {
+        "command_id": "mosaic_plot",
+        "service_method": "GraphService::run",
+        "facts_type": "—",
+        "primary_test": "algorithm_wave14_track_test"
+      }
+    },
+    {
+      "id": "orthogonal_regression",
+      "title": "正交回归",
+      "category": "回归",
+      "menu_path": "统计 > 回归",
+      "aliases": [
+        "orthogonal_regression",
+        "正交回归"
+      ],
+      "implemented_status": "formula_reference",
+      "purpose": "在 X 与 Y 均有测量误差时估计等方差正交回归斜率与可选截距。",
+      "method_overview": "MLE 斜率闭式 (S_yy,S_xx,S_xy)；基于得分方程的 M-估计三明治方差法近似 SE/CI；非 OLS。",
+      "input_description": "X、Y 数值列；可选截距；斜率置信水平。",
+      "missing_value_policy": "空单元格、*、NA、N/A、NaN 视为缺失；按行 按整行有效对齐。",
+      "calculation_steps": [
+        "对齐 X/Y 整行有效",
+        "计算 S_yy、S_xx、S_xy（含截距时中心化）",
+        "MLE 斜率闭式",
+        "M-估计三明治方差法 SE 与置信区间",
+        "散点图 + 拟合线"
+      ],
+      "symbol_definitions": [
+        {
+          "symbol": "β̂",
+          "meaning": "正交回归 MLE 斜率"
+        },
+        {
+          "symbol": "S_xy",
+          "meaning": "协方差和（或中心化乘积和）"
+        }
+      ],
+      "decision_rules": [
+        "等方差窄化；非 Deming 方差比可调。",
+        "解释层不写 OLS 等价结论。"
+      ],
+      "invalid_input_conditions": "N<2（过原点）或 N<3（含截距）；S_xy≈0。",
+      "output_description": "斜率/截距/SE/CI 摘要表与散点拟合图。",
+      "output_interpretation": "看斜率估计与 三明治方差法 CI 宽度；不写成规格判定。",
+      "assumptions_and_boundaries": "专用 orthogonal_regression_dialog；非 linear/stepwise；未与 Minitab 输出核对。",
+      "interpretation_limits": "解释层只陈述统计证据，不写过程合格或规格已满足。",
+      "formula_blocks": [
+        {
+          "title": "MLE 斜率",
+          "plain_text": "β̂ = (S_yy-S_xx+√((S_yy-S_xx)²+4S_xy²))/(2S_xy)",
+          "explanation": "",
+          "conditions": "S_xy ≠ 0",
+          "note": "按公开公式实现、未与参考软件核对",
+          "lines": [
+            "$\\hat{\\beta} = \\frac{S_{yy} - S_{xx} + \\sqrt{(S_{yy} - S_{xx})^2 + 4S_{xy}^2}}{2S_{xy}}$"
+          ]
+        },
+        {
+          "title": "M-估计三明治 SE",
+          "plain_text": "基于得分方程 ψ=(y-βx)(βy-x) 的 M-估计渐近方差。",
+          "explanation": "",
+          "conditions": "等方差",
+          "note": "按公开公式实现、未与参考软件核对",
+          "lines": [
+            "标准误取 M 估计的渐近方差，得分方程为 $\\psi = (y - \\beta x)(\\beta y - x)$。"
+          ]
+        }
+      ],
+      "reference_links": [
+        {
+          "label": "Minitab Regression",
+          "url": "https://support.minitab.com/en-us/minitab/help-and-how-to/statistical-modeling/regression/",
+          "accessed": "2026-09-01",
+          "kind": "minitab"
+        }
+      ],
+      "source_documents": [
+        {
+          "label": "W18-2 research",
+          "path": "docs/research/p18_orthogonal_regression.md",
+          "section": ""
+        }
+      ],
+      "wiring": {
+        "command_id": "orthogonal_regression",
+        "service_method": "orthogonal_regression",
+        "facts_type": "orthogonal_regression",
+        "primary_test": "algorithm_wave18_track_test"
+      }
+    },
+    {
+      "id": "pls_regression",
+      "title": "偏最小二乘回归",
+      "category": "回归",
+      "menu_path": "统计 > 回归",
+      "aliases": [
+        "pls_regression",
+        "PLS",
+        "partial least squares"
+      ],
+      "implemented_status": "formula_reference",
+      "purpose": "1～4 响应 + 多预测；单响应 NIPALS 或 PLS2 NIPALS；LOO CV；Model Selection + Coefficients。",
+      "method_overview": "NIPALS/PLS2 迭代提取成分；留一 CV 选成分；Facts 含 response_count。",
+      "input_description": "数值响应 1 列或 2～4 列 + 2～20 预测列；整行有效。",
+      "missing_value_policy": "不完整行跳过；保留原始行号。",
+      "calculation_steps": [
+        "标准化 X/Y",
+        "NIPALS 或 PLS2 NIPALS 成分",
+        "LOO CV",
+        "系数反标准化"
+      ],
+      "symbol_definitions": [
+        {
+          "symbol": "PRESS",
+          "meaning": "预测残差平方和"
+        },
+        {
+          "symbol": "R-Sq(pred)",
+          "meaning": "1 - PRESS/TSS"
+        },
+        {
+          "symbol": "response_count",
+          "meaning": "响应列数（PLS2 时 2～4）"
+        }
+      ],
+      "decision_rules": [
+        "非 linear/stepwise 对话框。"
+      ],
+      "invalid_input_conditions": "预测<2或>20、观测<4。",
+      "output_description": "Model Selection、Coefficients 表。",
+      "output_interpretation": "选 PRESS 最小成分数；系数为原始尺度。",
+      "assumptions_and_boundaries": "单响应 NIPALS 或 2～4 响应 PLS2 窄化；非 OLS 多元回归。",
+      "interpretation_limits": "禁止 Minitab golden 对齐声明。",
+      "formula_blocks": [
+        {
+          "title": "NIPALS",
+          "plain_text": "w=X'u/||X'u||; t=Xw; deflate E,F",
+          "explanation": "",
+          "conditions": "single response",
+          "note": "按公开公式实现、未与参考软件核对",
+          "lines": [
+            "$w = \\frac{X^{T}u}{\\|X^{T}u\\|}, \\quad t = Xw$",
+            "提取一个成分后，从 $X$ 和 $y$ 里减去它解释的部分，再提取下一个。"
+          ]
+        },
+        {
+          "title": "PLS2 NIPALS",
+          "plain_text": "w=E'u/||E'u||; t=Ew; c=F't/||F't||; u=Fc; deflate E,F",
+          "explanation": "",
+          "conditions": "m=2..4 responses",
+          "note": "按公开公式实现、未与参考软件核对",
+          "lines": [
+            "$w = \\frac{E^{T}u}{\\|E^{T}u\\|}, \\quad t = Ew, \\quad c = \\frac{F^{T}t}{\\|F^{T}t\\|}, \\quad u = Fc$",
+            "迭代到收敛后，从 $E$ 和 $F$ 里减去这个成分解释的部分，再提取下一个。"
+          ]
+        }
+      ],
+      "reference_links": [
+        {
+          "label": "Minitab PLS Methods",
+          "url": "https://support.minitab.com/en-us/minitab/help-and-how-to/statistical-modeling/regression/how-to/partial-least-squares/methods-and-formulas/methods/",
+          "accessed": "2026-09-01",
+          "kind": "minitab"
+        }
+      ],
+      "source_documents": [
+        {
+          "label": "P12 PLS",
+          "path": "docs/research/p12_pls_regression.md",
+          "section": ""
+        },
+        {
+          "label": "P17 PLS multi-response",
+          "path": "docs/research/p17_pls_regression_multi_response.md",
+          "section": ""
+        }
+      ],
+      "wiring": {
+        "command_id": "pls_regression",
+        "service_method": "pls_regression",
+        "facts_type": "pls_regression",
+        "primary_test": "algorithm_wave12_track_test",
+        "extended_test": "algorithm_wave17_track_test"
+      }
+    },
+    {
+      "id": "randomization_test",
+      "title": "随机化检验（两样本均值差）",
+      "category": "推断 / 仿真",
+      "menu_path": "统计 > 推断 / 仿真",
+      "aliases": [
+        "randomization_test",
+        "Permutation Test",
+        "Randomization Test"
+      ],
+      "implemented_status": "formula_reference",
+      "purpose": "对两独立样本均值差做标签置换检验，给出双侧 P 值。",
+      "method_overview": "D₀ = X̄₁ − X̄₂；在合并样本中重新分配组标签。蒙特卡洛抽 B 次：P = (#{|D*| ≥ |D₀|} + 1) / (B + 1)；精确枚举全部 M 种分组：P = #{|D*| ≥ |D₀|} / M。",
+      "input_description": "两个数值列；置换次数 B、随机种子；小样本可精确枚举。",
+      "missing_value_policy": "空单元格、*、NA、N/A、NaN 视为缺失；各列各自跳过缺失值。",
+      "calculation_steps": [
+        "读各组有限值并合并",
+        "计算观测 D₀",
+        "标签置换得 D*",
+        "计数极端并算 P"
+      ],
+      "symbol_definitions": [
+        {
+          "symbol": "D₀",
+          "meaning": "观测均值差 X̄₁ − X̄₂"
+        },
+        {
+          "symbol": "B",
+          "meaning": "置换次数"
+        }
+      ],
+      "decision_rules": [
+        "P 值只描述标签置换下的极端性证据。"
+      ],
+      "invalid_input_conditions": "任一组无有限值；蒙特卡洛模式 B<50。",
+      "output_description": "摘要表与置换均值差直方图。",
+      "output_interpretation": "看 D₀ 与双侧 P 值。",
+      "assumptions_and_boundaries": "标签置换窄化；非 bootstrap_two_sample；无 BCa。",
+      "interpretation_limits": "解释层只陈述统计证据，不写过程合格或规格已满足。",
+      "formula_blocks": [
+        {
+          "title": "双侧置换 P",
+          "plain_text": "蒙特卡洛：P = (#{|D*| ≥ |D₀|} + 1) / (B + 1)；精确枚举：P = #{|D*| ≥ |D₀|} / M。",
+          "explanation": "",
+          "conditions": "",
+          "note": "",
+          "lines": [
+            "蒙特卡洛：$P = \\frac{\\#\\{|D^{*}| \\ge |D_0|\\} + 1}{B + 1}$",
+            "精确枚举：$P = \\frac{\\#\\{|D^{*}| \\ge |D_0|\\}}{M}$",
+            "$D_0$ 是观测到的均值差，$D^{*}$ 是每次重新分组后的均值差，$B$ 是随机重新分组的次数，$M$ 是全部可能分组的个数（已包含观测到的分组，所以不再加 1）。"
+          ]
+        }
+      ],
+      "reference_links": [
+        {
+          "label": "NIST permutation test",
+          "url": "https://www.itl.nist.gov/div898/handbook/eda/section3/eda353.htm",
+          "accessed": "2026-09-01",
+          "kind": "nist"
+        }
+      ],
+      "source_documents": [
+        {
+          "label": "P18 research",
+          "path": "docs/research/p18_randomization_test.md",
+          "section": ""
+        }
+      ],
+      "wiring": {
+        "command_id": "randomization_test",
+        "service_method": "randomization_test",
+        "facts_type": "randomization_test",
+        "primary_test": "algorithm_wave18_track_test"
+      }
+    },
+    {
+      "id": "reliability_warranty",
+      "title": "保修摘要",
+      "category": "可靠性",
+      "menu_path": "统计 > 保修摘要",
+      "aliases": [
+        "保修窗口",
+        "Warranty Summary"
+      ],
+      "implemented_status": "formula_reference",
+      "purpose": "根据保修期末的可靠度估计预期失效数量和每千件索赔数。",
+      "method_overview": "先把可靠度换算为保修期内的失效概率，再按同一口径的暴露量折算预期失效数。",
+      "input_description": "指定保修窗口、时间单位、期末可靠度和暴露量。选择暴露量列后优先使用该列的有效合计。",
+      "missing_value_policy": "缺少必要的时间单位或有效暴露量时无法计算。删失记录不计作已观察失效。",
+      "calculation_steps": [
+        "确认可靠度与保修窗口对应。",
+        "检查暴露量的来源与合计。",
+        "对比每千件预期数与同口径实测记录。"
+      ],
+      "symbol_definitions": [
+        {
+          "symbol": "T_w",
+          "meaning": "保修期末时间"
+        },
+        {
+          "symbol": "R(T_w)",
+          "meaning": "到保修期末仍未失效的概率"
+        },
+        {
+          "symbol": "E",
+          "meaning": "暴露量"
+        }
+      ],
+      "decision_rules": [
+        "若可靠度来自预测模型，请保留预测标记。"
+      ],
+      "invalid_input_conditions": "时间窗口与暴露量必须为正有限数，可靠度须在 0 到 1 之间，时间单位不能为空。",
+      "output_description": "保修期内失效概率、预期失效数和每千件索赔数。",
+      "output_interpretation": "1000 件产品的期末可靠度为 0.98 时，预期有 20 件失效。",
+      "assumptions_and_boundaries": "暴露量、失效模式和保修窗口需与可靠度估计一致。",
+      "interpretation_limits": "预期数与实际索赔数分开报告。不能据此单独决定放行。",
+      "formula_blocks": [
+        {
+          "title": "期末失效概率及数量",
+          "plain_text": "F = 1 − R(T_w)，预期失效数 = E × F，每千件索赔数 = 1000 × F。",
+          "lines": [
+            "F = 1 − R(T_w)，预期失效数 = E × F，每千件索赔数 = 1000 × F。"
+          ]
+        }
+      ],
+      "reference_links": [
+        {
+          "label": "NIST 可靠度与生存函数",
+          "url": "https://www.itl.nist.gov/div898/handbook/apr/section1/apr122.htm",
+          "kind": "public",
+          "accessed": "2026-12-13"
+        }
+      ],
+      "wiring": {
+        "command_id": "reliability_warranty",
+        "service_method": "reliability_warranty",
+        "facts_type": "warranty",
+        "primary_test": "reliability_phase5_test"
+      }
+    },
+    {
+      "id": "simplex_design_plot",
+      "title": "混料三角图",
+      "category": "探索性图形",
+      "menu_path": "图形 > DOE",
+      "aliases": [
+        "simplex_design_plot",
+        "simplex",
+        "混料三角图"
+      ],
+      "implemented_status": "implemented",
+      "purpose": "在三角坐标系绘制混料设计点（proportions）。",
+      "method_overview": "重心坐标 X=x2+0.5*x3，Y=(sqrt(3)/2)*x3；行和须约等于 1。",
+      "input_description": "选择 3～4 个分量比例列；整行有效。",
+      "missing_value_policy": "空单元格视为缺失；保留原始行号。",
+      "calculation_steps": [
+        "读取分量列",
+        "校验 proportions",
+        "投影到三角坐标",
+        "生成散点图"
+      ],
+      "symbol_definitions": [
+        {
+          "symbol": "原始行号",
+          "meaning": "原始工作表行"
+        }
+      ],
+      "decision_rules": [
+        "q=3 单三角；q=4 矩阵四面板。"
+      ],
+      "invalid_input_conditions": "分量数非 3～4、行和≠1、负值。",
+      "output_description": "三角坐标散点 PlotSpec。",
+      "output_interpretation": "探索性可视化；统计推断用 mixture_analyze。",
+      "assumptions_and_boundaries": "仅 proportions 模式。",
+      "interpretation_limits": "不写合格判定。",
+      "formula_blocks": [
+        {
+          "title": "Barycentric",
+          "plain_text": "X=x2+0.5*x3; Y=(sqrt(3)/2)*x3; sum(x_i)=1.",
+          "explanation": "Cornell mixture coordinates.",
+          "conditions": "q=3..4",
+          "note": "",
+          "lines": [
+            "三个分量满足 $x_1 + x_2 + x_3 = 1$，换算成平面坐标：",
+            "$X = x_2 + \\frac{x_3}{2}, \\quad Y = \\frac{\\sqrt{3}}{2}\\,x_3$"
+          ]
+        }
+      ],
+      "reference_links": [
+        {
+          "label": "Minitab Simplex Design Plot",
+          "url": "https://support.minitab.com/en-us/minitab/help-and-how-to/statistical-modeling/doe/how-to/mixtures/simplex-design-plot/before-you-start/overview/",
+          "accessed": "2026-09-01",
+          "kind": "minitab"
+        }
+      ],
+      "source_documents": [
+        {
+          "label": "p14",
+          "path": "docs/research/p14_simplex_design_plot.md",
+          "section": ""
+        }
+      ],
+      "wiring": {
+        "command_id": "simplex_design_plot",
+        "service_method": "GraphService::run",
+        "facts_type": "—",
+        "primary_test": "algorithm_wave14_track_test"
+      }
+    },
+    {
+      "id": "trend_analysis",
+      "title": "趋势分析",
+      "category": "时间序列",
+      "menu_path": "统计 > 时间序列",
+      "aliases": [
+        "trend_analysis",
+        "趋势分析"
+      ],
+      "implemented_status": "formula_reference",
+      "purpose": "对时间顺序数值序列估计线性趋势，可选 Mann-Kendall 单调趋势检验。",
+      "method_overview": "Y_t = β₀ + β₁ t + ε 的 OLS（时间列或序号 1..N）；可选 Mann-Kendall S + 正态近似 P。",
+      "input_description": "数值列；可选时间列；可选 Mann-Kendall 开关。",
+      "missing_value_policy": "空单元格、*、NA、N/A、NaN 视为缺失；时间列与数值列按行对齐。",
+      "calculation_steps": [
+        "对齐时间与数值（或生成序号 1..N）",
+        "OLS 估计截距与斜率",
+        "可选计算 Mann-Kendall S 与正态近似 P",
+        "输出趋势图（观测 + 拟合线）"
+      ],
+      "symbol_definitions": [
+        {
+          "symbol": "β₁",
+          "meaning": "线性趋势斜率"
+        },
+        {
+          "symbol": "S",
+          "meaning": "Mann-Kendall 统计量"
+        }
+      ],
+      "decision_rules": [
+        "独立命令，不替代 time_series_decomposition。",
+        "MK 正态近似在 n<8 时仅作参考。"
+      ],
+      "invalid_input_conditions": "N<3、时间非严格递增或缺失过多。",
+      "output_description": "线性趋势摘要表、拟合明细、趋势散点图。",
+      "output_interpretation": "看斜率符号、斜率 P 与可选 MK P；不写成工艺判定。",
+      "assumptions_and_boundaries": "专用 trend_analysis_dialog；非季节分解；未与 Minitab 输出核对。",
+      "interpretation_limits": "解释层只陈述统计证据，不写过程合格或规格已满足。",
+      "formula_blocks": [
+        {
+          "title": "线性趋势",
+          "plain_text": "Y_t = β₀ + β₁ t + ε；t 为时间列或序号。",
+          "explanation": "",
+          "conditions": "N ≥ 3",
+          "note": "按公开公式实现、未与参考软件核对",
+          "lines": [
+            "$Y_t = \\beta_0 + \\beta_1 t + \\varepsilon_t$",
+            "$t$ 是时间列的值；没有时间列时是序号。"
+          ]
+        },
+        {
+          "title": "Mann-Kendall",
+          "plain_text": "S = Σ sign(x_j - x_i), i<j；正态近似双侧 P。",
+          "explanation": "",
+          "conditions": "可选开关",
+          "note": "按公开公式实现、未与参考软件核对",
+          "lines": [
+            "$S = \\sum_{i<j}\\sign(x_j - x_i)$",
+            "双侧 P 值用正态近似。"
+          ]
+        }
+      ],
+      "reference_links": [
+        {
+          "label": "Minitab Feature List",
+          "url": "https://www.minitab.com/en-us/products/minitab/features/",
+          "accessed": "2026-09-01",
+          "kind": "minitab"
+        }
+      ],
+      "source_documents": [
+        {
+          "label": "W18-3 research",
+          "path": "docs/research/p18_trend_analysis.md",
+          "section": ""
+        }
+      ],
+      "wiring": {
+        "command_id": "trend_analysis",
+        "service_method": "trend_analysis",
+        "facts_type": "trend_analysis",
+        "primary_test": "algorithm_wave18_track_test"
+      }
     }
   ]
 }

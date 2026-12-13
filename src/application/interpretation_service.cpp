@@ -1123,7 +1123,10 @@ void InterpretationService::enrich(domain::OutputPage& page)
     }
     if (page.facts.chi_square_gof.has_value()) {
         const auto& facts = *page.facts.chi_square_gof;
-        if (facts.method == "poisson") {
+        if (facts.validity_status == "invalid") {
+            raise_severity(conclusion.severity, Severity::warning);
+            conclusion.bullets.push_back("未计算拟合优度。请检查有效类别及期望比例，修正后重新分析。");
+        } else if (facts.method == "poisson") {
             conclusion.bullets.push_back(
                 "泊松拟合优度 Pearson χ²"
                 + (facts.statistic.has_value() ? " = " + std::to_string(*facts.statistic) : "")
@@ -1150,7 +1153,8 @@ void InterpretationService::enrich(domain::OutputPage& page)
             raise_severity(conclusion.severity, Severity::warning);
             limitations.bullets.push_back("存在期望频数过小的类别，卡方近似可能不可靠。");
         }
-        if (!facts.validity_status.empty() && facts.validity_status != "ok") {
+        if (!facts.validity_status.empty() && facts.validity_status != "ok"
+            && facts.validity_status != "invalid") {
             raise_severity(limitations.severity, Severity::warning);
             limitations.bullets.push_back(
                 "GOF 有效性状态为 " + facts.validity_status
@@ -1395,7 +1399,7 @@ void InterpretationService::enrich(domain::OutputPage& page)
             + (facts.observation_count > 0
                    ? "，有效观测 " + std::to_string(facts.observation_count) : "")
             + "，检测到 " + std::to_string(facts.anomaly_count)
-            + " 个 T²/Q 异常观测。异常阈值只作诊断，T²/Q 超限不是过程合格或失控判定。");
+            + " 个 T²/Q 异常观测。T²/Q 超限提示复核异常观测和过程背景，单独使用无法判断过程状态。");
         if (!facts.converged) {
             raise_severity(conclusion.severity, Severity::warning);
             limitations.bullets.push_back("特征分解未收敛时不对主成分或异常点给出稳定解释。");
@@ -2760,7 +2764,7 @@ void InterpretationService::enrich(domain::OutputPage& page)
             text << "，变换后标准化 SD = "
                  << *facts.transformed_standard_deviation;
         }
-        text << "。概率图只是诊断，不能写成数据已正态。";
+        text << "。概率图仅供检查分布形态，请结合拟合优度检验。";
         conclusion.bullets.push_back(text.str());
         limitations.bullets.push_back(
             "变换后的能力指数仅供调查（assumption_status="
@@ -2775,7 +2779,7 @@ void InterpretationService::enrich(domain::OutputPage& page)
         }
         if (spec_limit_gate) {
             limitations.bullets.push_back(
-                "规格限无法变换或顺序无效，已跳过变换后的过程能力表。");
+                "规格限无法变换或顺序无效，已跳过变换后过程能力表。");
         }
         raise_severity(limitations.severity, Severity::warning);
     }

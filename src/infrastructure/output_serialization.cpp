@@ -6579,6 +6579,23 @@ QJsonObject output_page_to_json(const domain::OutputPage& page)
                   optional_number(page.configuration.msa.process_variation));
     object.insert(QStringLiteral("msa_mode"),
                   QString::fromStdString(page.configuration.msa.mode));
+    const auto& fine_gray_config = page.configuration.fine_gray_regression;
+    object.insert(QStringLiteral("fine_gray_time_column"),
+                  optional_size(fine_gray_config.time_column));
+    object.insert(QStringLiteral("fine_gray_event_column"),
+                  optional_size(fine_gray_config.event_column));
+    object.insert(QStringLiteral("fine_gray_failure_mode_column"),
+                  optional_size(fine_gray_config.failure_mode_column));
+    object.insert(QStringLiteral("fine_gray_group_column"),
+                  optional_size(fine_gray_config.group_column));
+    object.insert(QStringLiteral("fine_gray_covariate_column"),
+                  optional_size(fine_gray_config.covariate_column));
+    object.insert(QStringLiteral("fine_gray_target_failure_mode"),
+                  QString::fromStdString(fine_gray_config.target_failure_mode));
+    object.insert(QStringLiteral("fine_gray_covariate_mode"),
+                  QString::fromStdString(fine_gray_config.covariate_mode));
+    object.insert(QStringLiteral("fine_gray_covariate_columns"),
+                  size_array(fine_gray_config.covariate_columns));
     object.insert(QStringLiteral("reliability_time_column"),
                   optional_size(page.configuration.reliability.time_column));
     object.insert(QStringLiteral("reliability_event_column"),
@@ -6589,6 +6606,12 @@ QJsonObject output_page_to_json(const domain::OutputPage& page)
                   optional_size(page.configuration.reliability.censoring_type_column));
     object.insert(QStringLiteral("reliability_failure_mode_column"),
                   optional_size(page.configuration.reliability.failure_mode_column));
+    object.insert(QStringLiteral("reliability_fine_gray_target_mode"),
+                  QString::fromStdString(page.configuration.reliability.fine_gray_target_mode));
+    object.insert(QStringLiteral("reliability_covariate_column"),
+                  optional_size(page.configuration.reliability.covariate_column));
+    object.insert(QStringLiteral("reliability_covariate_columns"),
+                  size_array(page.configuration.reliability.covariate_columns));
     object.insert(QStringLiteral("reliability_interval_left_column"),
                   optional_size(page.configuration.reliability.interval_left_column));
     object.insert(QStringLiteral("reliability_interval_right_column"),
@@ -7479,6 +7502,23 @@ domain::OutputPage output_page_from_json(const QJsonObject& object)
         read_optional(object.value(QStringLiteral("msa_process_variation")));
     page.configuration.msa.mode =
         object.value(QStringLiteral("msa_mode")).toString(QStringLiteral("type1")).toStdString();
+    auto& fine_gray_config = page.configuration.fine_gray_regression;
+    fine_gray_config.time_column =
+        read_optional_size(object.value(QStringLiteral("fine_gray_time_column")));
+    fine_gray_config.event_column =
+        read_optional_size(object.value(QStringLiteral("fine_gray_event_column")));
+    fine_gray_config.failure_mode_column =
+        read_optional_size(object.value(QStringLiteral("fine_gray_failure_mode_column")));
+    fine_gray_config.group_column =
+        read_optional_size(object.value(QStringLiteral("fine_gray_group_column")));
+    fine_gray_config.covariate_column =
+        read_optional_size(object.value(QStringLiteral("fine_gray_covariate_column")));
+    fine_gray_config.target_failure_mode =
+        object.value(QStringLiteral("fine_gray_target_failure_mode")).toString().toStdString();
+    fine_gray_config.covariate_mode =
+        object.value(QStringLiteral("fine_gray_covariate_mode")).toString(QStringLiteral("binary")).toStdString();
+    fine_gray_config.covariate_columns =
+        to_sizes(object.value(QStringLiteral("fine_gray_covariate_columns")).toArray());
     page.configuration.reliability.time_column =
         read_optional_size(object.value(QStringLiteral("reliability_time_column")));
     page.configuration.reliability.event_column =
@@ -7489,6 +7529,12 @@ domain::OutputPage output_page_from_json(const QJsonObject& object)
         read_optional_size(object.value(QStringLiteral("reliability_censoring_type_column")));
     page.configuration.reliability.failure_mode_column =
         read_optional_size(object.value(QStringLiteral("reliability_failure_mode_column")));
+    page.configuration.reliability.fine_gray_target_mode =
+        object.value(QStringLiteral("reliability_fine_gray_target_mode")).toString().toStdString();
+    page.configuration.reliability.covariate_column =
+        read_optional_size(object.value(QStringLiteral("reliability_covariate_column")));
+    page.configuration.reliability.covariate_columns =
+        to_sizes(object.value(QStringLiteral("reliability_covariate_columns")).toArray());
     page.configuration.reliability.interval_left_column =
         read_optional_size(object.value(QStringLiteral("reliability_interval_left_column")));
     page.configuration.reliability.interval_right_column =

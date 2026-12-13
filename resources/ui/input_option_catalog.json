@@ -446,8 +446,8 @@
         },
         {
           "value": "multi",
-          "label_zh": "多水平",
-          "label_en": "Multi-level"
+          "label_zh": "多协变量",
+          "label_en": "Multiple covariates"
         }
       ],
       "default": "binary"

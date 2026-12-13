@@ -132,7 +132,7 @@ private slots:
             static_cast<int>(PdfComplianceStatus::not_validated));
         QCOMPARE(
             static_cast<int>(manifest.pdfua_status),
-            static_cast<int>(PdfComplianceStatus::not_validated));
+            static_cast<int>(PdfComplianceStatus::unsupported));
         QVERIFY(manifest.validator_name.empty());
     }
 

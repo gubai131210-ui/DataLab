@@ -180,7 +180,10 @@ void CapabilityCiGofRareEventPowerTest::chiSquareAssociationHeatmapUnchanged()
     configuration.inference.row_category_column = 0;
     configuration.inference.column_category_column = 1;
     const auto page = datalab::application::AnalysisService::chi_square(table, configuration);
-    QCOMPARE(page.tables.size(), std::size_t{3});
+    QCOMPARE(page.tables.size(), std::size_t{6});
+    QCOMPARE(page.tables[3].title, std::string{"行百分比"});
+    QCOMPARE(page.tables[4].title, std::string{"列百分比"});
+    QCOMPARE(page.tables[5].title, std::string{"合计百分比"});
     QVERIFY(page.facts.chi_square.has_value());
     QVERIFY(page.facts.chi_square->plot_available);
     QVERIFY(!page.plots.empty());
@@ -198,13 +201,44 @@ void CapabilityCiGofRareEventPowerTest::chiSquareGofServiceCountsMissingAndRejec
     QVERIFY(page.facts.chi_square_gof.has_value());
     QCOMPARE(page.facts.chi_square_gof->missing_count, std::size_t{1});
     QCOMPARE(page.facts.chi_square_gof->category_count, std::size_t{3});
-    QVERIFY(page.facts.chi_square_gof->minimum_expected_count.has_value());
-    QVERIFY(!page.facts.chi_square_gof->validity_status.empty());
+    QCOMPARE(page.facts.chi_square_gof->total_count, std::size_t{4});
+    QVERIFY(!page.facts.chi_square_gof->minimum_expected_count.has_value());
+    QVERIFY(!page.facts.chi_square_gof->statistic.has_value());
+    QVERIFY(!page.facts.chi_square_gof->degrees_of_freedom.has_value());
+    QVERIFY(!page.facts.chi_square_gof->p_value.has_value());
+    QCOMPARE(page.facts.chi_square_gof->validity_status, std::string{"invalid"});
+    QVERIFY(page.plots.empty());
+    QCOMPARE(page.tables.size(), std::size_t{2});
+    QCOMPARE(page.tables.front().rows.size(), std::size_t{3});
+    QCOMPARE(page.tables.back().rows.at(0).at(3), std::string{"*"});
     QVERIFY(std::any_of(
         page.diagnostics.cbegin(), page.diagnostics.cend(),
         [](const datalab::domain::DiagnosticMessage& diagnostic) {
             return diagnostic.code == "proportion_count_mismatch";
         }));
+    for (const char* input : {"bad", "0.5x,0.25,0.25", "0.5,,0.25,0.25",
+                              "0.5,0.25,0.25,", "0.5,NaN,0.5", "0.5,0.5,0"}) {
+        configuration.inference.expected_proportions = input;
+        const auto invalid = datalab::application::AnalysisService::chi_square_gof(table, configuration);
+        QVERIFY(invalid.facts.chi_square_gof.has_value());
+        QCOMPARE(invalid.facts.chi_square_gof->validity_status, std::string{"invalid"});
+        QVERIFY(!invalid.facts.chi_square_gof->statistic.has_value());
+        QVERIFY(invalid.plots.empty());
+    }
+    for (const char* input : {"0.5, 0.25, 0.25", "0.5;0.25;0.25", "0.5 0.25 0.25"}) {
+        configuration.inference.expected_proportions = input;
+        const auto valid = datalab::application::AnalysisService::chi_square_gof(table, configuration);
+        QVERIFY(valid.facts.chi_square_gof.has_value());
+        const auto& facts = *valid.facts.chi_square_gof;
+        QCOMPARE(facts.minimum_expected_count, std::optional<double>(1.0));
+        QCOMPARE(facts.statistic, std::optional<double>(0.0));
+        QCOMPARE(facts.degrees_of_freedom, std::optional<double>(2.0));
+        QVERIFY(facts.plot_available);
+    }
+    configuration.inference.expected_proportions = "  ";
+    const auto uniform = datalab::application::AnalysisService::chi_square_gof(table, configuration);
+    QVERIFY(uniform.facts.chi_square_gof.has_value());
+    QCOMPARE(uniform.facts.chi_square_gof->proportion_source, std::string{"equal"});
 }
 
 void CapabilityCiGofRareEventPowerTest::tPowerFillsFactsActualPowerAndCurve()

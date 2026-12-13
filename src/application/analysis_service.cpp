@@ -4555,6 +4555,36 @@ OutputPage AnalysisService::cross_tabulation(
 
 namespace {
 
+// An omitted list requests equal proportions. Never infer that default from a
+// malformed list, or discard an empty category between explicit separators.
+std::optional<std::vector<double>> parse_gof_proportions(const std::string& text)
+{
+    std::vector<double> values;
+    if (text.find_first_not_of(" \t\r\n") == std::string::npos) {
+        return values;
+    }
+    std::size_t start = 0;
+    for (;;) {
+        const auto end = text.find_first_of(",;", start);
+        std::istringstream field(text.substr(start, end - start));
+        std::string token;
+        if (!(field >> token)) {
+            return std::nullopt;
+        }
+        do {
+            const auto value = parse_numeric_cell(token);
+            if (!value.has_value()) {
+                return std::nullopt;
+            }
+            values.push_back(*value);
+        } while (field >> token);
+        if (end == std::string::npos) {
+            return values;
+        }
+        start = end + 1;
+    }
+}
+
 std::vector<double> parse_comma_numbers(const std::string& text)
 {
     std::vector<double> values;
@@ -4622,10 +4652,18 @@ OutputPage AnalysisService::chi_square_gof(
             counts[static_cast<std::size_t>(found - categories.cbegin())] += 1.0;
         }
     }
-    const std::vector<double> proportions =
-        parse_comma_numbers(configuration.inference.expected_proportions);
-    const auto result = datalab::domain::statistics::chi_square_goodness_of_fit(
-        categories, counts, proportions);
+    const auto proportions = parse_gof_proportions(configuration.inference.expected_proportions);
+    domain::statistics::ChiSquareGofResult result;
+    if (proportions.has_value()) {
+        result = domain::statistics::chi_square_goodness_of_fit(categories, counts, *proportions);
+    } else {
+        result.validity_status = "invalid";
+        result.proportion_source = "specified";
+        result.diagnostics.push_back({
+            DiagnosticMessage::Severity::error, "invalid_test_proportion",
+            "期望比例包含空项或无效数值。请按类别顺序输入正数，用逗号、分号或空格分隔。"});
+    }
+    const bool computed = result.validity_status != "invalid";
     OutputPage page;
     page.id = new_id("chi_square_gof");
     page.title = "卡方拟合优度";
@@ -4651,23 +4689,29 @@ OutputPage AnalysisService::chi_square_gof(
             format_number(row.expected), format_number(row.residual),
             format_number(row.contribution)});
     }
+    if (!computed) {
+        for (std::size_t i = 0; i < categories.size(); ++i) {
+            observed.rows.push_back({categories[i], format_number(counts[i]), "*", "*", "*", "*"});
+        }
+    }
     page.tables.push_back(observed);
     StatisticTable test;
     test.title = "卡方检验";
     test.headers = {"N", "N*", "DF", "Chi-Sq", "P-Value", "最小期望频数", "<5 类别数", "有效性"};
     test.rows.push_back({
         format_number(total), std::to_string(missing_count),
-        format_number(result.degrees_of_freedom), format_number(result.pearson_statistic),
+        computed ? format_number(result.degrees_of_freedom) : "*",
+        computed ? format_number(result.pearson_statistic) : "*",
         result.p_value.has_value() ? format_p_value(*result.p_value) : "*",
         format_optional(result.minimum_expected_count),
-        std::to_string(result.expected_below_five_count),
+        computed ? std::to_string(result.expected_below_five_count) : "*",
         result.validity_status});
     page.tables.push_back(test);
-    if (!result.categories.empty()
-        && std::none_of(result.diagnostics.cbegin(), result.diagnostics.cend(),
-                        [](const DiagnosticMessage& diagnostic) {
-                            return diagnostic.severity == DiagnosticMessage::Severity::error;
-                        })) {
+    auto& facts = page.facts.chi_square_gof.emplace();
+    if (computed) {
+        facts.statistic = result.pearson_statistic;
+        facts.degrees_of_freedom = result.degrees_of_freedom;
+        facts.p_value = result.p_value;
         PlotSpec bars;
         bars.kind = PlotKind::scatter;
         bars.title = "观察与期望";
@@ -4690,28 +4734,17 @@ OutputPage AnalysisService::chi_square_gof(
         bars.series.push_back(expected_series);
         bars.show_legend = true;
         page.plots.push_back(std::move(bars));
-        page.facts.chi_square_gof = domain::ChiSquareGofFacts{};
-        page.facts.chi_square_gof->plot_available = true;
+        facts.plot_available = true;
     }
-    if (!page.facts.chi_square_gof.has_value()) {
-        page.facts.chi_square_gof = domain::ChiSquareGofFacts{};
-    }
-    page.facts.chi_square_gof->statistic = result.pearson_statistic;
-    page.facts.chi_square_gof->p_value = result.p_value;
-    page.facts.chi_square_gof->degrees_of_freedom = result.degrees_of_freedom;
-    page.facts.chi_square_gof->category_count = result.categories.size();
-    page.facts.chi_square_gof->total_count = static_cast<std::size_t>(total);
-    page.facts.chi_square_gof->missing_count = missing_count;
-    page.facts.chi_square_gof->expected_count_warning = std::any_of(
-        result.diagnostics.cbegin(), result.diagnostics.cend(),
-        [](const DiagnosticMessage& diagnostic) {
-            return diagnostic.code == "expected_count_below_five";
-        });
-    page.facts.chi_square_gof->expected_below_five_count = result.expected_below_five_count;
-    page.facts.chi_square_gof->minimum_expected_count = result.minimum_expected_count;
-    page.facts.chi_square_gof->validity_status = result.validity_status;
-    page.facts.chi_square_gof->recommendation = result.recommendation;
-    page.facts.chi_square_gof->proportion_source = result.proportion_source;
+    facts.category_count = categories.size();
+    facts.total_count = static_cast<std::size_t>(total);
+    facts.missing_count = missing_count;
+    facts.expected_count_warning = result.expected_below_five_count > 0;
+    facts.expected_below_five_count = result.expected_below_five_count;
+    facts.minimum_expected_count = result.minimum_expected_count;
+    facts.validity_status = result.validity_status;
+    facts.recommendation = result.recommendation;
+    facts.proportion_source = result.proportion_source;
     return finalize_page(std::move(page));
 }
 
@@ -11542,7 +11575,7 @@ OutputPage AnalysisService::reliability(
                     cov_names.push_back(std::move(name));
                 }
                 fg = datalab::domain::statistics::fine_gray_multi(
-                    typed_observations, x_matrix, cov_names, {});
+                    typed_observations, x_matrix, cov_names, configuration.reliability.fine_gray_target_mode);
                 if (configuration.reliability.group_column.has_value()) {
                     page.diagnostics.push_back({
                         DiagnosticMessage::Severity::info,
@@ -11571,7 +11604,7 @@ OutputPage AnalysisService::reliability(
                     cov_name = table.columns[fg_covariate_cols.front()];
                 }
                 fg = datalab::domain::statistics::fine_gray_continuous(
-                    typed_observations, x_values, {}, cov_name);
+                    typed_observations, x_values, configuration.reliability.fine_gray_target_mode, cov_name);
                 if (configuration.reliability.group_column.has_value()) {
                     page.diagnostics.push_back({
                         DiagnosticMessage::Severity::info,
@@ -11580,7 +11613,8 @@ OutputPage AnalysisService::reliability(
                         "不与二分类 group Fine-Gray 同时运行。"});
                 }
             } else {
-                fg = datalab::domain::statistics::fine_gray_binary(typed_observations);
+                fg = datalab::domain::statistics::fine_gray_binary(
+                    typed_observations, configuration.reliability.fine_gray_target_mode);
             }
             page.diagnostics.insert(
                 page.diagnostics.end(), fg.diagnostics.begin(), fg.diagnostics.end());

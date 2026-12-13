@@ -1,4 +1,6 @@
 #include "application/analysis_service.h"
+#include "domain/statistics/regression.h"
+#include <cmath>
 
 #include <QtTest/QtTest>
 
@@ -248,7 +250,14 @@ void RegressionOutputTest::buildsFittedLineBandsForSinglePredictor()
     }
     QVERIFY(residual_has_zero_line);
     QVERIFY(page.facts.regression.has_value());
-    QCOMPARE(page.facts.regression->outlier_count, std::size_t{0});
+    // Full SSE = .091. Deleting row 4 yields s²(-4) = (.091 - .23²/.7)/2.
+    const auto fit = datalab::domain::statistics::fit_linear_regression(
+        {1.0, 2.1, 2.9, 4.2, 4.8}, {{1.0}, {2.0}, {3.0}, {4.0}, {5.0}});
+    QCOMPARE(fit.observations.size(), std::size_t{5});
+    QVERIFY(std::abs(fit.observations[3].deleted_studentized_residual
+                     - 0.23 / std::sqrt(0.0054)) < 1e-8);
+    QVERIFY(fit.observations[3].is_outlier);
+    QCOMPARE(page.facts.regression->outlier_count, std::size_t{1});
 }
 
 void RegressionOutputTest::omitsFittedLineWhenMultiplePredictors()

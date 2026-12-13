@@ -482,8 +482,14 @@ PreparedRows prepare_rows(
     }
 
     prepared.target = target_failure_mode;
-    if (prepared.target.empty() || modes.count(prepared.target) == 0) {
+    if (prepared.target.empty()) {
         prepared.target = *modes.begin();
+    } else if (modes.count(prepared.target) == 0) {
+        prepared.early_reason = "target_mode_not_found";
+        prepared.diagnostics.push_back(warning_msg(
+            "fine_gray_target_mode_not_found",
+            "有效失效记录中没有指定的目标模式，请核对名称及缺失值。"));
+        return prepared;
     }
 
     for (const auto& item : raw) {
@@ -564,6 +570,7 @@ FineGrayResult fine_gray_multi(
 
     auto prepared = prepare_rows(observations, x_matrix, target_failure_mode);
     if (!prepared.early_reason.empty()) {
+        early.target_failure_mode = target_failure_mode;
         early.not_computed_reason = prepared.early_reason;
         early.diagnostics = std::move(prepared.diagnostics);
         return early;
@@ -602,6 +609,7 @@ FineGrayResult fine_gray_continuous(
     }
     auto prepared = prepare_rows(observations, matrix, target_failure_mode);
     if (!prepared.early_reason.empty()) {
+        early.target_failure_mode = target_failure_mode;
         early.not_computed_reason = prepared.early_reason;
         early.diagnostics = std::move(prepared.diagnostics);
         if (early.not_computed_reason == "covariate_length_mismatch") {
@@ -715,8 +723,16 @@ FineGrayResult fine_gray_binary(
     }
 
     std::string target = target_failure_mode;
-    if (target.empty() || modes.count(target) == 0) {
+    if (target.empty()) {
         target = *modes.begin();
+    } else if (modes.count(target) == 0) {
+        early.target_failure_mode = target;
+        early.not_computed_reason = "target_mode_not_found";
+        early.diagnostics = std::move(diagnostics);
+        early.diagnostics.push_back(warning_msg(
+            "fine_gray_target_mode_not_found",
+            "有效失效记录中没有指定的目标模式，请核对名称及缺失值。"));
+        return early;
     }
     const std::string group0 = *groups.begin();
     const std::string group1 = *std::next(groups.begin());

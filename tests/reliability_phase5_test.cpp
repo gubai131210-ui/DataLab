@@ -264,11 +264,9 @@ private slots:
         QVERIFY(found_block);
 
         const auto json = datalab::infrastructure::output_page_to_json(blocked);
-        QCOMPARE(json.value(QStringLiteral("configuration")).toObject()
-                     .value(QStringLiteral("reliability_interval_left_column")).toInt(-1),
+        QCOMPARE(json.value(QStringLiteral("reliability_interval_left_column")).toInt(-1),
                  2);
-        QCOMPARE(json.value(QStringLiteral("configuration")).toObject()
-                     .value(QStringLiteral("reliability_interval_right_column")).toInt(-1),
+        QCOMPARE(json.value(QStringLiteral("reliability_interval_right_column")).toInt(-1),
                  3);
         const auto restored = datalab::infrastructure::output_page_from_json(json);
         QCOMPARE(restored.configuration.reliability.interval_left_column,
@@ -635,6 +633,7 @@ private slots:
         // Warranty strata: mode-specific R changes expected failures vs pooled.
         WarrantySummaryOptions options;
         options.warranty_time = 15.0;
+        options.time_unit = "hours";
         options.exposure = 1000.0;
         options.reliability_at_warranty = 0.9;
         options.model_name = "weibull";
@@ -888,6 +887,23 @@ private slots:
         configuration.reliability.failure_mode_column = 2;
         configuration.reliability.covariate_columns = {3, 4};
         configuration.reliability.model = "kaplan_meier";
+        // "crack" sorts first but its eight failures cannot support two covariates.
+        const auto automatic = AnalysisService::reliability(table, configuration);
+        QVERIFY(automatic.facts.reliability.has_value());
+        QCOMPARE(automatic.facts.reliability->fine_gray_target_mode, std::string("crack"));
+        QCOMPARE(automatic.facts.reliability->fine_gray_target_failures, std::size_t{8});
+        QCOMPARE(automatic.facts.reliability->fine_gray_not_computed_reason,
+                 std::string("insufficient_events_for_p"));
+        QVERIFY(!automatic.facts.reliability->fine_gray_converged);
+
+        configuration.reliability.fine_gray_target_mode = "unknown";
+        const auto rejected = AnalysisService::reliability(table, configuration);
+        QVERIFY(rejected.facts.reliability.has_value());
+        QCOMPARE(rejected.facts.reliability->fine_gray_not_computed_reason,
+                 std::string("target_mode_not_found"));
+        QVERIFY(rejected.facts.reliability->fine_gray_terms.empty());
+
+        configuration.reliability.fine_gray_target_mode = "wear";
         const auto page = AnalysisService::reliability(table, configuration);
         QVERIFY(page.facts.reliability.has_value());
         QCOMPARE(page.facts.reliability->fine_gray_algorithm_id,
@@ -895,6 +911,8 @@ private slots:
         QCOMPARE(page.facts.reliability->fine_gray_kind, std::string("multi"));
         QCOMPARE(page.facts.reliability->fine_gray_evidence_type,
                  std::string("formula_reference"));
+        QCOMPARE(page.facts.reliability->fine_gray_target_mode, std::string("wear"));
+        QCOMPARE(page.facts.reliability->fine_gray_target_failures, std::size_t{12});
         QVERIFY(page.facts.reliability->fine_gray_converged);
         QCOMPARE(static_cast<int>(page.facts.reliability->fine_gray_terms.size()), 2);
         QCOMPARE(page.facts.reliability->fine_gray_terms[0].name, std::string("dose"));
@@ -902,6 +920,8 @@ private slots:
 
         const auto json = datalab::infrastructure::output_page_to_json(page);
         auto restored = datalab::infrastructure::output_page_from_json(json);
+        QCOMPARE(restored.configuration.reliability.fine_gray_target_mode, std::string("wear"));
+        QVERIFY(restored.configuration.reliability.covariate_columns == configuration.reliability.covariate_columns);
         QVERIFY(restored.facts.reliability.has_value());
         QCOMPARE(restored.facts.reliability->fine_gray_algorithm_id,
                  std::string("fine_gray_multi_ipcw"));
@@ -1260,6 +1280,7 @@ private slots:
         configuration.reliability.failure_mode_column = 2;
         configuration.reliability.exposure_column = 3;
         configuration.reliability.warranty_time = 15.0;
+        configuration.reliability.time_unit = "hours";
         configuration.reliability.reliability_at_warranty = 0.9;
         configuration.reliability.model = "weibull";
         const auto page =

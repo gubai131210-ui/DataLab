@@ -140,7 +140,6 @@ void append_structural_rules(
         }
         if (intent == CommandWizardIntent::control_chart) {
             add_candidate(out, "imr", 1.0, "reason.imr");
-            add_candidate(out, "xbar_r", 0.7, "reason.imr");
         }
         if (intent == CommandWizardIntent::capability) {
             add_candidate(out, "capability", 1.0, "reason.capability");
@@ -162,6 +161,9 @@ void append_structural_rules(
     }
 
     if (counts.numeric == 1 && counts.categorical == 1) {
+        if (intent == CommandWizardIntent::control_chart) {
+            add_candidate(out, "xbar_r", 0.9, "reason.subgroup");
+        }
         if (intent == CommandWizardIntent::any || intent == CommandWizardIntent::compare
             || intent == CommandWizardIntent::describe) {
             add_candidate(out, "one_way_anova", 1.0, "reason.factor_group");

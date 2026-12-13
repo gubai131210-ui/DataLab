@@ -124,7 +124,7 @@ void LearningCenterStoreTest::loadsAllTutorials()
     QString error;
     const auto tutorials = LearningTutorialCatalog::load_all(&error);
     QVERIFY2(error.isEmpty(), qPrintable(error));
-    QCOMPARE(static_cast<int>(tutorials.size()), 184);
+    QCOMPARE(static_cast<int>(tutorials.size()), 185);
 
     const QStringList banned{
         QStringLiteral("smt_paste_height"),
@@ -183,7 +183,7 @@ void LearningCenterStoreTest::tutorialIdsMatchCommandAndHelpUnion()
     for (const AlgorithmHelpEntry& entry : help_catalog.entries) {
         union_ids.insert(entry.id);
     }
-    QCOMPARE(union_ids.size(), 184);
+    QCOMPARE(union_ids.size(), 185);
 
     QString error;
     const auto tutorials = LearningTutorialCatalog::load_all(&error);

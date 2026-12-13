@@ -626,6 +626,8 @@ ChiSquareGofResult chi_square_goodness_of_fit(
     const std::vector<double>& proportions)
 {
     ChiSquareGofResult result;
+    result.validity_status = "invalid";
+    result.proportion_source = proportions.empty() ? "equal" : "specified";
     if (categories.size() < 2 || categories.size() != counts.size()) {
         add_error(result.diagnostics, "invalid_gof_categories",
                   "拟合优度至少需要两个类别，且类别与计数长度相同。");
@@ -648,9 +650,7 @@ ChiSquareGofResult chi_square_goodness_of_fit(
     std::vector<double> used_proportions = proportions;
     if (used_proportions.empty()) {
         used_proportions.assign(categories.size(), 1.0 / static_cast<double>(categories.size()));
-        result.proportion_source = "equal";
     } else {
-        result.proportion_source = "specified";
         if (used_proportions.size() != categories.size()) {
             add_error(result.diagnostics, "proportion_count_mismatch",
                       "期望比例个数必须与类别个数相同。");

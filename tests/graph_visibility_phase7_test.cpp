@@ -193,10 +193,8 @@ private slots:
         QCOMPARE(heatmap_cat.facts.eda->n, std::size_t{3});
 
         const auto json = datalab::infrastructure::output_page_to_json(scatter);
-        QVERIFY(json.value(QStringLiteral("configuration")).toObject()
-                    .value(QStringLiteral("hidden_rows")).isArray());
-        QVERIFY(json.value(QStringLiteral("configuration")).toObject()
-                    .value(QStringLiteral("excluded_rows")).isArray());
+        QVERIFY(json.value(QStringLiteral("hidden_rows")).isArray());
+        QVERIFY(json.value(QStringLiteral("excluded_rows")).isArray());
         const auto restored = datalab::infrastructure::output_page_from_json(json);
         QCOMPARE(restored.configuration.hidden_rows, configuration.hidden_rows);
         QCOMPARE(restored.configuration.excluded_rows, configuration.excluded_rows);
@@ -253,11 +251,9 @@ private slots:
         QVERIFY(saw_controlled);
 
         const auto json = datalab::infrastructure::output_page_to_json(page);
-        QCOMPARE(json.value(QStringLiteral("configuration")).toObject()
-                     .value(QStringLiteral("graph_facet_column")).toInt(),
+        QCOMPARE(json.value(QStringLiteral("graph_facet_column")).toInt(),
                  2);
-        QCOMPARE(json.value(QStringLiteral("configuration")).toObject()
-                     .value(QStringLiteral("graph_facet_max_panels")).toInt(),
+        QCOMPARE(json.value(QStringLiteral("graph_facet_max_panels")).toInt(),
                  3);
         const auto restored = datalab::infrastructure::output_page_from_json(json);
         QCOMPARE(restored.configuration.graph.facet_column, configuration.graph.facet_column);
