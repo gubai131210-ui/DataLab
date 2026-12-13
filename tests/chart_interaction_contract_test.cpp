@@ -46,6 +46,7 @@ private slots:
     void matrixCellGapsAndPartialVisibility();
     void gridNavigationUsesTheDataViewport();
     void parallelSegmentsAreSelectable();
+    void parallelOriginalValuesRemainDistinct();
     void raggedSurfaceIsSafeToRenderAndHit();
     void actualSeriesRoundTripAndForecastIsolation();
     void emptyMembershipAndDerivedHistogramRows();
@@ -207,6 +208,33 @@ void ChartInteractionContractTest::parallelSegmentsAreSelectable()
     QVERIFY(hit.has_value());
     QCOMPARE(hit->kind, chart_interaction::HitKind::ParallelObservation);
     QCOMPARE(chart_interaction::resolve_selected_source_rows(model, {hit->index}), (std::vector<std::size_t>{42}));
+}
+
+void ChartInteractionContractTest::parallelOriginalValuesRemainDistinct()
+{
+    ChartModel model;
+    model.kind = ChartKind::Parallel;
+    model.matrix_labels = {QStringLiteral("A"), QStringLiteral("B")};
+    model.matrix_values = {{10.0, 10.0}, {20.0, 20.0}, {30.0, 30.0}};
+    model.lower = {10.0, 10.0};
+    model.upper = {30.0, 30.0};
+    model.source_rows = {12, 14, 17};
+    const auto context = build_chart_plot_context(model, area);
+    for (std::size_t row = 0; row < model.matrix_values.size(); ++row) {
+        const auto left = chart_parallel_point(model, context, row, 0);
+        const auto right = chart_parallel_point(model, context, row, 1);
+        QVERIFY(left && right);
+        const auto hit = chart_interaction::hit_test(model, area, (*left + *right) / 2.0);
+        QVERIFY(hit.has_value());
+        QCOMPARE(hit->index, row);
+    }
+    const double max = std::numeric_limits<double>::max();
+    model.lower = {-max, -max};
+    model.upper = {max, max};
+    model.matrix_values[1] = {0.0, 0.0};
+    const auto middle = chart_parallel_point(model, context, 1, 0);
+    QVERIFY(middle.has_value());
+    QVERIFY(std::abs(middle->y() - context.plot.center().y()) < 1.0e-8);
 }
 
 void ChartInteractionContractTest::raggedSurfaceIsSafeToRenderAndHit()

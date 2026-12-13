@@ -631,6 +631,10 @@ std::string localize_known_plain_message(
          "interp.rsm_err_shape"},
         {"每行因子列数必须一致。",
          "interp.rsm_err_ragged_factors"},
+        {"平行坐标图列名与数据维度不一致。", "diag.parallel_shape_mismatch"},
+        {"通用条形保持出现顺序，不按计数排序，无累积百分比（与柏拉图分流）。", "diag.graph.bar_appearance_order"},
+        {"CIF 为 formula_reference（Aalen–Johansen），不是 Fine-Gray 回归，也不是 cause-specific 可靠度或 vendor_oracle。Log-rank 不用于竞争风险 CIF 组间比较。", "interp.rel_cif_logrank"},
+        {"曲面图为静态栅格可视化，不得解读为可旋转交互 3D。", "interp.rsm_static_surface"},
         {"检测到重复编码点，已用于纯误差 / 失拟估计。",
          "interp.rsm_replicated_coded_points"},
         {"没有重复编码点，无法估计纯误差和失拟；不得用残差 MS 冒充纯误差。",
@@ -8578,6 +8582,27 @@ void localize_page_title(
     const std::string& language,
     std::vector<domain::MissingTranslation>* missing_out);
 
+void localize_sigma_method(
+    std::string& method,
+    const std::string& language,
+    std::vector<domain::MissingTranslation>* missing_out)
+{
+    static const std::pair<const char*, const char*> methods[] = {
+        {"样本标准差", "param.sigma.sample"},
+        {"合并标准差 Sp / c4(ν+1)", "param.sigma.pooled"},
+        {"平均移动极差 / d2", "param.sigma.mr"},
+        {"平均移动极差 / d2（Nelson 估计）", "param.sigma.mr_nelson"},
+        {"移动极差中位数 / 无偏常数", "param.sigma.mr_median"},
+        {"MSSD（经偏差校正的相邻差分估计）", "param.sigma.mssd"},
+    };
+    for (const auto& [source, id] : methods) {
+        if (method == source) {
+            method = domain::resolve_report_text(id, language, missing_out).text;
+            break;
+        }
+    }
+}
+
 void localize_visible_tables(
     std::vector<domain::StatisticTable>& tables,
     const std::string& language,
@@ -9327,6 +9352,9 @@ void localize_visible_tables(
             }
         }
         for (std::vector<std::string>& row : table.rows) {
+            if (row.size() == 2 && row.front() == "Within σ 来源") {
+                localize_sigma_method(row.back(), language, missing_out);
+            }
             for (std::string& cell : row) {
                 bool matched = false;
                 for (const auto& [zh, id] : status_ids) {
@@ -9442,6 +9470,9 @@ void localize_graph_caption_tokens(
 {
     // Longer tokens first so "分析 N(水平) =" is not partially matched by "分析 N =".
     static const std::pair<const char*, const char*> tokens[] = {
+        {"直线性不能单独作为正态性证明；显示拟合省略 hidden，分析拟合保留 hidden",
+         "param.summary.linearity_hidden_fit_note"},
+        {"直线性不能单独作为正态性证明", "param.summary.linearity_not_normality_proof"},
         {"分析 N(水平) = ", "graph.caption.analysis_n_level"},
         {"显示 N = ", "graph.caption.display_n"},
         {"分析 N = ", "graph.caption.analysis_n"},
@@ -9562,6 +9593,7 @@ void localize_visible_plots(
         {"最后 25 个子组", "plot.sixpack_last_25_subgroups"},
         {"最近 25 个观测", "plot.sixpack_last_25_observations"},
         {"变换前正态概率图", "plot.normal_probability_before_transform"},
+        {"累计发生函数 CIF 曲线", "plot.cif_curve"},
         {"Kaplan-Meier 生存曲线", "plot.km_survival_curve"},
         {"Turnbull 生存曲线", "plot.turnbull_survival_curve"},
         {"散点图", "page.scatter"},
@@ -9716,6 +9748,9 @@ void localize_visible_plots(
         {"测量序号", "plot.axis.measurement_index"},
         {"原因数", "plot.axis.cause_count"},
         {"|效应|", "plot.axis.abs_effect"},
+        {"极差比例", "plot.axis.range_fraction"},
+        {"标准分数", "plot.axis.z_score"},
+        {"原始值", "plot.axis.raw_value"},
         {"标准化值", "plot.axis.standardized_value"},
         {"组成比例", "plot.axis.composition_proportion"},
         {"密度", "plot.axis.density"},
@@ -11221,6 +11256,15 @@ void localize_parameter_summary(
     if (summary.empty()) {
         return;
     }
+    // Translate the method field only. Column names can contain the same words.
+    const std::string within = "    Within σ: ";
+    if (const auto pos = summary.rfind(within); pos != std::string::npos) {
+        const auto begin = pos + within.size();
+        const auto end = summary.find("    ", begin);
+        auto value = summary.substr(begin, end - begin);
+        localize_sigma_method(value, language, missing_out);
+        summary.replace(begin, end - begin, value);
+    }
     // Graph Builder captions (显示 N / 分析 N / 分面) also appear in parameter_summary.
     localize_graph_caption_tokens(summary, language, missing_out);
     // Longer tokens first so "变量数 = " is not partially matched by "变量 = ".
@@ -11280,6 +11324,8 @@ void localize_parameter_summary(
         {"暴露量合计 = ", "param.summary.exposure_total_eq"},
         {"（列求和，", "param.summary.column_sum_open"},
         {" 行）", "param.summary.rows_close"},
+        {"（scalar）    R(T_w) = ", "param.summary.warranty_scalar"},
+        {"（column_sum）    R(T_w) = ", "param.summary.warranty_column"},
         {"暴露量 = ", "param.summary.exposure_eq"},
         {"精确 = ", "param.summary.exact_eq"},
         {"左 = ", "param.summary.left_eq"},

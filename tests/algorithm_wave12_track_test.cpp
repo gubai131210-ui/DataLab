@@ -10,6 +10,7 @@
 #include <QtTest>
 
 #include <cmath>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,7 @@ private slots:
     void definitiveScreeningDesignFactorCountGate();
     void parallelPlotFormulaReference();
     void parallelPlotGraphService();
+    void parallelPlotScaleLimits();
     void bestSubsetsRegressionFormulaReference();
     void bestSubsetsRegressionServiceAndSerialize();
     void bestSubsetsRegressionPredictorGate();
@@ -152,6 +154,10 @@ void AlgorithmWave12TrackTest::parallelPlotFormulaReference()
     QCOMPARE(result.rows.size(), std::size_t{4});
     QCOMPARE(result.y_scale_mode, std::string("percent_range"));
     QVERIFY(result.sort_by_variation);
+    QCOMPARE(result.labels[0], std::string("V2"));
+    QCOMPARE(result.rows[0][0], 0.0);
+    QCOMPARE(result.rows[3][1], 1.0);
+    QVERIFY(std::abs(result.rows[1][0] - 1.0 / 3.0) < 1.0e-14);
 }
 
 void AlgorithmWave12TrackTest::parallelPlotGraphService()
@@ -163,10 +169,78 @@ void AlgorithmWave12TrackTest::parallelPlotGraphService()
     config.graph.graph_kind = "parallel";
     config.graph.variable_columns = {0, 1};
     config.graph.y_scale_mode = "standard_units";
-    config.graph.parallel_layout = "individual";
+    config.graph.parallel_layout = "individual_by_group";
+    config.graph.sort_by_variation = true;
+    table.columns.push_back("group");
+    for (auto& row : table.rows) {
+        row.push_back("A");
+    }
+    config.graph.by_column = 2;
     auto page = datalab::application::GraphService::run(table, config);
     QCOMPARE(page.analysis_command_id, std::string("parallel_plot"));
     QVERIFY(!page.plots.empty());
+    const auto& plot = page.plots.front();
+    QCOMPARE(plot.y_axis_title, std::string("标准分数"));
+    QVERIFY(plot.lower.at(0) < -1.0);
+    QVERIFY(plot.upper.at(1) > 1.0);
+    const auto restored = datalab::infrastructure::deserialize_output_page(
+        datalab::infrastructure::serialize_output_page(page));
+    QCOMPARE(restored.configuration.graph.y_scale_mode, config.graph.y_scale_mode);
+    QCOMPARE(restored.configuration.graph.parallel_layout, config.graph.parallel_layout);
+    QVERIFY(restored.configuration.graph.sort_by_variation);
+    const auto replay = datalab::application::GraphService::run(table, restored.configuration);
+    QVERIFY(!replay.plots.empty());
+    QCOMPARE(replay.plots.front().lower, plot.lower);
+    QCOMPARE(replay.plots.front().upper, plot.upper);
+    QCOMPARE(replay.plots.front().matrix_labels, plot.matrix_labels);
+    config.graph.y_scale_mode = "original";
+    const auto raw = datalab::application::GraphService::run(table, config);
+    QVERIFY(!raw.plots.empty());
+    QCOMPARE(raw.plots.front().y_axis_title, std::string("原始值"));
+    QCOMPARE(raw.plots.front().lower, (std::vector<double>{1.0, 1.0}));
+    QCOMPARE(raw.plots.front().upper, (std::vector<double>{40.0, 40.0}));
+}
+
+void AlgorithmWave12TrackTest::parallelPlotScaleLimits()
+{
+    using datalab::domain::statistics::parallel_plot;
+    datalab::domain::statistics::ParallelPlotOptions opts;
+    const auto large = std::numeric_limits<double>::max();
+    const auto missing = std::numeric_limits<double>::quiet_NaN();
+    const std::vector<std::vector<double>> values = {
+        {8.0, 8.0, 8.0}, {-large, 0.0, large}, {missing, 1.0, 3.0}};
+    const std::vector<std::string> labels = {"constant", "large", "missing"};
+    const std::vector<std::size_t> ids = {12, 14, 17};
+    const auto range = parallel_plot(values, labels, ids, {}, opts);
+    QCOMPARE(range.rows.size(), ids.size());
+    QCOMPARE(range.rows[1][0], 0.5);
+    QCOMPARE(range.rows[1][1], 0.5);
+    QVERIFY(std::isnan(range.rows[0][2]));
+    opts.y_scale_mode = "standard_units";
+    const auto z = parallel_plot(values, labels, ids, {}, opts);
+    QCOMPARE(z.rows.size(), ids.size());
+    QCOMPARE(z.rows[0][0], 0.0);
+    QVERIFY(std::abs(z.rows[0][1] + 1.0) < 1.0e-14);
+    QVERIFY(std::abs(z.rows[1][2] + std::sqrt(0.5)) < 1.0e-14);
+    for (std::size_t axis = 0; axis < labels.size(); ++axis) {
+        QVERIFY(std::abs(z.minima.at(axis) + 1.0) < 1.0e-14);
+        QVERIFY(std::abs(z.maxima.at(axis) - 1.0) < 1.0e-14);
+    }
+    opts.y_scale_mode = "original";
+    opts.sort_by_variation = true;
+    const auto raw = parallel_plot(values, labels, ids, {}, opts);
+    QCOMPARE(raw.labels.front(), std::string("large"));
+    QCOMPARE(raw.labels.back(), std::string("constant"));
+    QCOMPARE(raw.rows.at(0).at(0), -large);
+    QCOMPARE(raw.minima.at(1), -large);
+    QCOMPARE(raw.maxima.at(2), large);
+    QCOMPARE(raw.source_rows, ids);
+    const auto extremes = parallel_plot({{-large, large / 2.0}, {-large, large}},
+                                        {"smaller", "larger"}, {1, 2}, {}, opts);
+    QCOMPARE(extremes.labels.front(), std::string("larger"));
+    const auto malformed = parallel_plot({{1.0}, {2.0, 3.0}}, {"A", "B"}, {}, {}, opts);
+    QVERIFY(!malformed.diagnostics.empty());
+    QVERIFY(malformed.rows.empty());
 }
 
 void AlgorithmWave12TrackTest::bestSubsetsRegressionFormulaReference()

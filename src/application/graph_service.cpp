@@ -1432,6 +1432,11 @@ OutputPage GraphService::parallel(
     plot_options.sort_by_variation = graph.sort_by_variation;
     plot_options.parallel_layout = graph.parallel_layout;
 
+    std::string scale_summary = "    y_scale = " + plot_options.y_scale_mode;
+    if (plot_options.y_scale_mode == "percent_range") {
+        scale_summary += "    坐标已按各变量最小-最大范围标准化";
+    }
+
     const auto push_parallel_plot = [&](OutputPage& page,
                                         const AssembledMatrixColumns& analysis_slice,
                                         const std::string& title,
@@ -1450,7 +1455,9 @@ OutputPage GraphService::parallel(
             page.diagnostics.end(),
             analysis_result.diagnostics.begin(),
             analysis_result.diagnostics.end());
-        PlotSpec plot = base_plot(PlotKind::parallel, title, "变量", "标准化值");
+        const char* axis_title = plot_options.y_scale_mode == "percent_range" ? "极差比例"
+            : plot_options.y_scale_mode == "standard_units" ? "标准分数" : "原始值";
+        PlotSpec plot = base_plot(PlotKind::parallel, title, "变量", axis_title);
         plot.subtitle = subtitle;
         plot.matrix_labels = result.labels;
         plot.matrix_values = result.rows;
@@ -1472,7 +1479,7 @@ OutputPage GraphService::parallel(
         page.parameter_summary = "变量数 = " + count_text(analysis_assembled.names.size())
             + "    显示 N = " + count_text(display_n)
             + "    分析 N = " + count_text(analysis_assembled.source_rows.size())
-            + "    y_scale = " + graph.y_scale_mode
+            + scale_summary
             + "    layout = " + graph.parallel_layout
             + "    sort_variation = " + (graph.sort_by_variation ? "yes" : "no")
             + "    excluded = " + count_text(configuration.excluded_rows.size())
@@ -1509,7 +1516,7 @@ OutputPage GraphService::parallel(
         + "    max_panels = " + std::to_string(std::clamp(graph.facet_max_panels, 1, 12))
         + "    显示 N = " + count_text(display_n)
         + "    分析 N = " + count_text(analysis_assembled.source_rows.size())
-        + "    y_scale = " + graph.y_scale_mode
+        + scale_summary
         + "    layout = " + graph.parallel_layout
         + "    sort_variation = " + (graph.sort_by_variation ? "yes" : "no")
         + "    excluded = " + count_text(configuration.excluded_rows.size())
@@ -2715,6 +2722,7 @@ OutputPage GraphService::violin(
             }
         }
         page.parameter_summary = "变量数 = " + count_text(variable_columns.size())
+            + (multiple_variables ? "" : "    响应 = " + label(table, variable_columns.front()))
             + (graph.by_column.has_value()
                    ? "    分组 = " + label(table, *graph.by_column) : "")
             + "    分面 = " + label(table, *graph.facet_column)

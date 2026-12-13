@@ -73,6 +73,21 @@ ParallelPlotDialog::ParallelPlotDialog(const QStringList& column_labels, QWidget
         p3_body);
     sort_variation_check_ = new QCheckBox(QStringLiteral("按变异排序变量"), p3_body);
     p3_form->addRow(QStringLiteral("Y 尺度"), scale_combo_);
+    auto* scale_help = new QLabel(p3_body);
+    scale_help->setWordWrap(true);
+    const auto describe_scale = [this, scale_help] {
+        const auto mode = scale_combo_->currentData().toString();
+        if (mode == QStringLiteral("percent_range")) {
+            scale_help->setText(QStringLiteral("每列最小值位于底部，最大值位于顶部。常量列显示在中间。"));
+        } else if (mode == QStringLiteral("standard_units")) {
+            scale_help->setText(QStringLiteral("各列按样本标准差换算为 Z 分数，再用同一刻度比较相对位置。常量列按 0 显示。"));
+        } else {
+            scale_help->setText(QStringLiteral("所有列共用原始数据的最小值和最大值，适合同单位的变量。"));
+        }
+    };
+    connect(scale_combo_, &QComboBox::currentIndexChanged, this, describe_scale);
+    describe_scale();
+    p3_form->addRow(QString(), scale_help);
     p3_form->addRow(sort_variation_check_);
     stack_->addWidget(make_titled_page(QStringLiteral("尺度与排序"), p3_body, stack_));
 
@@ -138,13 +153,15 @@ bool ParallelPlotDialog::validate_columns(QString* error) const
 
 void ParallelPlotDialog::rebuild_preview()
 {
-    const auto cfg = configuration();
-    preview_->setPlainText(
-        QStringLiteral("变量=%1 layout=%2 scale=%3 sort=%4")
-            .arg(cfg.variable_columns.size())
-            .arg(QString::fromStdString(cfg.parallel_layout))
-            .arg(QString::fromStdString(cfg.y_scale_mode))
-            .arg(cfg.sort_by_variation ? QStringLiteral("是") : QStringLiteral("否")));
+    QStringList names;
+    for (const auto* item : variable_list_->selectedItems()) {
+        names << item->text();
+    }
+    preview_->setPlainText(QStringLiteral("数值变量（%1）  %2\n布局  %3\n分组列  %4\nY 尺度  %5\n按变异排序  %6")
+        .arg(names.size())
+        .arg(names.join(QStringLiteral("、")), layout_combo_->currentText(),
+             group_combo_->currentText(), scale_combo_->currentText(),
+             sort_variation_check_->isChecked() ? QStringLiteral("是") : QStringLiteral("否")));
 }
 
 void ParallelPlotDialog::update_nav()

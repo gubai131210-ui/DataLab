@@ -1221,12 +1221,12 @@
       "choices": [
         {
           "value": "individual",
-          "label_zh": "Individual",
+          "label_zh": "按观测绘制",
           "label_en": "Individual"
         },
         {
           "value": "individual_by_group",
-          "label_zh": "Individual by group",
+          "label_zh": "按分组着色",
           "label_en": "Individual by group"
         }
       ],
@@ -1241,17 +1241,17 @@
       "choices": [
         {
           "value": "percent_range",
-          "label_zh": "Percent of range",
+          "label_zh": "按各变量极差缩放",
           "label_en": "Percent of range"
         },
         {
           "value": "standard_units",
-          "label_zh": "Standard units",
+          "label_zh": "标准分数（Z 分数）",
           "label_en": "Standard units"
         },
         {
           "value": "original",
-          "label_zh": "Original data",
+          "label_zh": "原始值（共用刻度）",
           "label_en": "Original data"
         }
       ],

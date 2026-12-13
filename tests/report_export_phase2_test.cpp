@@ -67,7 +67,7 @@ struct InspectedPdf {
     qint64 file_size = 0;
     QStringList pages;
 
-    QStringList runs;
+    QList<QStringList> page_runs;
 
     // PDFium may insert whitespace between individually positioned glyphs
     // and read adjacent table cells in visual order. Check both the page text
@@ -77,7 +77,7 @@ struct InspectedPdf {
         return text.normalized(QString::NormalizationForm_C).simplified();
     }
 
-    bool contains(const QByteArray& utf8) const
+    bool page_contains(qsizetype index, const QByteArray& utf8) const
     {
         const auto matches = [](const QString& text, const QString& needle) {
             if (needle.isEmpty()) {
@@ -92,16 +92,27 @@ struct InspectedPdf {
             return false;
         };
         QString needle = searchable(QString::fromUtf8(utf8));
-        for (const auto& page : pages) {
-            if (matches(page, needle)) {
-                return true;
-            }
+        if (matches(pages.at(index), needle)) {
+            return true;
+        }
+        if (index >= page_runs.size()) {
+            return false;
         }
         // Only collapse spacing between neighboring text objects on the
         // same line. Never join columns, separate baselines or pages.
         needle.remove(QLatin1Char(' '));
-        for (const auto& run : runs) {
+        for (const auto& run : page_runs.at(index)) {
             if (matches(run, needle)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool contains(const QByteArray& utf8) const
+    {
+        for (qsizetype i = 0; i < pages.size(); ++i) {
+            if (page_contains(i, utf8)) {
                 return true;
             }
         }
@@ -158,8 +169,9 @@ sys.stdout.buffer.write(json.dumps({"pages": pages}).encode("ascii"))
         const auto fields = page.toObject();
         inspected.pages.push_back(InspectedPdf::searchable(
             fields.value(QStringLiteral("text")).toString()));
+        inspected.page_runs.push_back(QStringList{});
         for (const auto& run : fields.value(QStringLiteral("runs")).toArray()) {
-            inspected.runs.push_back(
+            inspected.page_runs.back().push_back(
                 InspectedPdf::searchable(run.toString()).remove(QLatin1Char(' ')));
         }
     }
@@ -635,12 +647,37 @@ private slots:
     {
         InspectedPdf pdf;
         pdf.pages = {QStringLiteral("hidden = 10"), QStringLiteral("Report")};
-        pdf.runs = {QStringLiteral("hidden=10"), QStringLiteral("id=cap-phase2:dataset")};
+        pdf.page_runs = {{QStringLiteral("hidden=10")}, {QStringLiteral("id=cap-phase2:dataset")}};
+        QVERIFY(!pdf.page_contains(0, "id=cap-phase2:dataset"));
+        QVERIFY(pdf.page_contains(1, "id=cap-phase2:dataset"));
         QVERIFY(pdf.contains("hidden = 10"));
         QVERIFY(!pdf.contains("hidden = 1"));
         QVERIFY(!pdf.contains("10Report"));
         QVERIFY(!pdf.contains("10id="));
         QVERIFY(pdf.contains("id=cap-phase2:dataset"));
+    }
+
+    void report_localization_keeps_user_names_distinct_from_method_and_exposure_labels()
+    {
+        auto doc = sample_document();
+        doc.profile.locale.language_tag = "en-US";
+        auto& view = doc.pages.front();
+        view.source_page.parameter_summary =
+            "变量: 样本标准差（scalar）    子组大小 = 1    Within σ: 平均移动极差 / d2（Nelson 估计）    方法: normal";
+        datalab::domain::StatisticTable table;
+        table.title = "Process Data";
+        table.headers = {"Property", "Value"};
+        table.rows = {{"Within σ 来源", "合并标准差 Sp / c4(ν+1)"}, {"Name", "样本标准差"}};
+        view.visible_tables = {table};
+        const auto localized = localize_report_document(doc).document;
+        const auto& en = localized.pages.front();
+        const auto& summary = en.source_page.parameter_summary;
+        QVERIFY(summary.find("样本标准差（scalar）") != std::string::npos);
+        QVERIFY(summary.find("Within σ: Average moving range / d2 (Nelson estimate)") != std::string::npos);
+        const auto& rows = en.visible_tables.front().rows;
+        QCOMPARE(rows[0][1], std::string("Pooled standard deviation Sp / c4(ν+1)"));
+        QCOMPARE(rows[1][1], std::string("样本标准差"));
+        QVERIFY(view.source_page.parameter_summary.find("平均移动极差") != std::string::npos);
     }
 
     void exported_pdf_displays_report_id_and_facts_hash()
@@ -1070,6 +1107,11 @@ private slots:
         datalab::domain::PlotSpec plot;
         plot.kind = datalab::domain::PlotKind::control;
         plot.title = "I Chart";
+        plot.subtitle = "Caption start ";
+        for (int i = 0; i < 15; ++i) {
+            plot.subtitle += "sample observations ";
+        }
+        plot.subtitle += "end of caption";
         page.plots.push_back(plot);
 
         auto profile = make_report_profile(ReportTemplateKind::engineer);
@@ -1095,6 +1137,18 @@ private slots:
         QVERIFY2(
             bytes.contains("No displayable data"),
             "en-US PDF empty chart should render localized empty-state text");
+        QVERIFY(bytes.contains("Caption start"));
+        QVERIFY(bytes.contains("end of caption"));
+        bool together = false;
+        for (qsizetype i = 0; i < bytes.pages.size(); ++i) {
+            if (bytes.page_contains(i, "No displayable data")
+                && bytes.page_contains(i, "Caption start")
+                && bytes.page_contains(i, "end of caption")) {
+                together = true;
+                break;
+            }
+        }
+        QVERIFY2(together, "The entire caption must be on the chart page");
         QVERIFY2(
             !bytes.contains("没有可显示的数据"),
             "en-US PDF empty chart must not leak Chinese empty-state text");
@@ -5425,6 +5479,13 @@ private slots:
         QVERIFY(parallel_page.facts.eda->facet_enabled);
         QVERIFY(parallel_page.plots.size() >= 2);
 
+        for (const auto* mode : {"standard_units", "original"}) {
+            auto other_scale = parallel_configuration;
+            other_scale.graph.y_scale_mode = mode;
+            const auto other = GraphService::run(area_table, other_scale);
+            QVERIFY(other.parameter_summary.find(std::string("y_scale = ") + mode) != std::string::npos);
+            QVERIFY(other.parameter_summary.find("最小-最大范围标准化") == std::string::npos);
+        }
         const InspectedPdf parallel_bytes = export_localized_pdf(
             area_table, parallel_page, QStringLiteral("graph_facet_parallel_en.pdf"));
         QVERIFY2(

@@ -83,10 +83,14 @@ jobs:
           exit $code
       - name: Layering check
         run: ./tools/check_layering.ps1
-      - name: Provide a Chinese font for the Qt offscreen platform
+      - name: Provide Latin and Chinese fonts for the Qt offscreen platform
         run: |
           $fonts = Join-Path $env:RUNNER_TEMP 'datalab-offscreen-fonts'
           New-Item -ItemType Directory -Path $fonts -Force | Out-Null
+          # Use the runner's Windows UI fonts locally for test PDFs only.
+          foreach ($face in 'segoeui.ttf', 'segoeuib.ttf') {
+            Copy-Item -LiteralPath (Join-Path $env:WINDIR "Fonts/$face") -Destination $fonts
+          }
           $font = Join-Path $fonts 'NotoSansSC.ttf'
           $url = 'https://raw.githubusercontent.com/google/fonts/a85815a42757630ce188fdad368c2dfc444d4773/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf'
           Invoke-WebRequest -Uri $url -OutFile $font -MaximumRetryCount 3

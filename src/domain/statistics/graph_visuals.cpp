@@ -11,6 +11,7 @@
 #include <map>
 #include <numeric>
 #include <set>
+#include <utility>
 
 namespace datalab::domain::statistics {
 namespace {
@@ -403,57 +404,82 @@ ParallelPlotResult parallel_plot(
     const std::size_t row_count = columns.front().size();
     const std::size_t var_count = columns.size();
 
-    std::vector<double> minima(var_count, 0.0);
-    std::vector<double> maxima(var_count, 1.0);
-    std::vector<double> means(var_count, 0.0);
-    std::vector<double> stddevs(var_count, 1.0);
-    std::vector<double> variations(var_count, 0.0);
+    if (labels.size() != var_count
+        || std::any_of(columns.begin(), columns.end(), [row_count](const auto& values) {
+               return values.size() != row_count;
+           })) {
+        add_error(result.diagnostics, "parallel_shape_mismatch", "平行坐标图列名与数据维度不一致。");
+        return result;
+    }
 
+    // Scale by powers of two before subtracting. This keeps finite extreme
+    // ranges and squared deviations representable, even when double is the
+    // widest floating-point type. Subtract the column origin before averaging.
+    struct Axis {
+        int exponent = 0;
+        double origin = 0.0;
+        double span = 0.0;
+        double mean = 0.0;
+        double sd = 0.0;
+        std::pair<int, double> variation{std::numeric_limits<int>::min(), 0.0};
+
+        double offset(double value) const
+        {
+            return std::scalbn(value, -exponent) - origin;
+        }
+    };
+    const bool percent = options.y_scale_mode == "percent_range";
+    const bool standard = options.y_scale_mode == "standard_units";
+    std::vector<Axis> axes(var_count);
     for (std::size_t column = 0; column < var_count; ++column) {
         double minimum = std::numeric_limits<double>::infinity();
         double maximum = -std::numeric_limits<double>::infinity();
-        double sum = 0.0;
-        std::size_t count = 0;
         for (const double value : columns[column]) {
-            if (!std::isfinite(value)) {
-                continue;
+            if (std::isfinite(value)) {
+                minimum = std::min(minimum, value);
+                maximum = std::max(maximum, value);
             }
-            minimum = std::min(minimum, value);
-            maximum = std::max(maximum, value);
-            sum += value;
-            ++count;
         }
-        if (!std::isfinite(minimum) || !std::isfinite(maximum) || count == 0) {
+        if (!std::isfinite(minimum)) {
             continue;
         }
-        if (maximum <= minimum) {
-            maximum = minimum + 1.0;
-        }
-        minima[column] = minimum;
-        maxima[column] = maximum;
-        means[column] = sum / static_cast<double>(count);
-        double var = 0.0;
-        for (const double value : columns[column]) {
-            if (!std::isfinite(value)) {
-                continue;
+        auto& axis = axes[column];
+        std::frexp(std::max(std::abs(minimum), std::abs(maximum)), &axis.exponent);
+        axis.origin = std::scalbn(minimum, -axis.exponent);
+        axis.span = axis.offset(maximum);
+        if (standard) {
+            std::size_t count = 0;
+            double m2 = 0.0;
+            for (const double value : columns[column]) {
+                if (!std::isfinite(value)) {
+                    continue;
+                }
+                const double x = axis.offset(value);
+                const double delta = x - axis.mean;
+                axis.mean += delta / static_cast<double>(++count);
+                m2 += delta * (x - axis.mean);
             }
-            const double centered = value - means[column];
-            var += centered * centered;
+            if (count > 1 && m2 > 0.0) {
+                axis.sd = std::sqrt(m2 / static_cast<double>(count - 1));
+            }
         }
-        const double sd = std::sqrt(var / static_cast<double>(count > 1 ? count - 1 : 1));
-        stddevs[column] = sd > 0.0 ? sd : 1.0;
-        variations[column] = options.y_scale_mode == "standard_units"
-            ? stddevs[column]
-            : maximum - minimum;
+        // Compare exponent and significand separately. Two distinct finite
+        // columns can both have a range larger than the largest double.
+        const double spread = standard ? axis.sd : axis.span;
+        if (options.sort_by_variation && spread > 0.0) {
+            int exponent = 0;
+            const double significand = std::frexp(spread, &exponent);
+            axis.variation = {exponent + axis.exponent, significand};
+        }
     }
 
     std::vector<std::size_t> axis_order(var_count);
     std::iota(axis_order.begin(), axis_order.end(), 0);
     if (options.sort_by_variation) {
-        std::sort(axis_order.begin(), axis_order.end(),
-                  [&](std::size_t left, std::size_t right) {
-                      return variations[left] > variations[right];
-                  });
+        std::stable_sort(axis_order.begin(), axis_order.end(),
+                         [&](std::size_t left, std::size_t right) {
+                             return axes[left].variation > axes[right].variation;
+                         });
     }
 
     std::vector<std::string> ordered_labels;
@@ -463,24 +489,24 @@ ParallelPlotResult parallel_plot(
     }
     result.labels = ordered_labels;
 
-    result.minima.assign(var_count, 0.0);
-    result.maxima.assign(var_count, 1.0);
-
+    double display_min = std::numeric_limits<double>::infinity();
+    double display_max = -std::numeric_limits<double>::infinity();
+    result.rows.reserve(row_count);
     for (std::size_t row = 0; row < row_count; ++row) {
         std::vector<double> observation;
         observation.reserve(var_count);
-        for (std::size_t axis = 0; axis < var_count; ++axis) {
-            const std::size_t column = axis_order[axis];
-            const double raw = row < columns[column].size()
-                ? columns[column][row]
-                : std::numeric_limits<double>::quiet_NaN();
+        for (const auto column : axis_order) {
+            const auto& axis = axes[column];
+            const double raw = columns[column][row];
             double scaled = raw;
             if (std::isfinite(raw)) {
-                if (options.y_scale_mode == "percent_range") {
-                    scaled = (raw - minima[column]) / (maxima[column] - minima[column]);
-                } else if (options.y_scale_mode == "standard_units") {
-                    scaled = (raw - means[column]) / stddevs[column];
+                if (percent) {
+                    scaled = axis.span > 0.0 ? axis.offset(raw) / axis.span : 0.5;
+                } else if (standard) {
+                    scaled = axis.sd > 0.0 ? (axis.offset(raw) - axis.mean) / axis.sd : 0.0;
                 }
+                display_min = std::min(display_min, scaled);
+                display_max = std::max(display_max, scaled);
             }
             observation.push_back(scaled);
         }
@@ -492,6 +518,15 @@ ParallelPlotResult parallel_plot(
             result.groups.push_back(groups[row]);
         }
     }
+    // The renderer and hit testing use the same bounds. Only percent-range
+    // values are unit fractions. Raw values and z-scores share their actual
+    // range across axes. A collapsed range is drawn at the midpoint.
+    if (percent || !std::isfinite(display_min)) {
+        display_min = 0.0;
+        display_max = 1.0;
+    }
+    result.minima.assign(var_count, display_min);
+    result.maxima.assign(var_count, display_max);
     return result;
 }
 

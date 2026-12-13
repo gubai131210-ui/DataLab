@@ -472,8 +472,14 @@ std::optional<QPointF> chart_parallel_point(
     const double minimum = axis < model.lower.size() ? model.lower[axis] : 0.0;
     const double maximum = axis < model.upper.size() ? model.upper[axis] : 1.0;
     if (!std::isfinite(minimum) || !std::isfinite(maximum)) return {};
-    const double fraction = maximum > minimum
-        ? std::clamp((model.matrix_values[row][axis] - minimum) / (maximum - minimum), 0.0, 1.0) : 0.5;
+    double fraction = 0.5;
+    if (maximum > minimum) {
+        const double value = std::clamp(model.matrix_values[row][axis], minimum, maximum);
+        const double span = maximum - minimum;
+        fraction = std::isfinite(span)
+            ? (value - minimum) / span
+            : (value * 0.5 - minimum * 0.5) / (maximum * 0.5 - minimum * 0.5);
+    }
     return context.mapper.to_pixel(static_cast<double>(axis), fraction);
 }
 

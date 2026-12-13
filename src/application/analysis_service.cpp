@@ -907,7 +907,7 @@ std::string individuals_sigma_method_text(const std::string& method_label)
         return "移动极差中位数 / 无偏常数";
     }
     if (method_label == "mssd") {
-        return "MSSD（逐次差均方的平方根）";
+        return "MSSD（经偏差校正的相邻差分估计）";
     }
     if (method_label == "average_moving_range_nelson") {
         return "平均移动极差 / d2（Nelson 估计）";

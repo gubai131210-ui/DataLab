@@ -6277,6 +6277,11 @@ QJsonObject output_page_to_json(const domain::OutputPage& page)
                   size_array(page.configuration.graph.variable_columns));
     object.insert(QStringLiteral("graph_correlation_method"),
                   QString::fromStdString(page.configuration.graph.correlation_method));
+    object.insert(QStringLiteral("graph_y_scale_mode"),
+                  QString::fromStdString(page.configuration.graph.y_scale_mode));
+    object.insert(QStringLiteral("graph_sort_by_variation"), page.configuration.graph.sort_by_variation);
+    object.insert(QStringLiteral("graph_parallel_layout"),
+                  QString::fromStdString(page.configuration.graph.parallel_layout));
     object.insert(QStringLiteral("graph_confidence_level"),
                   page.configuration.graph.confidence_level);
     object.insert(QStringLiteral("graph_interval_type"),
@@ -7113,6 +7118,13 @@ domain::OutputPage output_page_from_json(const QJsonObject& object)
     page.configuration.graph.correlation_method =
         object.value(QStringLiteral("graph_correlation_method"))
             .toString(QStringLiteral("pearson")).toStdString();
+    auto& graph = page.configuration.graph;
+    graph.y_scale_mode = object.value(QStringLiteral("graph_y_scale_mode"))
+                             .toString(QString::fromStdString(graph.y_scale_mode)).toStdString();
+    graph.sort_by_variation =
+        object.value(QStringLiteral("graph_sort_by_variation")).toBool(graph.sort_by_variation);
+    graph.parallel_layout = object.value(QStringLiteral("graph_parallel_layout"))
+                                .toString(QString::fromStdString(graph.parallel_layout)).toStdString();
     page.configuration.graph.confidence_level =
         object.value(QStringLiteral("graph_confidence_level")).toDouble(0.95);
     page.configuration.graph.interval_type =

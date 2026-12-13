@@ -8,6 +8,7 @@
 
 #include <QDateTime>
 #include <QFontDatabase>
+#include <QFontMetricsF>
 #include <QPainter>
 #include <QPageSize>
 #include <QPageLayout>
@@ -104,16 +105,22 @@ bool write_with_document(
         }
         return false;
     }
-    QString family = QFontDatabase::systemFont(QFontDatabase::GeneralFont).family();
-    for (const auto& candidate : {QStringLiteral("Microsoft YaHei"), QStringLiteral("Noto Sans SC"),
-                                  QStringLiteral("Noto Sans CJK SC"), QStringLiteral("SimSun")}) {
-        if (families.contains(candidate)) {
-            family = candidate;
-            break;
+    // Prefer the platform UI font for Latin identifiers and digits. Keep a
+    // Chinese fallback in the same font request for mixed-script labels.
+    QStringList family;
+    const auto append_family = [&](const QString& name) {
+        if (families.contains(name) && !family.contains(name)) {
+            family.append(name);
         }
-    }
-    if (!families.contains(family)) {
-        family = families.front();
+    };
+    append_family(QStringLiteral("Segoe UI"));
+    append_family(QStringLiteral("Microsoft YaHei"));
+    append_family(QStringLiteral("Noto Sans SC"));
+    append_family(QStringLiteral("Noto Sans CJK SC"));
+    append_family(QStringLiteral("SimSun"));
+    append_family(QFontDatabase::systemFont(QFontDatabase::GeneralFont).family());
+    if (family.isEmpty()) {
+        family.append(families.front());
     }
 
     QPdfWriter writer(file_path);
@@ -463,14 +470,42 @@ bool write_with_document(
         }
 
         for (const auto& plot : page_view.visible_plots) {
-            const QRectF chart_bounds(page_rect.left(), 0.0, page_rect.width(), 340.0);
-            QRectF chart_rect = ReportPainter::contain(chart_bounds, 16.0 / 9.0);
-            ensure_space(chart_rect.height() + 18.0);
-            chart_rect.translate(0.0, cursor.y());
             ChartModel chart_model = chart_model_from_plot(plot);
             chart_model.language_tag = lang;
+            // The interactive renderer has room for a single subtitle line.
+            // In a PDF, reserve a separate, searchable caption with the plot.
+            const QString caption = chart_model.subtitle;
+            chart_model.subtitle.clear();
+            const QFont caption_font(family, 9);
+            constexpr int caption_flags = Qt::TextWordWrap | Qt::TextWrapAnywhere;
+            const double caption_height = caption.isEmpty() ? 0.0
+                : QFontMetricsF(caption_font, &writer).boundingRect(
+                      QRectF(0.0, 0.0, page_rect.width(), 100000.0),
+                      caption_flags, caption).height() + 6.0;
+            constexpr double spacing = 10.0;
+            const double chart_height =
+                std::min(340.0, page_rect.height() - caption_height - spacing);
+            if (chart_height < 180.0) {
+                if (error_message) {
+                    *error_message = QStringLiteral("图注过长，无法与图形放在同一页。请缩短图注后再导出。");
+                }
+                painter.end();
+                return false;
+            }
+            const QRectF chart_bounds(page_rect.left(), 0.0, page_rect.width(), chart_height);
+            QRectF chart_rect = ReportPainter::contain(chart_bounds, 16.0 / 9.0);
+            ensure_space(chart_height + caption_height + spacing);
+            chart_rect.translate(0.0, cursor.y());
             ChartRenderer::render(painter, chart_rect, chart_model);
-            cursor.advance(chart_rect.height() + 18.0);
+            cursor.advance(chart_height);
+            if (!caption.isEmpty()) {
+                painter.setPen(QColor("#424c56"));
+                painter.setFont(caption_font);
+                painter.drawText(
+                    QRectF(page_rect.left(), cursor.y(), page_rect.width(), caption_height),
+                    caption_flags | Qt::AlignHCenter, caption);
+            }
+            cursor.advance(caption_height + spacing);
         }
     }
 

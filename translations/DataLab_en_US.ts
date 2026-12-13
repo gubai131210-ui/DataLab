@@ -11055,6 +11055,66 @@
         <source>存在大量删失。</source>
         <translation>A large share of observations are censored.</translation>
     </message>
+    <message id="param.sigma.sample">
+        <source>样本标准差</source>
+        <translation>Sample standard deviation</translation>
+    </message>
+    <message id="param.sigma.pooled">
+        <source>合并标准差 Sp / c4(ν+1)</source>
+        <translation>Pooled standard deviation Sp / c4(ν+1)</translation>
+    </message>
+    <message id="param.sigma.mr">
+        <source>平均移动极差 / d2</source>
+        <translation>Average moving range / d2</translation>
+    </message>
+    <message id="param.sigma.mr_nelson">
+        <source>平均移动极差 / d2（Nelson 估计）</source>
+        <translation>Average moving range / d2 (Nelson estimate)</translation>
+    </message>
+    <message id="param.sigma.mr_median">
+        <source>移动极差中位数 / 无偏常数</source>
+        <translation>Median moving range / unbiasing constant</translation>
+    </message>
+    <message id="param.sigma.mssd">
+        <source>MSSD（经偏差校正的相邻差分估计）</source>
+        <translation>MSSD (bias-corrected successive differences estimate)</translation>
+    </message>
+    <message id="param.summary.warranty_scalar">
+        <source>（scalar）    R(T_w) = </source>
+        <translation> (scalar)    R(T_w) = </translation>
+    </message>
+    <message id="param.summary.warranty_column">
+        <source>（column_sum）    R(T_w) = </source>
+        <translation> (column_sum)    R(T_w) = </translation>
+    </message>
+    <message id="diag.graph.bar_appearance_order">
+        <source>通用条形保持出现顺序，不按计数排序，无累积百分比（与柏拉图分流）。</source>
+        <translation>Bars follow the order of first appearance. Counts are unsorted and cumulative percentages are omitted.</translation>
+    </message>
+    <message id="plot.cif_curve">
+        <source>累计发生函数 CIF 曲线</source>
+        <translation>Cumulative incidence curves (CIF)</translation>
+    </message>
+    <message id="interp.rel_cif_logrank">
+        <source>CIF 为 formula_reference（Aalen–Johansen），不是 Fine-Gray 回归，也不是 cause-specific 可靠度或 vendor_oracle。Log-rank 不用于竞争风险 CIF 组间比较。</source>
+        <translation>The Aalen–Johansen CIF is a formula reference. It does not provide Fine-Gray regression, cause-specific reliability or vendor validation. Do not use the log-rank test to compare cumulative incidence across groups under competing risks.</translation>
+    </message>
+    <message id="plot.axis.range_fraction">
+        <source>极差比例</source>
+        <translation>Fraction of range</translation>
+    </message>
+    <message id="plot.axis.z_score">
+        <source>标准分数</source>
+        <translation>Z-score</translation>
+    </message>
+    <message id="plot.axis.raw_value">
+        <source>原始值</source>
+        <translation>Original value</translation>
+    </message>
+    <message id="diag.parallel_shape_mismatch">
+        <source>平行坐标图列名与数据维度不一致。</source>
+        <translation>Parallel coordinates require one label per column and equal column lengths.</translation>
+    </message>
 </context>
 <context>
     <name>DataLabUi</name>

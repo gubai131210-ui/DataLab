@@ -13821,6 +13821,81 @@
       "id": "diag.heavy_censoring",
       "zh_cn": "存在大量删失。",
       "en_us": "A large share of observations are censored."
+    },
+    {
+      "id": "param.sigma.sample",
+      "zh_cn": "样本标准差",
+      "en_us": "Sample standard deviation"
+    },
+    {
+      "id": "param.sigma.pooled",
+      "zh_cn": "合并标准差 Sp / c4(ν+1)",
+      "en_us": "Pooled standard deviation Sp / c4(ν+1)"
+    },
+    {
+      "id": "param.sigma.mr",
+      "zh_cn": "平均移动极差 / d2",
+      "en_us": "Average moving range / d2"
+    },
+    {
+      "id": "param.sigma.mr_nelson",
+      "zh_cn": "平均移动极差 / d2（Nelson 估计）",
+      "en_us": "Average moving range / d2 (Nelson estimate)"
+    },
+    {
+      "id": "param.sigma.mr_median",
+      "zh_cn": "移动极差中位数 / 无偏常数",
+      "en_us": "Median moving range / unbiasing constant"
+    },
+    {
+      "id": "param.sigma.mssd",
+      "zh_cn": "MSSD（经偏差校正的相邻差分估计）",
+      "en_us": "MSSD (bias-corrected successive differences estimate)"
+    },
+    {
+      "id": "param.summary.warranty_scalar",
+      "zh_cn": "（scalar）    R(T_w) = ",
+      "en_us": " (scalar)    R(T_w) = "
+    },
+    {
+      "id": "param.summary.warranty_column",
+      "zh_cn": "（column_sum）    R(T_w) = ",
+      "en_us": " (column_sum)    R(T_w) = "
+    },
+    {
+      "id": "diag.graph.bar_appearance_order",
+      "zh_cn": "通用条形保持出现顺序，不按计数排序，无累积百分比（与柏拉图分流）。",
+      "en_us": "Bars follow the order of first appearance. Counts are unsorted and cumulative percentages are omitted."
+    },
+    {
+      "id": "plot.cif_curve",
+      "zh_cn": "累计发生函数 CIF 曲线",
+      "en_us": "Cumulative incidence curves (CIF)"
+    },
+    {
+      "id": "interp.rel_cif_logrank",
+      "zh_cn": "CIF 为 formula_reference（Aalen–Johansen），不是 Fine-Gray 回归，也不是 cause-specific 可靠度或 vendor_oracle。Log-rank 不用于竞争风险 CIF 组间比较。",
+      "en_us": "The Aalen–Johansen CIF is a formula reference. It does not provide Fine-Gray regression, cause-specific reliability or vendor validation. Do not use the log-rank test to compare cumulative incidence across groups under competing risks."
+    },
+    {
+      "id": "plot.axis.range_fraction",
+      "zh_cn": "极差比例",
+      "en_us": "Fraction of range"
+    },
+    {
+      "id": "plot.axis.z_score",
+      "zh_cn": "标准分数",
+      "en_us": "Z-score"
+    },
+    {
+      "id": "plot.axis.raw_value",
+      "zh_cn": "原始值",
+      "en_us": "Original value"
+    },
+    {
+      "id": "diag.parallel_shape_mismatch",
+      "zh_cn": "平行坐标图列名与数据维度不一致。",
+      "en_us": "Parallel coordinates require one label per column and equal column lengths."
     }
   ]
 }
