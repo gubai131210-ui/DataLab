@@ -11,10 +11,10 @@ std::vector<double> ReportPainter::measure_column_widths(
     const std::vector<std::vector<std::string>>& rows,
     const QFont& header_font,
     const QFont& cell_font,
-    double available_width)
+    double available_width, const QPaintDevice* device)
 {
-    QFontMetrics header_metrics(header_font);
-    QFontMetrics cell_metrics(cell_font);
+    QFontMetrics header_metrics(header_font, device);
+    QFontMetrics cell_metrics(cell_font, device);
     std::vector<double> widths(headers.size(), 48.0);
     for (std::size_t column = 0; column < headers.size(); ++column) {
         double width = header_metrics.horizontalAdvance(
@@ -89,10 +89,15 @@ void ReportPainter::paint_paginated_table(
     if (!paint_header || !paint_row || !needs_page_break || !begin_new_page || !row_height_at) {
         return;
     }
+    // Reserve the header with the first row. Subsequent rows only need their
+    // own height because the header is already on the current page.
+    const double first_height = row_count == 0 ? 0.0 : row_height_at(0);
+    if (needs_page_break(header_height + first_height)) {
+        begin_new_page();
+    }
     paint_header();
     for (std::size_t row_index = 0; row_index < row_count; ++row_index) {
-        const double row_height = row_height_at(row_index);
-        if (needs_page_break(row_height + header_height)) {
+        if (row_index > 0 && needs_page_break(row_height_at(row_index))) {
             begin_new_page();
             paint_header();
         }

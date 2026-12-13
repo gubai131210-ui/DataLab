@@ -95,6 +95,13 @@ std::string localize_known_plain_message(
     std::vector<domain::MissingTranslation>* missing_out)
 {
     static const std::pair<const char*, const char*> exact_ids[] = {
+        {"暴露量列求和后必须为正有限数；不得用标量默认值静默补齐。", "diag.warranty_zero_exposure"},
+        {"暴露量必须为正有限数。", "diag.warranty_zero_exposure"},
+        {"暴露量列必须为有限非负数；缺失或非法值不会被静默补齐。", "diag.invalid_exposure_value"},
+        {"暴露量列必须为有限非负数；缺失或非法值不会被静默当作 0 或 1。",
+         "diag.invalid_exposure_value_reliability"},
+        {"同时提供了暴露量列与标量暴露量；摘要使用列求和，标量被忽略。",
+         "diag.warranty_exposure_column_overrides_scalar"},
         {"样本量不足。", "diag.insufficient_sample"},
         {"存在大量删失。", "diag.heavy_censoring"},
         {"未计算拟合优度。请检查有效类别及期望比例，修正后重新分析。", "interp.gof_invalid"},

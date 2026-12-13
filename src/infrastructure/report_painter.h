@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QFont>
+#include <QPaintDevice>
 #include <QRectF>
 #include <QString>
 
@@ -18,7 +19,7 @@ public:
         const std::vector<std::vector<std::string>>& rows,
         const QFont& header_font,
         const QFont& cell_font,
-        double available_width);
+        double available_width, const QPaintDevice* device = nullptr);
 
     static double wrapped_height(
         const QString& text, const QFont& font, double width, double minimum_height = 0.0);

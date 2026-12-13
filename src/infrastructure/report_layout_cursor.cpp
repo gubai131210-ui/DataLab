@@ -9,11 +9,12 @@ ReportLayoutCursor::ReportLayoutCursor(const QRectF& page_rect, double line_spac
 {
 }
 
-double ReportLayoutCursor::measure_text(const QString& text, const QFont& font) const
+double ReportLayoutCursor::measure_text(
+    const QString& text, const QFont& font, const QPaintDevice* device, double indent) const
 {
-    const QFontMetricsF metrics(font);
+    const QFontMetricsF metrics(font, device);
     return metrics.boundingRect(
-        QRectF(0.0, 0.0, page_rect_.width(), 100000.0),
+        QRectF(0.0, 0.0, qMax(1.0, page_rect_.width() - indent), 100000.0),
         Qt::TextWordWrap,
         text).height() + line_spacing_;
 }

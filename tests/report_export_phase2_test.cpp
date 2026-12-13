@@ -209,10 +209,18 @@ bool contains_cjk(const std::string& text)
 }
 
 void assert_visible_layer_no_cjk(
-    const datalab::domain::ReportPageView& page, const char* slice_name)
+    const datalab::domain::ReportPageView& page, const char* slice_name,
+    const std::string& user_column = {})
 {
     const auto check = [&](const std::string& field, const char* kind) {
-        if (!contains_cjk(field)) {
+        std::string labels = field;
+        if (!user_column.empty()) {
+            for (auto pos = labels.find(user_column); pos != std::string::npos;
+                 pos = labels.find(user_column, pos)) {
+                labels.erase(pos, user_column.size());
+            }
+        }
+        if (!contains_cjk(labels)) {
             return;
         }
         const std::string preview =
@@ -638,11 +646,59 @@ private slots:
             });
 
         QCOMPARE(rows_painted, 20);
-        QVERIFY2(page_count >= 2, "20 tall rows must span multiple pages");
+        // Each page has 68 units after the header, enough for two 24-unit rows.
+        QCOMPARE(page_count, 10);
         QCOMPARE(header_paints, page_count);
         QVERIFY2(
             header_paints >= 2,
             "each content page after a table break must re-paint column headers");
+    }
+
+    void paginated_table_moves_first_header_with_first_row()
+    {
+        // There is space for an isolated header on page 1, but no data row.
+        double y = 60.0;
+        int page = 1;
+        int headers = 0;
+        int rows = 0;
+        datalab::infrastructure::ReportPainter::paint_paginated_table(
+            2, 32.0, [](std::size_t) { return 34.0; },
+            [&](double height) { return y + height > 100.0; },
+            [&] { ++page; y = 0.0; },
+            [&] {
+                QCOMPARE(page, 2);
+                ++headers;
+                y += 32.0;
+            },
+            [&](std::size_t) {
+                QCOMPARE(page, 2);
+                ++rows;
+                y += 34.0;
+            });
+        QCOMPARE(headers, 1);
+        QCOMPARE(rows, 2);
+        QCOMPARE(y, 100.0);
+    }
+
+    void oversized_table_row_does_not_publish_partial_report()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        auto doc = sample_document();
+        QVERIFY(!doc.pages.empty());
+        datalab::domain::StatisticTable table;
+        table.title = "Oversized row";
+        table.headers = {"Explanation"};
+        table.rows = {{std::string(200, '\n') + "End of explanation"}};
+        doc.pages.front().visible_tables = {table};
+        const auto path = directory.filePath(QStringLiteral("oversized.pdf"));
+        const auto manifest = build_export_manifest(doc, make_report_export_paths("oversized.pdf"));
+        const auto result = export_report_package(path, doc, manifest);
+        QVERIFY(!result.ok);
+        QVERIFY2(result.error_message.contains(QStringLiteral("Oversized row")),
+                 qPrintable(result.error_message));
+        QVERIFY(!QFileInfo::exists(path));
+        QVERIFY(!QFileInfo::exists(path + QStringLiteral(".tmp")));
     }
 
     void manifest_json_round_trip()
@@ -2736,7 +2792,9 @@ private slots:
         QVERIFY(!doc_zh.pages.empty());
         QCOMPARE(doc_en.provenance.facts_hash, doc_zh.provenance.facts_hash);
 
-        assert_visible_layer_no_cjk(doc_en.pages[0], "PinLength en-US");
+        assert_visible_layer_no_cjk(doc_en.pages[0], "PinLength en-US", table.columns.front());
+        QVERIFY(doc_en.pages[0].source_page.parameter_summary.find(table.columns.front())
+                != std::string::npos);
         assert_visible_layer_excludes_substrings(
             doc_en.pages[0],
             "PinLength en-US",
@@ -2789,7 +2847,7 @@ private slots:
             !zh_bytes.contains("Normal process capability analysis"),
             "zh-CN PinLength PDF must not leak English page title");
         QVERIFY2(
-            en_bytes.contains("长度μm") || zh_bytes.contains("长度μm"),
+            en_bytes.contains("长度μm") && zh_bytes.contains("长度μm"),
             "PinLength PDF should preserve user unicode column label in export path");
     }
 

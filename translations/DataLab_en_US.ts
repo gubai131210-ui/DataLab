@@ -5233,11 +5233,11 @@
     </message>
     <message id="diag.import.plan.missing_provider_id">
         <source>ImportPlan 缺少 provider_id。</source>
-        <translation>ImportPlan is missing provider_id.</translation>
+        <translation>The import plan is missing provider_id.</translation>
     </message>
     <message id="diag.import.plan.missing_object_name">
         <source>ImportPlan 缺少对象名称。</source>
-        <translation>ImportPlan is missing object name.</translation>
+        <translation>The import plan is missing the object name.</translation>
     </message>
     <message id="diag.import.plan.need_selected_columns">
         <source>请至少选择一列导入。</source>
@@ -10937,11 +10937,11 @@
     </message>
     <message id="diag.gaussian_mixture2.scope">
         <source>双成分高斯混合通过 EM 拟合，用 BIC 与单正态模型比较。</source>
-        <translation>gaussian_mixture_2_em compares two Gaussian components against one using EM and BIC. This formula reference cannot establish process acceptance.</translation>
+        <translation>Two-component Gaussian mixture (gaussian_mixture_2_em) uses EM and BIC for comparison with a single normal model. This formula reference cannot establish process acceptance.</translation>
     </message>
     <message id="diag.gaussian_mixture_k.scope">
         <source>高斯混合通过 EM 拟合，搜索范围为 1 至 %1，BIC 选择 k=%2。</source>
-        <translation>gaussian_mixture_k_bic fits 1 to %1 components by EM. BIC selects k=%2. This is a formula reference only.</translation>
+        <translation>gaussian_mixture_k_bic fits 1 to %1 components by EM. BIC selected k=%2. This is a formula reference only.</translation>
     </message>
     <message id="diag.censoring.classic_km_rejects_left_interval">
         <source>经典 Kaplan–Meier 不接受左删失或区间删失，请改用区间删失估计或筛选精确及右删失记录。</source>

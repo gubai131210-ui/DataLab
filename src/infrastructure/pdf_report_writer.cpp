@@ -97,6 +97,25 @@ bool write_with_document(
     std::vector<domain::MissingTranslation> missing;
     const std::string lang = document.profile.locale.language_tag;
 
+    const auto families = QFontDatabase::families();
+    if (families.isEmpty()) {
+        if (error_message) {
+            *error_message = QStringLiteral("没有可用的报告字体，无法导出 PDF。请检查系统字体或 Qt 字体目录。");
+        }
+        return false;
+    }
+    QString family = QFontDatabase::systemFont(QFontDatabase::GeneralFont).family();
+    for (const auto& candidate : {QStringLiteral("Microsoft YaHei"), QStringLiteral("Noto Sans SC"),
+                                  QStringLiteral("Noto Sans CJK SC"), QStringLiteral("SimSun")}) {
+        if (families.contains(candidate)) {
+            family = candidate;
+            break;
+        }
+    }
+    if (!families.contains(family)) {
+        family = families.front();
+    }
+
     QPdfWriter writer(file_path);
     writer.setResolution(72);
     writer.setPageSize(QPageSize(QPageSize::A4));
@@ -119,9 +138,6 @@ bool write_with_document(
         return false;
     }
 
-    const QString family = QFontDatabase().families().contains(QStringLiteral("Microsoft YaHei"))
-        ? QStringLiteral("Microsoft YaHei")
-        : QStringLiteral("SimSun");
     const QRectF page_rect(90.0, 100.0, writer.width() - 180.0, writer.height() - 190.0);
     ReportLayoutCursor cursor(page_rect, 8.0);
     const QFont body_font(family, 10);
@@ -159,9 +175,12 @@ bool write_with_document(
                       QString::number(cursor.page_number()))
                 + QStringLiteral(" · PDF/A=not_validated · PDF/UA=unsupported"));
     };
+    bool page_error = false;
     const auto new_page = [&] {
         draw_footer();
-        writer.newPage();
+        if (!writer.newPage()) {
+            page_error = true;
+        }
         cursor.new_page();
         draw_header();
     };
@@ -171,7 +190,7 @@ bool write_with_document(
         }
     };
     const auto draw_wrapped = [&](const QString& text, const QFont& font, double indent = 0.0) {
-        const double height = cursor.measure_text(text, font);
+        const double height = cursor.measure_text(text, font, &writer, indent);
         ensure_space(height);
         painter.setFont(font);
         painter.setPen(Qt::black);
@@ -289,54 +308,69 @@ bool write_with_document(
             draw_wrapped(QString::fromStdString(table_block.title), QFont(family, 11, QFont::Bold));
             const QFont header_font(family, 8, QFont::Bold);
             const QFont cell_font(family, 8);
-            QFontMetrics cell_metrics(cell_font);
+            QFontMetrics cell_metrics(cell_font, &writer);
             const std::vector<double> column_widths = ReportPainter::measure_column_widths(
-                table_block.headers, table_block.rows, header_font, cell_font, page_rect.width());
-            const auto row_height_for = [&](const std::vector<std::string>& row) {
-                double height = 24.0;
-                for (std::size_t column = 0; column < table_block.headers.size(); ++column) {
-                    const QString text = column < row.size()
-                        ? QString::fromStdString(row[column])
-                        : QString();
-                    const QRect bounds = cell_metrics.boundingRect(
-                        QRect(0, 0, static_cast<int>(column_widths[column] - 8.0), 1000),
-                        Qt::TextWordWrap,
-                        text);
+                table_block.headers, table_block.rows, header_font, cell_font, page_rect.width(), &writer);
+            const QFontMetrics header_metrics(header_font, &writer);
+            const auto measure_row = [&](const std::vector<std::string>& row, bool header) {
+                const auto& metrics = header ? header_metrics : cell_metrics;
+                double height = header ? 32.0 : 24.0;
+                for (std::size_t column = 0; column < column_widths.size(); ++column) {
+                    const int width = static_cast<int>(column_widths[column] - 8.0);
+                    if (width <= 0) {
+                        return page_rect.height() + 1.0;
+                    }
+                    const QString text = header ? QString::fromStdString(row[column])
+                        : column < row.size() ? display_cell_text(row[column]) : QStringLiteral("—");
+                    const auto bounds = metrics.boundingRect(
+                        QRect(0, 0, width, 1000), Qt::TextWordWrap | Qt::TextWrapAnywhere, text);
                     height = std::max(height, bounds.height() + 8.0);
                 }
-                return std::min(height, 72.0);
+                return height;
             };
-            ensure_space(32.0);
+            const double header_height = measure_row(table_block.headers, true);
+            std::vector<double> row_heights;
+            row_heights.reserve(table_block.rows.size());
+            double tallest = 0.0;
+            for (const auto& row : table_block.rows) {
+                row_heights.push_back(measure_row(row, false));
+                tallest = std::max(tallest, row_heights.back());
+            }
+            if (header_height + tallest > page_rect.height()) {
+                if (error_message) {
+                    *error_message = QStringLiteral("表格“%1”的表头或单行超出页面。请减少列数或缩短文字后再导出。")
+                                         .arg(QString::fromStdString(table_block.title));
+                }
+                painter.end();
+                return false;
+            }
             const auto paint_header_row = [&] {
-                ensure_space(32.0);
+                painter.setPen(Qt::black);
                 painter.setFont(header_font);
                 double x = page_rect.left();
                 for (std::size_t column = 0; column < table_block.headers.size(); ++column) {
-                    const QRectF cell(x, cursor.y(), column_widths[column], 32.0);
+                    const QRectF cell(x, cursor.y(), column_widths[column], header_height);
                     painter.fillRect(cell, QColor("#e8f0f7"));
                     painter.drawRect(cell);
                     painter.drawText(
                         cell.adjusted(4, 4, -4, -4),
-                        Qt::TextWordWrap | Qt::AlignVCenter,
+                        Qt::TextWordWrap | Qt::TextWrapAnywhere | Qt::AlignVCenter,
                         QString::fromStdString(table_block.headers[column]));
                     x += column_widths[column];
                 }
-                cursor.advance(32.0);
+                cursor.advance(header_height);
                 painter.setFont(cell_font);
             };
             ReportPainter::paint_paginated_table(
                 table_block.rows.size(),
-                32.0,
-                [&](std::size_t row_index) {
-                    return row_height_for(table_block.rows[row_index]);
-                },
+                header_height,
+                [&](std::size_t row_index) { return row_heights[row_index]; },
                 [&](double needed) { return cursor.needs_page_break(needed); },
                 [&] { new_page(); },
                 paint_header_row,
                 [&](std::size_t row_index) {
                     const auto& row = table_block.rows[row_index];
-                    const double row_height = row_height_for(row);
-                    ensure_space(row_height);
+                    const double row_height = row_heights[row_index];
                     double x = page_rect.left();
                     for (std::size_t column = 0; column < table_block.headers.size(); ++column) {
                         const QRectF cell(x, cursor.y(), column_widths[column], row_height);
@@ -346,7 +380,7 @@ bool write_with_document(
                             : QStringLiteral("—");
                         painter.drawText(
                             cell.adjusted(4, 4, -4, -4),
-                            Qt::TextWordWrap | Qt::AlignVCenter,
+                            Qt::TextWordWrap | Qt::TextWrapAnywhere | Qt::AlignVCenter,
                             text);
                         x += column_widths[column];
                     }
@@ -429,9 +463,10 @@ bool write_with_document(
         }
 
         for (const auto& plot : page_view.visible_plots) {
-            const QRectF chart_bounds(page_rect.left(), cursor.y(), page_rect.width(), 340.0);
-            const QRectF chart_rect = ReportPainter::contain(chart_bounds, 16.0 / 9.0);
+            const QRectF chart_bounds(page_rect.left(), 0.0, page_rect.width(), 340.0);
+            QRectF chart_rect = ReportPainter::contain(chart_bounds, 16.0 / 9.0);
             ensure_space(chart_rect.height() + 18.0);
+            chart_rect.translate(0.0, cursor.y());
             ChartModel chart_model = chart_model_from_plot(plot);
             chart_model.language_tag = lang;
             ChartRenderer::render(painter, chart_rect, chart_model);
@@ -440,7 +475,12 @@ bool write_with_document(
     }
 
     draw_footer();
-    painter.end();
+    if (!painter.end() || page_error) {
+        if (error_message) {
+            *error_message = QStringLiteral("PDF 分页或写入未完成，请检查保存位置和可用空间。");
+        }
+        return false;
+    }
     return true;
 }
 
