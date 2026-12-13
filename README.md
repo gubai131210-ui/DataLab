@@ -12,14 +12,16 @@ DataLab 是面向制造业质量工程师的 Windows 桌面软件。导入尺寸
 
 ## 快速上手
 
-拿到 Windows 便携包后，完整解压到新目录并运行 `DataLab.exe`。桌面分析无需安装 Python。试用和授权状态可在 **帮助 → 使用权限** 查看。手头没有数据时，可从 **帮助 → 学习中心** 把演示数据导入新工作表。
+拿到 Windows 便携包后，完整解压到新目录并运行 `DataLab.exe`。桌面分析无需安装 Python。试用和授权状态可在 **帮助 → 使用权限** 查看。
+
+初次使用可从 **帮助 → 学习中心** 将演示数据导入新工作表，或跟着[第一次使用指南](samples/本批使用说明.md)，用 6 行汇总数据分析 480 次缺陷。已有测量数据的读者可直接[按工程问题选择样例](samples/README.md)。
 
 ### 用一列直径数据完成过程能力分析
 
 1. **导入测量值。** 下载 [PistonRingDiameter.csv](samples/capability/PistonRingDiameter.csv) 的原始文件，在 **数据 → 导入数据** 中打开。保留原始行序，每连续 5 行为一个子组，共 25 组。
 2. **查看过程波动。** 打开 **控制图 → 计量图 → Xbar-R 控制图**。变量选 `Diameter`，子组大小填 `5`，子组列留空。先看 R 图中的组内波动，再看均值图是否出现异常信号。
 3. **核对分布。** 在 **统计 → 基础统计 → 正态性检验** 中选择同一列，结合概率图判断正态模型是否合适。若过程有异常信号，先排查原因再解释能力指数。
-4. **输入规格。** 打开 **质量工具 → 过程能力 → 正态过程能力**，变量仍选 `Diameter`，子组大小填 `5`。下限 `LSL = 73.95`，上限 `USL = 74.05`，目标 `Target = 74.00`，不做变换。
+4. **输入规格。** 打开 **质量工具 → 过程能力 → 正态过程能力**，变量仍选 `Diameter`，子组大小填 `5`。下限 `LSL = 73.95`，上限 `USL = 74.05`，目标 `Target = 74.00`，变换选“正态”。
 5. **核对结果。** 对完整样例，参考均值为 **74.001176**，总体能力指数 **Pp ≈ 1.6342，Ppk ≈ 1.5957**。均值略偏向规格上限，因此考虑偏移的 Ppk 略低于 Pp。
 
 > **比较 Cp、Cpk 时，先核对组内标准差的估计方法。** 本例的[参考文件](tests/fixtures/minitab/expected/capability_ref_golden.tsv)使用平均极差法 `R̄/d₂`，当前应用对多件子组默认使用合并标准差。两种方法会影响 Cp、Cpk。上面的 Pp、Ppk 使用全部观测的样本标准差，便于逐项核对。
@@ -48,6 +50,14 @@ DataLab 是面向制造业质量工程师的 Windows 桌面软件。导入尺寸
 | 哪些工艺参数影响尺寸？ | 假设检验、方差分析、回归诊断、试验设计 | [回归诊断](samples/regression_diagnostics/README.md) · [试验设计](samples/doe_response/README.md) |
 | 有些零件还没失效，怎样分析寿命？ | Kaplan–Meier 生存分析、Weibull 与对数正态拟合 | [含删失记录的寿命数据](samples/reliability/README.md) |
 | 新批次中哪些样本容易误判？ | 线性判别、K 近邻、高斯朴素贝叶斯、按批次交叉验证 | [分类数据](samples/statistical_inference/classification_batches.csv) · [验证记录](docs/research/classification-validation-2026-12-12.md) |
+
+### 升温能提高强度吗？
+
+在这组[模拟试验](samples/doe_response/temperature_pressure.csv)中，升温后平均强度增加了 4。按压力拆开看，低压组增加 12，高压组反而减少 4。看懂这种交互作用，就能解释为什么同一个工艺调整在不同条件下会产生相反的结果。
+
+![模拟试验的交互作用图，压力 20 时强度由 40 增至 52，压力 40 时由 50 降至 46](docs/images/doe-interaction.svg)
+
+[跟着 12 条模拟记录做 DOE 响应分析，核对主效应和交互效应](samples/doe_response/README.md)
 
 ### 总体准确率 89%，漏掉了多少高电阻件？
 

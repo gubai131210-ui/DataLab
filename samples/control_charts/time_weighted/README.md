@@ -1,14 +1,12 @@
 # 时间加权控制图样例（EWMA / CUSUM）
 
-通用导入步骤：
+[样例索引](../../README.md) · [EWMA 数据](ewma.csv) · [CUSUM 数据](cusum.csv)
 
-1. **文件 → 打开 / 导入** 本目录 CSV。
-2. 菜单进入 **控制图**，选择 EWMA 或 CUSUM。
-3. 测量值列选择 `Value`（`Observation` 仅作序号参考，可不选）。
+在 **数据 → 导入数据** 中打开相应文件，保留 `Observation` 的先后顺序。两个样例都只选择 `Value` 作为测量值。
 
 ## ewma.csv
 
-DataLab 菜单：**控制图 → EWMA 控制图**
+打开 **控制图 → 时间加权 → EWMA 控制图**。
 
 推荐参数：
 
@@ -29,7 +27,7 @@ Minitab 对照：`Stat > Control Charts > Time-weighted Charts > EWMA`
 
 ## cusum.csv
 
-DataLab 菜单：**控制图 → CUSUM 控制图**
+打开 **控制图 → 时间加权 → CUSUM 控制图**。
 
 推荐参数：
 

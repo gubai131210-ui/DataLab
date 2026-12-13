@@ -1,27 +1,21 @@
-# 柏拉图（Pareto Chart）验证数据包
+# 柏拉图 · 从缺陷次数确定改善顺序
 
-算法 ID：`pareto`  
-目录：`samples/capability/pareto/`
+[样例索引](../../README.md) · [首次操作指南](../../本批使用说明.md) · [完整参数与对照步骤](datalab_steps.md)
 
-本目录按项目 skill `data_verification` 组织，用于把 DataLab 的柏拉图结果与 Minitab 对照。**在收到你的 Minitab / DataLab 数值对比前，不把该算法标记为已通过验证。**
+通过 **数据 → 导入数据** 打开下面任意一份 CSV，再选择 **质量工具 → 质量图 / 规划 → 柏拉图**。先看一行代表一次缺陷还是一类缺陷的合计，再决定是否指定计数列。
 
-## 三套数据
+| 数据布局 | 缺陷类别 | 计数列 | Other 合并阈值 | 核对重点 |
+| --- | --- | --- | --- | --- |
+| [按类别汇总](official_primary/data.csv) | `Defect` | `Count` | 留空 | 6 行合计 480 次，第一类 `Missing button` 共 217 次 |
+| [逐条记录](alternate_layout/data.csv) | `Flaws` | 留空 | 留空 | 40 次，`Peel` 15 次，`Scratch` 13 次 |
+| [含缺失值和低频类别](edge_case/data.csv) | `Defect` | `Count` | 90 | 有效总数 490，前五类合计 462，余下 28 次归入 `Other` |
 
-| 角色 | 目录 | 文件 | 布局 | 用途 |
-|---|---|---|---|---|
-| 官方主参考 | `official_primary/` | `data.csv` | 汇总：`Defect` + `Count` | 服装缺陷计数表 |
-| 备选布局 | `alternate_layout/` | `data.csv` | 原始类别列：`Flaws` | 油漆缺陷逐条观测 |
-| 边缘案例 | `edge_case/` | `data.csv` | 汇总 + 缺失 `*` + 稀有类别 | 测缺失跳过与 `Other=90` |
+## 第一张表怎样读
 
-原始 `.MWX` 保留在 `raw/`。
+按次数从多到少排列，前三类分别为缺扣 217 次、缝制错误 112 次和线头松散 67 次，累计 396 次，占 **82.5%**。这给出了按发生频次排序的改善方向。如果关注损失金额，要另看 `Cost` 和 `Count*Cost`，不能把金额列当作本例的缺陷计数。
 
-## 快速操作
+## 数据来源与核对
 
-先读：
+[来源与文件摘要](sources.md) · [手算参考](expected/primary.json) · [记录对照结果](verification_report.md)
 
-1. [`sources.md`](sources.md) — 来源与 SHA-256  
-2. [`datalab_steps.md`](datalab_steps.md) — DataLab 统一操作  
-3. 各子目录的 `minitab_steps.md`  
-4. [`verification_report.md`](verification_report.md) — 把两边结果填进表
-
-手算核对可用 [`expected/`](expected/) 中的占位 JSON（不是 Minitab 实测，仅便于对照）。
+上表数值来自样例和手算参考。与其他软件对照时，记录版本、同频排序和合并规则，保留双方的原始输出。

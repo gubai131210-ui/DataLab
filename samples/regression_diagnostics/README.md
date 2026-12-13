@@ -1,20 +1,12 @@
 # 回归残差诊断样例
 
-文件：`regression_diagnostics.csv`
-
-用于验证本批新增的回归诊断输出：Durbin–Watson、删除学生化残差、Cook's D、DFITS、
-残差与拟合值/顺序/预测变量图。
+[样例索引](../README.md) · [回归样例数据](regression_diagnostics.csv)
 
 ## 导入与操作
 
-1. 打开 DataLab。
-2. **文件 → 打开 / 导入**，选择：
-   `samples/regression_diagnostics/regression_diagnostics.csv`
-3. 菜单：**统计 → 线性回归**
-4. 弹窗设置：
-   - 变量列按顺序选择：`Response`、`Temperature`、`Pressure`
-   - 第一列是响应，其后是预测变量
-   - 置信水平默认 `0.95`
+1. 用 **数据 → 导入数据** 打开 [regression_diagnostics.csv](regression_diagnostics.csv)，保留 26 行记录的原始顺序。
+2. 打开 **统计 → 回归 → 线性回归**。按顺序选择 `Response`、`Temperature`、`Pressure`。第一列作为响应变量，后两列作为预测变量。
+3. “置信水平 (%)”填 `95`。在结果页先读系数与拟合摘要，再按原表行核对残差和影响统计量。
 
 ## 输出重点
 

@@ -1,8 +1,12 @@
 # Xbar-R / Xbar-S 与正态性对照样例
 
-## `fixed_subgroups.csv`
+[样例索引](../../README.md) · [控制限与组长](../../../docs/statistical-methodology.md#xbar-s)
 
-列 `Measurement` 是测量值，按每 5 行一个子组。
+通过 **数据 → 导入数据** 打开下列 CSV。控制图入口为 **控制图 → 计量图 → Xbar-R 控制图** 或 **Xbar-S 控制图**。
+
+## [固定子组大小](fixed_subgroups.csv)
+
+`Measurement` 是测量值。原始 20 行每 5 行一个子组，共 4 组。
 
 ### Minitab
 
@@ -18,18 +22,17 @@
 - 子组大小填 `5`
 - 不选择子组标识列
 
-## `labelled_subgroups.csv`
+## [按子组标签分组](labelled_subgroups.csv)
 
-列 `Subgroup` 是子组标识，`Measurement` 是测量值。标签首次出现顺序
-决定子组顺序。
+列 `Subgroup` 是子组标识，`Measurement` 是测量值。按标签首次出现的顺序分组，A、B、C 各 4 条。对比含缺失值的 [CableWires.csv](../../capability/CableWires.csv) 时，测量列需改选 `Diameter`，按各组的有效观测数检查控制限。
 
 - Minitab：选择“所有观测值在一列”，测量列为 `Measurement`，子组大小选择
   `Subgroup` 列。
 - DataLab：测量值列选择 `Measurement`，子组列选择 `Subgroup`。
 
-## `normality_measurements.csv`
+## [正态性检验](normality_measurements.csv)
 
-用于描述统计和正态性检验。
+打开 **统计 → 基础统计 → 正态性检验**，变量选 `Measurement`。
 
 - Minitab：`Stat > Basic Statistics > Display Descriptive Statistics`，
   或 `Stat > Basic Statistics > Normality Test`。

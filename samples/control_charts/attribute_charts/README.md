@@ -1,7 +1,8 @@
 # 计数型控制图对照样例
 
-这三组数据用于 DataLab 与 Minitab 的手工对照。它们不是随机生成的“通过证明”，
-而是用于核对中心线、控制限、绘制值和 Test 1 标记的固定输入。
+[样例索引](../../README.md) · [P 和 NP 数据](p_np_defectives.csv) · [C 数据](c_defects.csv) · [U 数据](u_defects.csv)
+
+用 **数据 → 导入数据** 打开 CSV，从 **控制图 → 计数图** 选择方法。若一件上有三处缺陷，按不合格件统计时计 1 件，按缺陷次数统计时计 3 次。前者用 P 或 NP，后者用 C 或 U。
 
 ## P / NP 图：`p_np_defectives.csv`
 

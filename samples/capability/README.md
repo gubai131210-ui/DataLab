@@ -1,14 +1,31 @@
-# Phase 0 / Phase 3 能力样例
+# 过程能力 · 先确认样本、分组和规格
 
-| 文件 | 用途 |
-|------|------|
-| [`PinLength.csv`](PinLength.csv) | Minitab 转换样本（100 行）；LSL=13，USL=25 |
-| [`PinLength_unicode.csv`](PinLength_unicode.csv) | 同数据；变量列 **`长度μm`**（S7 Unicode / mojibake 肉眼验收） |
-| [`johnson_gated_s6.csv`](johnson_gated_s6.csv) | Phase 6 Johnson 门禁；S6 audit 路径 B（40 行） |
-| [`johnson_gated_manual_s6.md`](johnson_gated_manual_s6.md) | S6 Johnson audit 人工验收步骤（路径 B 门禁 / **路径 D 规格越界**） |
-| [`box_cox_spec_gate_s6.csv`](box_cox_spec_gate_s6.csv) | Phase 6 Box-Cox 规格限门禁；S6 路径 C（5 行） |
-| [`box_cox_spec_gate_manual_s6.md`](box_cox_spec_gate_manual_s6.md) | S6 Box-Cox 无效/倒置规格限人工验收 |
-| [`pinlength_manual_s7.md`](pinlength_manual_s7.md) | Phase 3 **S7** 人工验收步骤 |
-| `phase0_report_capability_pin` | `ReportExportPhase2Test::sample_table()` 元数据 ID |
+[样例索引](../README.md) · [统计方法](../../docs/statistical-methodology.md#正态过程能力) · [柏拉图](pareto/README.md)
 
-自动化预筛：`pdf_pinlength_capability_unicode_columns_localize_without_cross_language_leak`（unicode 列名 + zh/en PDF；**不替代** UI 导入）。
+## 用活塞环直径核对总体表现
+
+从 **数据 → 导入数据** 载入 [PistonRingDiameter.csv](PistonRingDiameter.csv)。125 行按原始顺序每 5 行一组。先看 [Xbar-R 控制图与正态性](../control_charts/variables_subgroups/README.md)，再打开 **质量工具 → 过程能力 → 正态过程能力**。
+
+| 变量 | 子组大小 | LSL | Target | USL | 变换 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `Diameter` | 5 | 73.95 | 74.00 | 74.05 | 正态 |
+
+![活塞环直径分布及总体能力参考值](../../docs/images/piston-ring.svg)
+
+按[仓库公式参考文件](../../tests/fixtures/minitab/expected/capability_ref_golden.tsv)，均值为 74.001176，总体样本标准差约为 0.01019888。用未舍入数值计算，再按需要显示小数位。
+
+| 核对项 | 使用的波动估计 | 本例读法 |
+| --- | --- | --- |
+| Pp、Ppk | 全部有效观测的样本标准差 | Pp 约 1.6342，Ppk 约 1.5957。均值略高于规格中心，上限一侧余量较小。 |
+| Cp、Cpk | 组内标准差 | 先看结果页里的 `Within σ 来源`。多件子组默认用经 c4 修正的合并标准差。参考文件使用平均极差法 `R̄/d₂`，两者的 Cp、Cpk 不能直接互作验收值。 |
+
+不要把控制限填进规格栏。控制限根据过程波动估计，规格来自产品要求。能力指数的解释还要考虑稳定性、分布假设和测量系统。
+
+## 其他规格与边界案例
+
+| 数据 | 用法 |
+| --- | --- |
+| [PinLength.csv](PinLength.csv) · [中文列名版](PinLength_unicode.csv) | 100 行。测量值选 `Length` 或 `长度μm`，LSL 为 13、USL 为 25。`Machine` 是机台标识，合并分析前先检查机台差异。[报告复核步骤](pinlength_manual_s7.md) |
+| [CableWires.csv](CableWires.csv) | `Diameter` 是测量值，`Subgroup` 是分组标识，可用于 Xbar-R/S 的子组列。 |
+| [Box-Cox 样例](box_cox_spec_gate_s6.csv) | [检查规格限倒置和变换定义域](box_cox_spec_gate_manual_s6.md) |
+| [Johnson 样例](johnson_gated_s6.csv) | [检查变换适用条件和规格越界提示](johnson_gated_manual_s6.md) |

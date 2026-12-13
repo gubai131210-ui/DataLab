@@ -1,10 +1,8 @@
 # 时间序列平滑样例
 
-通用导入步骤：
+[样例索引](../README.md) · [单指数数据](sales_single.csv) · [双指数数据](sales_double.csv)
 
-1. **文件 → 打开 / 导入** 本目录 CSV。
-2. 菜单：**统计 → 时间序列平滑**
-3. 时间序列列选择数值列（`Sales` 或 `Demand`）。`Period` 仅作序号参考。
+从 **数据 → 导入数据** 打开 CSV，保持 `Period` 递增。打开 **统计 → 时间序列 → 时间序列平滑**，只选择 `Sales` 或 `Demand`。`Period` 用于确认先后顺序。
 
 ## sales_single.csv（单指数）
 
@@ -15,7 +13,7 @@
 | 参数 | 建议值 |
 |---|---|
 | 时间序列 | `Sales` |
-| 方法 | `single` |
+| 方法 | 单指数 |
 | Alpha | `0.3` |
 | Gamma | 可忽略 |
 | 预测期数 | `3` |
@@ -33,7 +31,7 @@ Minitab 对照：`Stat > Time Series > Single Exponential Smoothing`
 | 参数 | 建议值 |
 |---|---|
 | 时间序列 | `Demand` |
-| 方法 | `double` |
+| 方法 | 双指数 |
 | Alpha | `0.3` |
 | Gamma | `0.2` |
 | 预测期数 | `4` |
@@ -44,11 +42,7 @@ Minitab 对照：`Stat > Time Series > Double Exponential Smoothing`
 
 ## ARIMA
 
-ARIMA 基础预测样例在子目录：
-
-- `samples/time_series/arima/arima_trend.csv`
-- 使用说明：`samples/time_series/arima/README.md`
-- 菜单：**统计 → ARIMA 基础预测**
+在 **统计 → 时间序列 → ARIMA 基础预测** 中使用[趋势数据](arima/arima_trend.csv)，按[选模与预测步骤](arima/README.md)比较不同准则下的候选模型。
 
 ## 说明
 

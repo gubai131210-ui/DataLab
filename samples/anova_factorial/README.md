@@ -1,7 +1,6 @@
 # 双因素 ANOVA 样例
 
-文件：`factorial_2x2.csv`  
-完整路径：`d:\QT_CppPrograms\DataLab\samples\anova_factorial\factorial_2x2.csv`
+[样例索引](../README.md) · [12 行交叉设计](factorial_2x2.csv) · [两水平 DOE 案例](../doe_response/README.md)
 
 ## 列说明
 
@@ -15,16 +14,9 @@
 
 ## 导入与操作
 
-1. 打开 DataLab。
-2. **文件 → 打开 / 导入**，选择本目录 `factorial_2x2.csv`。
-3. 确认工作表出现三列：`Response`、`FactorA`、`FactorB`。
-4. 菜单：**统计 → 双因素 ANOVA**
-5. 弹窗设置：
-   - 响应变量：`Response`
-   - 因子 A：`FactorA`
-   - 因子 B：`FactorB`
-   - 因子编码：输入 `reference`（也可用 `effect`）
-6. 确定后查看输出页。
+1. 用 **数据 → 导入数据** 打开 [factorial_2x2.csv](factorial_2x2.csv)。
+2. 打开 **统计 → ANOVA → 双因素 ANOVA**。响应变量选 `Response`，因子 A 选 `FactorA`，因子 B 选 `FactorB`。因子编码先选“参照”。
+3. 先核对每个组合都有 3 条记录。手算均值为 A1/B1 组 10.0、A1/B2 组 12.1、A2/B1 组 11.0、A2/B2 组 13.1。
 
 ## 输出对照
 

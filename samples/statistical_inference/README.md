@@ -1,13 +1,18 @@
 # 统计推断对照样例
 
-## correlation.csv
+[样例索引](../README.md) · [第一次使用](../本批使用说明.md)
 
-DataLab 菜单：**统计 → 相关分析**。选择 `X`、`Y`、`Monotonic`。
-方法可输入 `pearson` 或 `spearman`，默认置信水平为 95%。
+从 **数据 → 导入数据** 打开下列 CSV，按实际问题选择方法。
+
+## [相关分析](correlation.csv)
+
+打开 **统计 → 基础统计 → 相关分析**。选择 `X`、`Y`、`Monotonic`，分别选择 Pearson 和 Spearman 比较结果，置信水平填 95。
 
 Minitab 对照路径：`Stat > Basic Statistics > Correlation`。
 
-## t_tests.csv
+## [t 检验](t_tests.csv)
+
+打开 **统计 → 基础统计**，根据样本数选择检验。
 
 - **单样本 t**：选择 `Measurement`，假设均值输入 `10`。
 - **双样本 t**：选择 `SampleA` 和 `SampleB`，默认使用 Welch 方法。
@@ -17,9 +22,9 @@ Minitab 对照路径：
 - `Stat > Basic Statistics > 1-Sample t`
 - `Stat > Basic Statistics > 2-Sample t`
 
-## anova.csv
+## [单因素 ANOVA](anova.csv)
 
-DataLab 菜单：**统计 → 单因素 ANOVA**，响应变量选择 `Response`，因子/分组列
+打开 **统计 → ANOVA → 单因素 ANOVA**，响应变量选择 `Response`，因子/分组列
 选择 `Group`。
 
 Minitab 对照路径：`Stat > ANOVA > One-Way`。
@@ -27,7 +32,7 @@ Minitab 对照路径：`Stat > ANOVA > One-Way`。
 重点对照 Mean、StDev、SE、DF、P-Value、置信区间以及 ANOVA 表中的
 SS、MS、F、P-Value。
 
-## welch_machines.csv
+## [三台机的均值比较](welch_machines.csv)
 
 这份模拟数据包含三台机的 18 条读数。机台 B 的波动较大，各机台样本量也不同。
 
@@ -39,7 +44,7 @@ SS、MS、F、P-Value。
 - A 与 B、B 与 C 均未检出显著差异。不能据此认定三台机均值相同。
 - 如只需总体判断，可选 **不等方差 · Welch 总体检验**，不计算两两比较。
 
-## classification_batches.csv
+## [按批次比较分类模型](classification_batches.csv)
 
 100 行模拟测量，分成 10 批。类别为 OK、Thin（偏薄）和 HighR（高电阻）。
 
@@ -50,37 +55,9 @@ SS、MS、F、P-Value。
 
 详见[验证记录](../../docs/research/classification-validation-2026-12-12.md)。
 
-## regression.csv
+## [线性回归](regression.csv)
 
-DataLab 菜单：**统计 → 线性回归**。第一列 `Response` 为响应变量，
+打开 **统计 → 回归 → 线性回归**。第一列 `Response` 为响应变量，
 `Temperature` 和 `Pressure` 为预测变量。
 
-配对 t 检验从同一行的两列构造差值；列联表卡方需要两列分类变量。
-两比例检验使用四个汇总计数列，每列选择一行有效的非负整数计数。
-
-## 回归残差诊断（推荐）
-
-更适合检查本批诊断增强的样例：
-
-- `samples/regression_diagnostics/regression_diagnostics.csv`
-- 说明：`samples/regression_diagnostics/README.md`
-
-重点查看 Durbin-Watson、删除学生化残差、Cook's D、DFITS 和三张残差图。
-
-## 双因素 ANOVA
-
-见：
-
-- `samples/anova_factorial/factorial_2x2.csv`
-- `samples/anova_factorial/README.md`
-
-## 其他批次样例
-
-- `samples/nonparametric/`
-- `samples/control_charts/time_weighted/`
-- `samples/measurement_system/`
-- `samples/time_series/`
-- `samples/time_series/arima/`
-
-总索引：`samples/README.md`  
-本批逐步说明：`samples/本批使用说明.md`
+要检查异常点和影响观测，请使用[回归诊断样例](../regression_diagnostics/README.md)。比较两个分类因子及其交互作用时，可转到[双因素 ANOVA](../anova_factorial/README.md)。

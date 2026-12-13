@@ -1,10 +1,8 @@
 # 非参数检验样例
 
-通用导入步骤：
+[样例索引](../README.md) · [两组独立数据](mann_whitney.csv) · [前后配对](wilcoxon_paired.csv) · [三组比较](kruskal_wallis.csv)
 
-1. 打开 DataLab。
-2. **文件 → 打开 / 导入**，选择本目录下的 CSV。
-3. 确认工作表列名与下表一致后，从菜单启动对应分析。
+从 **数据 → 导入数据** 打开相应 CSV。先确认各组观测是独立的，还是来自同一零件的前后两次测量。
 
 ## mann_whitney.csv
 
@@ -13,12 +11,12 @@
 | `SampleA` | 第一组独立样本 |
 | `SampleB` | 第二组独立样本 |
 
-DataLab 菜单：**统计 → Mann-Whitney 检验**
+打开 **统计 → 假设检验 → Mann-Whitney 检验**。
 
 弹窗设置：
 
 - 两列独立样本：选择 `SampleA`、`SampleB`
-- 备择方向：留空或输入 `two_sided`（也可用 `less` / `greater`）
+- 备择假设选择“双侧”。
 
 说明：
 
@@ -34,12 +32,12 @@ Minitab 对照：`Stat > Nonparametrics > Mann-Whitney`
 | `Before` | 配对前 |
 | `After` | 配对后 |
 
-DataLab 菜单：**统计 → Wilcoxon 符号秩检验**
+打开 **统计 → 假设检验 → Wilcoxon 符号秩检验**。
 
 弹窗设置：
 
 - 两列配对样本：选择 `Before`、`After`
-- 备择方向：`two_sided`
+- 备择假设选择“双侧”。
 
 说明：差值为 0 的配对会被剔除后再做符号秩检验。
 
@@ -52,7 +50,7 @@ Minitab 对照：`Stat > Nonparametrics > 1-Sample Wilcoxon`（对差值）或�
 | `Response` | 测量值 |
 | `Group` | 分组标签（A/B/C） |
 
-DataLab 菜单：**统计 → Kruskal-Wallis 检验**
+打开 **统计 → 假设检验 → Kruskal-Wallis 检验**。
 
 弹窗设置：
 

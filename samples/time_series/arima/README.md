@@ -1,47 +1,15 @@
-# ARIMA 基础预测样例
+# ARIMA 基础预测 · 用 16 期记录预测后 4 期
 
-文件：`arima_trend.csv`  
-完整路径：`d:\QT_CppPrograms\DataLab\samples\time_series\arima\arima_trend.csv`
+[样例索引](../../README.md) · [指数平滑](../README.md) · [候选模型与选模准则](../../../docs/statistical-methodology.md#arima-基础预测)
 
-## 列说明
+1. 用 **数据 → 导入数据** 打开 [arima_trend.csv](arima_trend.csv)。检查 `Period` 与 `Value` 逐行对应，时间顺序严格递增，间隔一致。
+2. 选择 **统计 → 时间序列 → ARIMA 基础预测**。时间列选 `Period`，时间序列值选 `Value`，选模准则选 `AICc`，预测期数填 4。
+3. 查看候选模型比较，找到可用候选中 AICc 较小的模型。再看预测值及上下界，并在图上区分已观测的 16 期和接下来的 4 期。
 
-| 列名 | 角色 | 说明 |
-|---|---|---|
-| `Period` | 时间列 | 严格递增整数序号 |
-| `Value` | 时间序列值 | 带缓慢上升趋势的数值 |
+## 怎样比较结果
 
-## 导入与操作
+- AIC、AICc 和 BIC 对模型复杂度的惩罚不同。只换准则重新分析时，记录选中的阶数和预测差异。
+- 程序在限定的阶数组合中搜索，候选数随数据和可拟合性变化。默认考虑零阶和一阶差分，跳过同时含 AR 与 MA 项的组合。
+- 时间重复或倒序时先核实原始记录。程序不会自动补齐缺期。预测结果仍需用后续实际数据核对。
 
-1. 打开 DataLab。
-2. **文件 → 打开 / 导入**，选择本目录 `arima_trend.csv`。
-3. 确认工作表出现 `Period`、`Value`。
-4. 菜单：**统计 → ARIMA 基础预测**
-5. 弹窗设置：
-   - 时间列（可选）：`Period`
-   - 时间序列值：`Value`
-   - 选模准则：`aicc`（也可用 `aic` / `bic`）
-   - 预测期数：`4`
-6. 确定后查看输出页。
-
-## 输出对照
-
-| 区块 | 看什么 |
-|---|---|
-| 候选模型比较 | ARIMA(0,1,0)、AR(1)、MA(1) 的 SSE、AIC、AICc、BIC |
-| 模型摘要与预测 | 最优模型、截距/系数、Forecast、Lower、Upper |
-| 图形 | 拟合值与预测值散点/序列图 |
-
-首版固定比较三种候选模型，再按准则选择最优模型做递推预测。
-
-## 数据契约
-
-- 若指定时间列，必须与数值列有效行一致，且时间严格递增、无重复。
-- 当前版本不自动补齐缺失时间点。
-- 值列必须全部为有限数值。
-- 预测期数至少为 1。
-- 样本量过小会返回诊断，不虚构预测。
-
-## Minitab 对照
-
-- `Stat > Time Series > ARIMA`
-- 或 `Stat > Time Series > Forecast with Best ARIMA Model`
+Minitab 对照入口为 `Stat > Time Series > ARIMA` 或 `Forecast with Best ARIMA Model`。比较前统一候选范围、估计方法和预测期数。
