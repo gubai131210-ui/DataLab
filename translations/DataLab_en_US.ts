@@ -3509,7 +3509,7 @@
     </message>
     <message id="interp.warranty_formula_reference">
         <source>claims/1000 = 1000*(1-R(T_w))；证据类型 formula_reference，非 vendor_oracle。</source>
-        <translation>claims/1000 = 1000*(1-R(T_w)); evidence type formula_reference, not vendor_oracle.</translation>
+        <translation>Expected claims per thousand = 1000 × (1 − R(T_w)). Evidence type is formula_reference. No vendor_oracle comparison has been made.</translation>
     </message>
     <message id="interp.warranty_prediction_label">
         <source>当前摘要标记为 prediction，不得与观察失效计数混读为同一口径。</source>
@@ -3872,8 +3872,8 @@
         <translation>Johnson capability is research/preview only: fit and transform-scale indices may be shown, but process pass/fail judgment is blocked (gate: missing golden / tail / human review).</translation>
     </message>
     <message id="interp.cap_pass_fail_blocked_stability">
-        <source>正态能力未满足稳定性/正态性验收前置：禁止过程合格判定（pass_fail_judgment_allowed=false）。</source>
-        <translation>Normal capability has not met the stability/normality acceptance prerequisite: process pass/fail judgment is blocked (pass_fail_judgment_allowed=false).</translation>
+        <source>正态能力分析尚未通过稳定性或正态性验收，禁止据此判定过程合格。</source>
+        <translation>Normal capability has not met the stability/normality acceptance prerequisite: process pass/fail judgment is blocked.</translation>
     </message>
     <message id="interp.johnson_spec_outside_support">
         <source>规格限落在 Johnson 变换定义域外，无法计算 Pp/Ppk。</source>
@@ -11114,6 +11114,34 @@
     <message id="diag.parallel_shape_mismatch">
         <source>平行坐标图列名与数据维度不一致。</source>
         <translation>Parallel coordinates require one label per column and equal column lengths.</translation>
+    </message>
+    <message id="rule.weibull.converged">
+        <source>Weibull 参数估计已收敛。</source>
+        <translation>Weibull parameter estimation converged.</translation>
+    </message>
+    <message id="rule.weibull.unconverged">
+        <source>Weibull 参数未收敛。</source>
+        <translation>Weibull parameter estimation did not converge.</translation>
+    </message>
+    <message id="rule.weibull.boundary">
+        <source>Weibull 形状参数落到数值边界，估计可能不稳定。</source>
+        <translation>The Weibull shape estimate reached a numerical bound and may be unstable.</translation>
+    </message>
+    <message id="rule.lognormal.converged">
+        <source>对数正态参数估计已收敛。</source>
+        <translation>Lognormal parameter estimation converged.</translation>
+    </message>
+    <message id="rule.lognormal.unconverged">
+        <source>对数正态参数未收敛。</source>
+        <translation>Lognormal parameter estimation did not converge.</translation>
+    </message>
+    <message id="rule.weibull.report">
+        <source>报告形状、尺度、删失似然和置信区间；不要把分位寿命当成单件保证寿命。</source>
+        <translation>Report the shape, scale, censored likelihood and confidence intervals. Lifetime percentiles do not guarantee individual lifetimes.</translation>
+    </message>
+    <message id="rule.lognormal.report">
+        <source>报告位置、尺度、删失似然和分位寿命；不要把分位寿命当成单件保证寿命。</source>
+        <translation>Report the location, scale, censored likelihood and lifetime percentiles. These percentiles do not guarantee individual lifetimes.</translation>
     </message>
 </context>
 <context>

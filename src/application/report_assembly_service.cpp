@@ -19,6 +19,29 @@ std::string optional_double_text(const std::optional<double>& value)
     return buffer;
 }
 
+// Faceted graphs carry a level, technical counts, and sometimes a
+// statistical caveat. Preserve the level and caveat in the customer copy.
+std::string customer_facet_caption(const std::string& caption)
+{
+    const std::string prefix = "facet = ";
+    const std::string analysis = "    分析 N(水平) = ";
+    const std::string display = "    显示 N = ";
+    const auto count_at = caption.rfind(analysis);
+    if (caption.compare(0, prefix.size(), prefix) != 0
+        || count_at == std::string::npos || count_at < prefix.size()) {
+        return caption;
+    }
+    std::string result = caption.substr(prefix.size(), count_at - prefix.size());
+    auto rest = caption.find_first_not_of("0123456789", count_at + analysis.size());
+    if (rest != std::string::npos && caption.compare(rest, display.size(), display) == 0) {
+        rest = caption.find_first_not_of("0123456789", rest + display.size());
+    }
+    if (rest != std::string::npos) {
+        result += caption.substr(rest);
+    }
+    return result;
+}
+
 void append_rule_list(
     std::vector<domain::RuleEvidence>& target, const std::vector<domain::RuleEvidence>& source)
 {
@@ -1051,6 +1074,9 @@ domain::ReportPageView apply_report_profile(
         const std::size_t plot_limit = std::min(page.plots.size(), profile.max_plots);
         for (std::size_t index = 0; index < plot_limit; ++index) {
             domain::PlotSpec plot = page.plots[index];
+            if (!view.show_parameter_summary && page.configuration.graph.facet_column.has_value()) {
+                plot.subtitle = customer_facet_caption(plot.subtitle);
+            }
             // Presentation-only visibility caption; does not recompute series.
             if (!page.configuration.excluded_rows.empty()
                 || !page.configuration.hidden_rows.empty()) {
@@ -1060,7 +1086,7 @@ domain::ReportPageView apply_report_profile(
                     + " (display omits both; analysis omits excluded only)";
                 if (plot.subtitle.empty()) {
                     plot.subtitle = visibility;
-                } else if (plot.subtitle.find("excluded=") == std::string::npos) {
+                } else if (plot.subtitle.find(visibility) == std::string::npos) {
                     plot.subtitle += "    " + visibility;
                 }
             }

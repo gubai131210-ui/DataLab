@@ -299,6 +299,29 @@ private slots:
         QVERIFY(!audit.provenance.input_snapshot_hash.empty());
     }
 
+    void customer_facet_captions_keep_context_and_caveats_without_technical_parameters()
+    {
+        auto page = sample_page();
+        page.configuration.graph.facet_column = 0;
+        page.configuration.hidden_rows = {2};
+        datalab::domain::PlotSpec plot;
+        plot.title = "正态概率图 · excluded=A";
+        plot.subtitle = "facet = excluded=A    分析 N(水平) = 12    显示 N = 11    直线性不能单独作为正态性证明";
+        page.plots = {plot};
+        const auto customer = build_report_document(
+            sample_table(), {page}, make_report_profile(ReportTemplateKind::customer));
+        const auto engineer = build_report_document(
+            sample_table(), {page}, make_report_profile(ReportTemplateKind::engineer));
+        const auto& caption = customer.pages.at(0).visible_plots.at(0).subtitle;
+        QVERIFY(caption.find("excluded=A    直线性不能单独作为正态性证明") == 0);
+        QVERIFY(caption.find("hidden=1") != std::string::npos);
+        QVERIFY(caption.find("facet =") == std::string::npos);
+        QVERIFY(caption.find("分析 N") == std::string::npos);
+        QVERIFY(caption.find("显示 N") == std::string::npos);
+        QCOMPARE(customer.pages.at(0).source_page.plots.at(0).subtitle, plot.subtitle);
+        QVERIFY(engineer.pages.at(0).visible_plots.at(0).subtitle.find(plot.subtitle) == 0);
+    }
+
     void chart_embed_limits_and_plot_evidence_respect_visibility()
     {
         OutputPage page = sample_page();

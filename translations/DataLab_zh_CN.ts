@@ -3872,8 +3872,8 @@
         <translation>Johnson 能力为研究/预览结果：可显示拟合与变换尺度指数，但不得输出过程合格判定（门禁：缺 golden/尾部/人工解释验收）。</translation>
     </message>
     <message id="interp.cap_pass_fail_blocked_stability">
-        <source>正态能力未满足稳定性/正态性验收前置：禁止过程合格判定（pass_fail_judgment_allowed=false）。</source>
-        <translation>正态能力未满足稳定性/正态性验收前置：禁止过程合格判定（pass_fail_judgment_allowed=false）。</translation>
+        <source>正态能力分析尚未通过稳定性或正态性验收，禁止据此判定过程合格。</source>
+        <translation>正态能力分析尚未通过稳定性或正态性验收，禁止据此判定过程合格。</translation>
     </message>
     <message id="interp.johnson_spec_outside_support">
         <source>规格限落在 Johnson 变换定义域外，无法计算 Pp/Ppk。</source>
@@ -11114,6 +11114,34 @@
     <message id="diag.parallel_shape_mismatch">
         <source>平行坐标图列名与数据维度不一致。</source>
         <translation>平行坐标图列名与数据维度不一致。</translation>
+    </message>
+    <message id="rule.weibull.converged">
+        <source>Weibull 参数估计已收敛。</source>
+        <translation>Weibull 参数估计已收敛。</translation>
+    </message>
+    <message id="rule.weibull.unconverged">
+        <source>Weibull 参数未收敛。</source>
+        <translation>Weibull 参数未收敛。</translation>
+    </message>
+    <message id="rule.weibull.boundary">
+        <source>Weibull 形状参数落到数值边界，估计可能不稳定。</source>
+        <translation>Weibull 形状参数落到数值边界，估计可能不稳定。</translation>
+    </message>
+    <message id="rule.lognormal.converged">
+        <source>对数正态参数估计已收敛。</source>
+        <translation>对数正态参数估计已收敛。</translation>
+    </message>
+    <message id="rule.lognormal.unconverged">
+        <source>对数正态参数未收敛。</source>
+        <translation>对数正态参数未收敛。</translation>
+    </message>
+    <message id="rule.weibull.report">
+        <source>报告形状、尺度、删失似然和置信区间；不要把分位寿命当成单件保证寿命。</source>
+        <translation>报告形状、尺度、删失似然和置信区间；不要把分位寿命当成单件保证寿命。</translation>
+    </message>
+    <message id="rule.lognormal.report">
+        <source>报告位置、尺度、删失似然和分位寿命；不要把分位寿命当成单件保证寿命。</source>
+        <translation>报告位置、尺度、删失似然和分位寿命；不要把分位寿命当成单件保证寿命。</translation>
     </message>
 </context>
 <context>

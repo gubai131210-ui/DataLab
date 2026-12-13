@@ -102,6 +102,11 @@ std::string localize_known_plain_message(
          "diag.invalid_exposure_value_reliability"},
         {"同时提供了暴露量列与标量暴露量；摘要使用列求和，标量被忽略。",
          "diag.warranty_exposure_column_overrides_scalar"},
+        {"Weibull 参数估计已收敛。", "rule.weibull.converged"},
+        {"Weibull 参数未收敛。", "rule.weibull.unconverged"},
+        {"Weibull 形状参数落到数值边界，估计可能不稳定。", "rule.weibull.boundary"},
+        {"对数正态参数估计已收敛。", "rule.lognormal.converged"},
+        {"对数正态参数未收敛。", "rule.lognormal.unconverged"},
         {"样本量不足。", "diag.insufficient_sample"},
         {"存在大量删失。", "diag.heavy_censoring"},
         {"未计算拟合优度。请检查有效类别及期望比例，修正后重新分析。", "interp.gof_invalid"},
@@ -2029,6 +2034,8 @@ std::string localize_spc_rule_action(
     std::vector<domain::MissingTranslation>* missing_out)
 {
     static const std::pair<const char*, const char*> action_ids[] = {
+        {"报告形状、尺度、删失似然和置信区间；不要把分位寿命当成单件保证寿命。", "rule.weibull.report"},
+        {"报告位置、尺度、删失似然和分位寿命；不要把分位寿命当成单件保证寿命。", "rule.lognormal.report"},
         {"复核测量、批次、设备或取样条件，并关联原始观测行。",
          "spc.rule.beyond_control_limit.action"},
         {"调查均值偏移、分层或阶段变化，检查窗口首尾相关行。",
@@ -10285,12 +10292,14 @@ void localize_visible_diagnostics(
 {
     const bool english = language == "en" || language == "en-US" || language == "en_US"
         || language.rfind("en-", 0) == 0;
-    if (!english) {
-        (void)missing_out;
-        return;
-    }
     for (domain::DiagnosticMessage& diagnostic : diagnostics) {
-        if (diagnostic.code == "invalid_test_proportion") {
+        // Keep the machine-readable flag on the original evidence only.
+        if (diagnostic.code == "capability_pass_fail_blocked_by_stability_prerequisite") {
+            diagnostic.message = domain::resolve_report_text(
+                "interp.cap_pass_fail_blocked_stability", language, missing_out).text;
+        } else if (!english) {
+            continue;
+        } else if (diagnostic.code == "invalid_test_proportion") {
             diagnostic.message = domain::resolve_report_text(
                 "diag.gof_invalid_proportion", language, missing_out).text;
         } else if (diagnostic.code == "proportion_count_mismatch") {
@@ -10417,11 +10426,6 @@ void localize_visible_diagnostics(
                                          .text;
                 diagnostic.message = replace_token(diagnostic.message, "%1", "?");
             }
-        } else if (diagnostic.code == "capability_pass_fail_blocked_by_stability_prerequisite") {
-            diagnostic.message =
-                "Normal capability has not met the stability/normality acceptance "
-                "prerequisite: process pass/fail judgment is blocked "
-                "(pass_fail_judgment_allowed=false).";
         } else if (diagnostic.code == "capability_stability_screen_signals") {
             if (const auto count = parse_leading_count_after_prefix(
                     diagnostic.message, "I-MR Rule-1 初筛检出")) {
