@@ -234,7 +234,7 @@ const ReportTextEntry kReportTextCatalogPart14[] = {
  "Input is fully censored; a prediction summary can still be computed but must not be labeled as an observed failure rate."},
 {"interp.warranty_formula_reference",
  "claims/1000 = 1000*(1-R(T_w))；证据类型 formula_reference，非 vendor_oracle。",
- "Expected claims per thousand = 1000 × (1 − R(T_w)). Evidence type is formula_reference. No vendor_oracle comparison has been made."},
+ "Expected claims per thousand = 1000 × (1 − R(T_w)). Evidence type is formula_reference. The formula is not vendor_oracle evidence."},
 {"interp.warranty_prediction_label",
  "当前摘要标记为 prediction，不得与观察失效计数混读为同一口径。",
  "This summary is labeled prediction and must not be read as the same quantity as observed failure counts."},

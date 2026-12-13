@@ -3,6 +3,7 @@
 #include "domain/report_text_catalog.h"
 #include "infrastructure/report_layout_cursor.h"
 #include "infrastructure/report_painter.h"
+#include "infrastructure/pdf_text_file.h"
 #include "reporting/chart_adapter.h"
 #include "reporting/chart_renderer.h"
 
@@ -123,7 +124,14 @@ bool write_with_document(
         family.append(families.front());
     }
 
-    QPdfWriter writer(file_path);
+    PdfTextFile output(file_path);
+    if (!output.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        if (error_message) {
+            *error_message = output.errorString();
+        }
+        return false;
+    }
+    QPdfWriter writer(&output);
     writer.setResolution(72);
     writer.setPageSize(QPageSize(QPageSize::A4));
     writer.setPageOrientation(QPageLayout::Landscape);
@@ -151,6 +159,8 @@ bool write_with_document(
     const QFont heading_font(family, 13, QFont::Bold);
     const QFont title_font(family, 18, QFont::Bold);
 
+    output.note_text(QString::fromStdString(document.provenance.report_id));
+    output.note_text(QString::fromStdString(document.profile.profile_id));
     const auto draw_header = [&] {
         painter.setFont(QFont(family, 8));
         painter.setPen(QColor("#68737d"));
@@ -197,6 +207,7 @@ bool write_with_document(
         }
     };
     const auto draw_wrapped = [&](const QString& text, const QFont& font, double indent = 0.0) {
+        output.note_text(text);
         const double height = cursor.measure_text(text, font, &writer, indent);
         ensure_space(height);
         painter.setFont(font);
@@ -357,6 +368,7 @@ bool write_with_document(
                 double x = page_rect.left();
                 for (std::size_t column = 0; column < table_block.headers.size(); ++column) {
                     const QRectF cell(x, cursor.y(), column_widths[column], header_height);
+                    output.note_text(QString::fromStdString(table_block.headers[column]));
                     painter.fillRect(cell, QColor("#e8f0f7"));
                     painter.drawRect(cell);
                     painter.drawText(
@@ -385,6 +397,7 @@ bool write_with_document(
                         const QString text = column < row.size()
                             ? display_cell_text(row[column])
                             : QStringLiteral("—");
+                        output.note_text(text);
                         painter.drawText(
                             cell.adjusted(4, 4, -4, -4),
                             Qt::TextWordWrap | Qt::TextWrapAnywhere | Qt::AlignVCenter,
@@ -474,6 +487,22 @@ bool write_with_document(
             chart_model.language_tag = lang;
             // The interactive renderer has room for a single subtitle line.
             // In a PDF, reserve a separate, searchable caption with the plot.
+            for (const auto* text : {&chart_model.title, &chart_model.subtitle,
+                                     &chart_model.x_axis_title, &chart_model.y_axis_title,
+                                     &chart_model.center_label, &chart_model.center_style.label,
+                                     &chart_model.lower_style.label, &chart_model.upper_style.label}) {
+                output.note_text(*text);
+            }
+            for (const auto* labels : {&chart_model.categories, &chart_model.box_labels,
+                                       &chart_model.point_labels, &chart_model.point_groups,
+                                       &chart_model.matrix_labels}) {
+                for (const auto& text : *labels) {
+                    output.note_text(text);
+                }
+            }
+            for (const auto& series : chart_model.series) {
+                output.note_text(series.label);
+            }
             const QString caption = chart_model.subtitle;
             chart_model.subtitle.clear();
             const QFont caption_font(family, 9);
@@ -510,7 +539,7 @@ bool write_with_document(
     }
 
     draw_footer();
-    if (!painter.end() || page_error) {
+    if (!painter.end() || page_error || !output.flush() || output.error() != QFileDevice::NoError) {
         if (error_message) {
             *error_message = QStringLiteral("PDF 分页或写入未完成，请检查保存位置和可用空间。");
         }

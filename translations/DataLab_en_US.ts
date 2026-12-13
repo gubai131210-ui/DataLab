@@ -3509,7 +3509,7 @@
     </message>
     <message id="interp.warranty_formula_reference">
         <source>claims/1000 = 1000*(1-R(T_w))；证据类型 formula_reference，非 vendor_oracle。</source>
-        <translation>Expected claims per thousand = 1000 × (1 − R(T_w)). Evidence type is formula_reference. No vendor_oracle comparison has been made.</translation>
+        <translation>Expected claims per thousand = 1000 × (1 − R(T_w)). Evidence type is formula_reference. The formula is not vendor_oracle evidence.</translation>
     </message>
     <message id="interp.warranty_prediction_label">
         <source>当前摘要标记为 prediction，不得与观察失效计数混读为同一口径。</source>

@@ -11,6 +11,7 @@
 #include "domain/quality_types.h"
 #include "domain/report_types.h"
 #include "infrastructure/report_export_writer.h"
+#include "infrastructure/pdf_text_file.h"
 #include "infrastructure/report_painter.h"
 #include "infrastructure/report_serialization.h"
 
@@ -641,6 +642,33 @@ private slots:
         QCOMPARE(
             static_cast<int>(exported.manifest.pdfua_status),
             static_cast<int>(PdfComplianceStatus::unsupported));
+    }
+
+    void pdf_text_mapping_repairs_only_unambiguous_destination_codes()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        datalab::infrastructure::PdfTextFile file(dir.filePath(QStringLiteral("map.bin")));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.note_text(QStringLiteral("正态过程能力分析 中心复合设计 长度μm 口 \u2f1d"));
+        const QByteArray prefix = "/CIDInit /ProcSet findresource begin\n"
+            "/CMapName /Adobe-Identity-UCS def\n";
+        const QByteArray suffix = "endcmap\nend\nend\n";
+        const QByteArray original = prefix
+            + "3 beginbfrange\n<2f12> <2f12> <2f12>\n"
+              "<0100> <0104> [<2F3C> <2ed3> <00b5> <2f1d> <00b2> ]\n"
+              "<0020> <002f> <2f12>\nendbfrange\n" + suffix;
+        const QByteArray expected = prefix
+            + "3 beginbfrange\n<2f12> <2f12> <529b>\n"
+              "<0100> <0104> [<5fc3> <957f> <03bc> <2f1d> <00b2> ]\n"
+              "<0020> <002f> <2f12>\nendbfrange\n" + suffix;
+        QCOMPARE(file.write(original), original.size());
+        const QByteArray other = "<2f12> <2f12> <2f12>\n";
+        QCOMPARE(file.write(other), other.size());
+        file.close();
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), expected + other);
+        QCOMPARE(expected.size(), original.size());
     }
 
     void pdf_search_respects_numeric_and_geometry_boundaries()

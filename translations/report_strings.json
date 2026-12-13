@@ -4390,7 +4390,7 @@
     {
       "id": "interp.warranty_formula_reference",
       "zh_cn": "claims/1000 = 1000*(1-R(T_w))；证据类型 formula_reference，非 vendor_oracle。",
-      "en_us": "Expected claims per thousand = 1000 × (1 − R(T_w)). Evidence type is formula_reference. No vendor_oracle comparison has been made."
+      "en_us": "Expected claims per thousand = 1000 × (1 − R(T_w)). Evidence type is formula_reference. The formula is not vendor_oracle evidence."
     },
     {
       "id": "interp.warranty_prediction_label",

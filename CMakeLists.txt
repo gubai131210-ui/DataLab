@@ -486,6 +486,7 @@ add_library(datalab_infrastructure STATIC
     src/infrastructure/database/import_plan_serialization.h
     src/infrastructure/pdf_report_writer.cpp
     src/infrastructure/pdf_report_writer.h
+    src/infrastructure/pdf_text_file.h
     src/infrastructure/report_serialization.cpp
     src/infrastructure/report_serialization.h
     src/infrastructure/report_export_writer.cpp
