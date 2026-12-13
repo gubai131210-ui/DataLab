@@ -13,6 +13,17 @@ param(
 $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 
+$ReleaseStage = 'validate-cache'
+# Ninja captures the child process output. Expose only fixed stage names and
+# source lines to GitHub annotations, never paths or machine-specific data.
+trap {
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        $line = $_.InvocationInfo.ScriptLineNumber
+        Write-Host "::error file=tools/package_dist.ps1,line=${line}::Release packaging failed at $ReleaseStage (line $line)."
+    }
+    break
+}
+
 function Resolve-DeliveryPath([string]$Path) {
     if (![IO.Path]::IsPathRooted($Path)) { $Path = Join-Path $RepoRoot $Path }
     return [IO.Path]::GetFullPath($Path)
@@ -65,24 +76,42 @@ function New-PortableFolder([string]$Name, [string]$Destination, [string]$Readme
     foreach ($file in $runtime) {
         Copy-Item -LiteralPath (Join-Path $MingwBin $file) -Destination $Destination -Force
     }
-    $required = @('Qt6Core.dll','Qt6Gui.dll','Qt6Widgets.dll','Qt6Sql.dll',
-                  'platforms\qwindows.dll','sqldrivers\qsqlite.dll') + $runtime
+    $modules = @('Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'Qt6Sql.dll')
+    $plugins = @('platforms\qwindows.dll', 'sqldrivers\qsqlite.dll')
     if ($Name -eq 'DataLab.exe') {
         $help = New-Item -ItemType Directory -Path (Join-Path $Destination 'help')
         Copy-Item -LiteralPath $Catalog -Destination $help.FullName
-        $required += @('Qt6Svg.dll','Qt6Network.dll','tls\qschannelbackend.dll','help\learning_center.sqlite')
+        # Resource-based SVG icons need plugins even when the linker drops
+        # the otherwise unused direct QtSvg dependency.
+        $modules += @('Qt6Svg.dll', 'Qt6Network.dll')
+        $plugins += @('iconengines\qsvgicon.dll', 'imageformats\qsvg.dll', 'tls\qschannelbackend.dll')
         if ((Get-DeliveryHash (Join-Path $Destination 'help\learning_center.sqlite')) -ne $Receipt.CatalogHash) {
             throw 'The learning catalog changed since linking. Rebuild DataLab.'
         }
     }
-    foreach ($file in $required) {
+    # Only fill gaps from the kit checked against CMakeCache. Preserve any
+    # runtime patching already performed by windeployqt on deployed files.
+    foreach ($file in ($modules + $plugins)) {
         $target = Join-Path $Destination $file
-        if (!(Test-Path -LiteralPath $target -PathType Leaf) -and $file -like '*\*.dll') {
-            $folder = Split-Path -Parent $target
-            New-Item -ItemType Directory -Path $folder -Force | Out-Null
-            Copy-Item -LiteralPath (Join-Path $QtRoot "plugins\$file") -Destination $target
+        if (Test-Path -LiteralPath $target -PathType Leaf) { continue }
+        $base = if ($file -in $plugins) { 'plugins' } else { 'bin' }
+        $source = Join-Path (Join-Path $QtRoot $base) $file
+        if (!(Test-Path -LiteralPath $source -PathType Leaf)) {
+            if ($env:GITHUB_ACTIONS -eq 'true') {
+                Write-Host "::error::Required Qt runtime missing from kit: $file"
+            }
+            throw "Required Qt runtime missing from kit: $source"
         }
-        if (!(Test-Path -LiteralPath $target -PathType Leaf)) { throw "Missing $target" }
+        $folder = Split-Path -Parent $target
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        Copy-Item -LiteralPath $source -Destination $target
+    }
+    foreach ($file in ($modules + $plugins + $runtime)) {
+        $target = Join-Path $Destination $file
+        if (!(Test-Path -LiteralPath $target -PathType Leaf) -or
+            (Get-Item -LiteralPath $target).Length -eq 0) {
+            throw "Missing or empty runtime: $target"
+        }
     }
     $qt = (Get-Item -LiteralPath (Join-Path $Destination 'Qt6Core.dll')).VersionInfo
     $version = "$($qt.FileMajorPart).$($qt.FileMinorPart).$($qt.FileBuildPart)"
@@ -139,6 +168,7 @@ try {
         & cmake --build $BuildDir --target DataLab DataLabLicenseAdmin --parallel 4
         if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
     }
+    $ReleaseStage = 'verify-receipts'
     $app = Read-ReleaseReceipt 'DataLab.exe'
     $admin = Read-ReleaseReceipt 'DataLabLicenseAdmin.exe'
     if ($app.QtVersion -ne $admin.QtVersion -or $app.AnalyticsOnly -ne $admin.AnalyticsOnly) {
@@ -151,13 +181,44 @@ try {
     if ((Test-Path -LiteralPath $delivery) -or (Test-Path -LiteralPath $adminFolder)) {
         throw 'Release already exists. No existing files have been replaced.'
     }
+    $ReleaseStage = 'client'
     New-PortableFolder 'DataLab.exe' $client 'dist_readme.txt' $app
+    $ReleaseStage = 'administrator'
     New-PortableFolder 'DataLabLicenseAdmin.exe' $adminFolder 'dist_license_admin_readme.txt' $admin
     # Only the client folder enters the archive. Admin runtime data stays with the administrator.
+    $ReleaseStage = 'archive'
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $pending = Join-Path $delivery 'DataLab.partial'
     $archive = Join-Path $delivery "DataLab-$PackageId.zip"
     [IO.Compression.ZipFile]::CreateFromDirectory($client, $pending)
+    # Verify the bytes that will actually be delivered, including the
+    # manifest. Reject missing, duplicate, or unexpected entries.
+    $ReleaseStage = 'verify-archive'
+    $releaseManifest = Join-Path $client 'manifest.json'
+    $expected = @{ 'manifest.json' = (Get-DeliveryHash $releaseManifest) }
+    $contents = Get-Content -LiteralPath $releaseManifest -Encoding UTF8 -Raw | ConvertFrom-Json
+    foreach ($item in $contents.files) {
+        $expected.Add($item.path, $item.sha256)
+    }
+    $zip = [IO.Compression.ZipFile]::OpenRead($pending)
+    try {
+        foreach ($entry in $zip.Entries) {
+            if (!$entry.Name) { continue }
+            $relative = $entry.FullName.Replace('\', '/')
+            if (!$expected.ContainsKey($relative)) { throw "Unexpected client entry: $relative" }
+            $stream = $entry.Open()
+            try {
+                $actual = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
+            } finally {
+                $stream.Dispose()
+            }
+            if ($actual -ne $expected[$relative]) { throw "Client entry changed: $relative" }
+            $expected.Remove($relative)
+        }
+        if ($expected.Count) { throw 'Client archive is incomplete.' }
+    } finally {
+        $zip.Dispose()
+    }
     $hash = Get-DeliveryHash $pending
     "$hash  $([IO.Path]::GetFileName($archive))" | Set-Content -LiteralPath "$archive.sha256" -Encoding ASCII
     Rename-Item -LiteralPath $pending -NewName ([IO.Path]::GetFileName($archive))
