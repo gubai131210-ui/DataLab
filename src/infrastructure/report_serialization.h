@@ -9,7 +9,8 @@ namespace datalab::infrastructure {
 QJsonObject report_profile_to_json(const domain::ReportProfile& profile);
 domain::ReportProfile report_profile_from_json(const QJsonObject& object);
 
-QJsonObject evidence_bundle_to_json(const domain::EvidenceBundle& bundle);
+QJsonObject evidence_bundle_to_json(
+    const domain::EvidenceBundle& bundle, const std::string& language = "zh-CN");
 domain::EvidenceBundle evidence_bundle_from_json(const QJsonObject& object);
 
 QJsonObject report_document_to_json(const domain::ReportDocument& document);

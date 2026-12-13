@@ -1925,6 +1925,32 @@ private slots:
         QVERIFY(lim[0].find("证据类型") == std::string::npos);
     }
 
+    void diagnostic_detail_matches_repeated_interpretation_in_export()
+    {
+        auto page = sample_page();
+        page.diagnostics.clear();
+        page.diagnostics.push_back({DiagnosticMessage::Severity::warning,
+            "box_cox_invalid_spec_limit", "规格下限无法变换（须为正有限数）。"});
+        datalab::domain::InterpretationSection section;
+        section.heading = "限制与数据质量";
+        section.bullets = {"分析限制：" + page.diagnostics.front().message};
+        page.interpretation = {section};
+        auto profile = make_report_profile(ReportTemplateKind::engineer);
+        profile.locale.language_tag = "en-US";
+        const auto input = build_report_document(sample_table(), {page}, profile);
+        const auto localized = localize_report_document(input);
+        QVERIFY(!localized.document.pages.empty());
+        const auto& view = localized.document.pages.front();
+        QVERIFY(!view.visible_diagnostics.empty());
+        const auto& message = view.visible_diagnostics.front().message;
+        QVERIFY(message.find("Lower spec limit") != std::string::npos);
+        QVERIFY(!view.visible_interpretation.empty());
+        QVERIFY(!view.visible_interpretation.front().bullets.empty());
+        QCOMPARE(view.visible_interpretation.front().bullets.front(),
+                 std::string("Analysis limitation: ") + message);
+        QCOMPARE(view.source_page.diagnostics.front().message, page.diagnostics.front().message);
+    }
+
     void dynamic_error_limitation_weibull_prefix_templates_localize_to_en_us()
     {
         OutputPage page = sample_page();

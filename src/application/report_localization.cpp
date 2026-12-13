@@ -10294,21 +10294,9 @@ void localize_visible_diagnostics(
             diagnostic.message = domain::resolve_report_text(
                 "interp.gof_err_nonneg_counts_names", language, missing_out)
                                      .text;
-        } else if (diagnostic.code == "proportion_count_mismatch") {
-            diagnostic.message = domain::resolve_report_text(
-                "interp.gof_err_proportion_length", language, missing_out)
-                                     .text;
         } else if (diagnostic.code == "empty_gof_table") {
             diagnostic.message = domain::resolve_report_text(
                 "interp.gof_err_total_count_positive", language, missing_out)
-                                     .text;
-        } else if (diagnostic.code == "invalid_test_proportion") {
-            diagnostic.message = domain::resolve_report_text(
-                "interp.gof_err_proportion_positive", language, missing_out)
-                                     .text;
-        } else if (diagnostic.code == "proportions_not_sum_to_one") {
-            diagnostic.message = domain::resolve_report_text(
-                "interp.gof_err_proportions_sum_one", language, missing_out)
                                      .text;
         } else if (diagnostic.code == "invalid_contingency_table") {
             diagnostic.message = domain::resolve_report_text(
@@ -11475,6 +11463,47 @@ ReportLocalizationResult localize_report_document(const domain::ReportDocument& 
     for (domain::ReportPageView& page : result.document.pages) {
         localize_page_title(
             page.source_page.title, language, &result.missing_translations);
+        // InterpretationService copies warning/error messages into its limitations.
+        // Resolve each message by diagnostic code before translating the remaining
+        // narrative. Keep the source page and the audit facts unchanged.
+        const auto original_diagnostics = page.visible_diagnostics;
+        localize_visible_diagnostics(
+            page.visible_diagnostics, language, &result.missing_translations);
+        if (report_language_is_english(language)) {
+            std::unordered_map<std::string, std::string> translated;
+            for (std::size_t i = 0; i < original_diagnostics.size(); ++i) {
+                const auto& source = original_diagnostics[i];
+                const auto& message = page.visible_diagnostics[i].message;
+                if (source.severity == domain::DiagnosticMessage::Severity::info
+                    || source.message == message) {
+                    continue;
+                }
+                const bool is_error = source.severity == domain::DiagnosticMessage::Severity::error;
+                const std::string prefix = is_error ? "分析错误，以下结论不可用于决策：" : "分析限制：";
+                const auto label = is_error ? "interp.analysis_error_prefix"
+                                            : "interp.analysis_limitation_prefix";
+                translated.emplace(prefix + source.message,
+                    replace_token(domain::resolve_report_text(label, language,
+                        &result.missing_translations).text, "%1", message));
+            }
+            for (auto& section : page.visible_interpretation) {
+                for (auto& bullet : section.bullets) {
+                    const auto found = translated.find(bullet);
+                    if (found != translated.end()) {
+                        bullet = found->second;
+                    }
+                }
+            }
+            for (auto& rule : page.visible_rules) {
+                auto* missing = &result.missing_translations;
+                rule.name = localize_spc_rule_name(rule.name, language, missing);
+                rule.threshold = localize_spc_rule_threshold(rule.threshold, language, missing);
+                rule.message = localize_spc_rule_message(
+                    localize_known_plain_message(rule.message, language, missing), language, missing);
+                rule.suggested_action = localize_spc_rule_action(
+                    rule.suggested_action, language, missing);
+            }
+        }
         localize_visibility_limitation_bullets(
             page.visible_interpretation, language, &result.missing_translations);
         // Do not rewrite source_page.interpretation body wholesale — visible layer only
@@ -11483,8 +11512,6 @@ ReportLocalizationResult localize_report_document(const domain::ReportDocument& 
             page.visible_tables, language, &result.missing_translations);
         localize_visible_plots(
             page.visible_plots, language, &result.missing_translations);
-        localize_visible_diagnostics(
-            page.visible_diagnostics, language, &result.missing_translations);
         localize_parameter_summary(
             page.source_page.parameter_summary, language, &result.missing_translations);
         if (!page.source_page.method_metadata.parameters.empty()) {

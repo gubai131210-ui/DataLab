@@ -1,6 +1,7 @@
 #include "infrastructure/report_serialization.h"
 
 #include "infrastructure/output_serialization.h"
+#include "domain/report_text_catalog.h"
 
 #include <QJsonArray>
 
@@ -208,13 +209,15 @@ domain::ReportProvenance read_provenance(const QJsonObject& object)
     return provenance;
 }
 
-QJsonObject write_evidence_ref(const domain::EvidenceRef& ref)
+QJsonObject write_evidence_ref(const domain::EvidenceRef& ref, const std::string& language)
 {
     QJsonObject object;
     object.insert(QStringLiteral("evidence_id"), QString::fromStdString(ref.evidence_id));
     object.insert(QStringLiteral("kind"), QString::fromStdString(domain::evidence_kind_id(ref.kind)));
     object.insert(QStringLiteral("role"), QString::fromStdString(domain::evidence_role_id(ref.role)));
     object.insert(QStringLiteral("label_text_id"), QString::fromStdString(ref.label_text_id));
+    object.insert(QStringLiteral("label"),
+                  QString::fromStdString(domain::localize_evidence_ref_label(ref, language)));
     object.insert(
         QStringLiteral("source_dataset_id"), QString::fromStdString(ref.source_dataset_id));
     object.insert(QStringLiteral("source_rows"), row_array(ref.source_rows));
@@ -396,13 +399,14 @@ domain::ReportProfile report_profile_from_json(const QJsonObject& object)
     return profile;
 }
 
-QJsonObject evidence_bundle_to_json(const domain::EvidenceBundle& bundle)
+QJsonObject evidence_bundle_to_json(
+    const domain::EvidenceBundle& bundle, const std::string& language)
 {
     QJsonObject object;
     object.insert(QStringLiteral("schema_version"), bundle.schema_version);
     QJsonArray evidence;
     for (const domain::EvidenceRef& ref : bundle.evidence) {
-        evidence.append(write_evidence_ref(ref));
+        evidence.append(write_evidence_ref(ref, language));
     }
     object.insert(QStringLiteral("evidence"), evidence);
     QJsonArray rules;
@@ -475,7 +479,8 @@ QJsonObject report_document_to_json(const domain::ReportDocument& document)
     object.insert(QStringLiteral("schema_version"), document.schema_version);
     object.insert(QStringLiteral("profile"), report_profile_to_json(document.profile));
     object.insert(QStringLiteral("provenance"), write_provenance(document.provenance));
-    object.insert(QStringLiteral("evidence"), evidence_bundle_to_json(document.evidence));
+    const auto& language = document.profile.locale.language_tag;
+    object.insert(QStringLiteral("evidence"), evidence_bundle_to_json(document.evidence, language));
     object.insert(
         QStringLiteral("software_version"), QString::fromStdString(document.software_version));
     QJsonArray pages;
@@ -495,7 +500,7 @@ QJsonObject report_document_to_json(const domain::ReportDocument& document)
         page_object.insert(QStringLiteral("show_evidence_appendix"), page.show_evidence_appendix);
         QJsonArray evidence;
         for (const domain::EvidenceRef& ref : page.visible_evidence) {
-            evidence.append(write_evidence_ref(ref));
+            evidence.append(write_evidence_ref(ref, language));
         }
         page_object.insert(QStringLiteral("visible_evidence"), evidence);
         pages.append(page_object);

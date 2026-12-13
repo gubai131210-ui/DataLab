@@ -67,11 +67,45 @@ struct InspectedPdf {
     qint64 file_size = 0;
     QStringList pages;
 
+    QStringList runs;
+
+    // PDFium may insert whitespace between individually positioned glyphs
+    // and read adjacent table cells in visual order. Check both the page text
+    // and its text runs, keeping each search within a single physical page.
+    static QString searchable(const QString& text)
+    {
+        return text.normalized(QString::NormalizationForm_C).simplified();
+    }
+
     bool contains(const QByteArray& utf8) const
     {
-        const auto needle = QString::fromUtf8(utf8).simplified();
-        return !needle.isEmpty() && std::any_of(pages.cbegin(), pages.cend(),
-            [&](const QString& page) { return page.contains(needle); });
+        const auto matches = [](const QString& text, const QString& needle) {
+            if (needle.isEmpty()) {
+                return false;
+            }
+            for (auto pos = text.indexOf(needle); pos >= 0; pos = text.indexOf(needle, pos + 1)) {
+                const auto end = pos + needle.size();
+                if (!needle.back().isDigit() || end == text.size() || !text.at(end).isDigit()) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        QString needle = searchable(QString::fromUtf8(utf8));
+        for (const auto& page : pages) {
+            if (matches(page, needle)) {
+                return true;
+            }
+        }
+        // Only collapse spacing between neighboring text objects on the
+        // same line. Never join columns, separate baselines or pages.
+        needle.remove(QLatin1Char(' '));
+        for (const auto& run : runs) {
+            if (matches(run, needle)) {
+                return true;
+            }
+        }
+        return false;
     }
 };
 
@@ -82,12 +116,29 @@ InspectedPdf inspect_pdf(const QFile& file)
 import json, sys
 from contextlib import closing
 import pypdfium2 as pdfium
+import pypdfium2.raw as raw
 pages = []
 with pdfium.PdfDocument(sys.argv[1]) as doc:
     for i in range(len(doc)):
         with closing(doc[i]) as page:
             with closing(page.get_textpage()) as text:
-                pages.append(text.get_text_bounded())
+                runs = []
+                width, height = page.get_size()
+                last = None
+                for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_TEXT], textpage=text):
+                    left, bottom, right, top = obj.get_bounds()
+                    if right <= 0 or top <= 0 or left >= width or bottom >= height:
+                        continue
+                    glyphs = obj.extract()
+                    if not glyphs:
+                        continue
+                    if (last and min(top, last[2]) > max(bottom, last[1])
+                            and -2 <= left - last[0] <= min(6, max(2, top-bottom))):
+                        runs[-1] += glyphs
+                    else:
+                        runs.append(glyphs)
+                    last = (right, bottom, top)
+                pages.append({"text": text.get_text_bounded(), "runs": runs})
 sys.stdout.buffer.write(json.dumps({"pages": pages}).encode("ascii"))
 )PY");
     QProcess reader;
@@ -104,7 +155,13 @@ sys.stdout.buffer.write(json.dumps({"pages": pages}).encode("ascii"))
     InspectedPdf inspected;
     inspected.file_size = file.size();
     for (const auto& page : pages) {
-        inspected.pages.push_back(page.toString().simplified());
+        const auto fields = page.toObject();
+        inspected.pages.push_back(InspectedPdf::searchable(
+            fields.value(QStringLiteral("text")).toString()));
+        for (const auto& run : fields.value(QStringLiteral("runs")).toArray()) {
+            inspected.runs.push_back(
+                InspectedPdf::searchable(run.toString()).remove(QLatin1Char(' ')));
+        }
     }
     QVERIFY2(std::any_of(inspected.pages.cbegin(), inspected.pages.cend(),
                         [](const QString& page) { return !page.isEmpty(); }),
@@ -221,36 +278,30 @@ void assert_visible_layer_no_cjk(
             }
         }
         if (!contains_cjk(labels)) {
-            return;
+            return true;
         }
-        const std::string preview =
-            field.size() > 120 ? field.substr(0, 120) + "..." : field;
-        QVERIFY2(
-            false,
-            qPrintable(QStringLiteral("%1 %2 contains CJK after en-US localization: %3")
-                           .arg(QString::fromUtf8(slice_name))
-                           .arg(QString::fromUtf8(kind))
-                           .arg(QString::fromStdString(preview))));
+        qWarning("%s %s contains untranslated text", slice_name, kind);
+        return false;
     };
-    check(page.source_page.title, "title");
-    check(page.source_page.parameter_summary, "parameter_summary");
+    QVERIFY(check(page.source_page.title, "title"));
+    QVERIFY(check(page.source_page.parameter_summary, "parameter_summary"));
     for (const auto& section : page.visible_interpretation) {
-        check(section.heading, "interpretation.heading");
+        QVERIFY(check(section.heading, "interpretation.heading"));
         for (const auto& bullet : section.bullets) {
-            check(bullet, "interpretation.bullet");
+            QVERIFY(check(bullet, "interpretation.bullet"));
         }
     }
     for (const auto& diagnostic : page.visible_diagnostics) {
-        check(diagnostic.message, "diagnostic.message");
+        QVERIFY(check(diagnostic.message, "diagnostic.message"));
     }
     for (const auto& table : page.visible_tables) {
-        check(table.title, "table.title");
+        QVERIFY(check(table.title, "table.title"));
         for (const auto& header : table.headers) {
-            check(header, "table.header");
+            QVERIFY(check(header, "table.header"));
         }
     }
     for (const auto& plot : page.visible_plots) {
-        check(plot.title, "plot.title");
+        QVERIFY(check(plot.title, "plot.title"));
     }
 }
 
@@ -578,6 +629,18 @@ private slots:
         QCOMPARE(
             static_cast<int>(exported.manifest.pdfua_status),
             static_cast<int>(PdfComplianceStatus::unsupported));
+    }
+
+    void pdf_search_respects_numeric_and_geometry_boundaries()
+    {
+        InspectedPdf pdf;
+        pdf.pages = {QStringLiteral("hidden = 10"), QStringLiteral("Report")};
+        pdf.runs = {QStringLiteral("hidden=10"), QStringLiteral("id=cap-phase2:dataset")};
+        QVERIFY(pdf.contains("hidden = 10"));
+        QVERIFY(!pdf.contains("hidden = 1"));
+        QVERIFY(!pdf.contains("10Report"));
+        QVERIFY(!pdf.contains("10id="));
+        QVERIFY(pdf.contains("id=cap-phase2:dataset"));
     }
 
     void exported_pdf_displays_report_id_and_facts_hash()
@@ -2712,7 +2775,7 @@ private slots:
             customer_bytes.contains("process pass/fail judgment is blocked"),
             "customer PDF should retain stability pass/fail warning diagnostic");
         QVERIFY2(
-            !customer_bytes.contains("Capability indices"),
+            !customer_bytes.contains("Overall Capability"),
             "customer PDF must omit capability statistic table rows");
 
         for (const InspectedPdf& bytes : {engineer_bytes, audit_bytes}) {
@@ -2720,8 +2783,8 @@ private slots:
                 bytes.contains("Normal process capability analysis"),
                 "engineer/audit PDF should render localized page title");
             QVERIFY2(
-                bytes.contains("Capability indices"),
-                "engineer/audit PDF should render localized capability indices table");
+                bytes.contains("Overall Capability"),
+                "engineer/audit PDF should render the overall capability table");
             QVERIFY2(
                 !bytes.contains("正态过程能力分析"),
                 "en-US normal capability PDF must not leak Chinese page title");
@@ -2835,7 +2898,7 @@ private slots:
             en_bytes.contains("Normal process capability analysis"),
             "en-US PinLength PDF should render localized page title");
         QVERIFY2(
-            en_bytes.contains("Capability indices"),
+            en_bytes.contains("Overall Capability"),
             "en-US PinLength PDF should render capability table chrome");
         QVERIFY2(
             !en_bytes.contains("正态过程能力分析"),
@@ -3066,7 +3129,7 @@ private slots:
             customer_bytes.contains("Capability stability prerequisite"),
             "customer PDF should retain the capability stability warning");
         QVERIFY2(
-            !customer_bytes.contains("Capability indices"),
+            !customer_bytes.contains("Overall Capability"),
             "customer PDF must omit nonnormal capability statistic table rows");
 
         for (const InspectedPdf& bytes : {engineer_bytes, audit_bytes}) {
@@ -3074,8 +3137,8 @@ private slots:
                 bytes.contains("Nonnormal process capability"),
                 "engineer/audit PDF should render localized page title");
             QVERIFY2(
-                bytes.contains("Capability indices"),
-                "engineer/audit PDF should render localized capability indices table");
+                bytes.contains("Overall Capability"),
+                "engineer/audit PDF should render the overall capability table");
             QVERIFY2(
                 !bytes.contains("非正态过程能力"),
                 "en-US nonnormal capability PDF must not leak Chinese page title");
