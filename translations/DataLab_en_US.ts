@@ -1224,8 +1224,8 @@
         <translation>Compare P clustering / mixtures / trends / oscillation with process timing; a small P only indicates evidence of deviation in that pattern direction.</translation>
     </message>
     <message id="interp.tolerance_summary">
-        <source>容差区间方法为 %1%2%3%4%5%6%7。区间只描述当前样本覆盖，不是规格覆盖或过程判定。</source>
-        <translation>Tolerance-interval method is %1%2%3%4%5%6%7. The interval describes current-sample coverage only—not specification coverage or a process decision.</translation>
+        <source>容差区间方法为 %1%2%3%4%5%6%7。该区间估计给定覆盖率下的总体范围，规格符合性需另行评估。</source>
+        <translation>Tolerance-interval method is %1%2%3%4%5%6%7. The interval estimates population coverage. Assess specification compliance separately.</translation>
     </message>
     <message id="interp.tolerance_advice">
         <source>结合直方图与方法族诊断调查覆盖区间；需要对照规格时使用过程能力分析。</source>
@@ -4144,11 +4144,11 @@
         <translation>IRLS did not converge; do not give stable interpretations of divergent coefficients.</translation>
     </message>
     <message id="interp.logistic_converged">
-        <source>二元 Logistic 已收敛%1。未拒绝拟合不足不能说明模型已充分%2%3。系数解释依赖事件编码和 complete-case 样本。</source>
-        <translation>Binary logistic converged%1. Failure to reject lack of fit does not mean the model is adequate%2%3. Coefficient interpretation depends on event coding and the complete-case sample.</translation>
+        <source>二元 Logistic 已收敛%1。仍需检查残差和独立样本上的预测表现%2%3。系数解释依赖事件编码和 complete-case 样本。</source>
+        <translation>Binary logistic converged%1. Check residuals and assess predictions on independent data%2%3. Coefficient interpretation depends on event coding and the complete-case sample.</translation>
     </message>
     <message id="interp.pca_summary">
-        <source>PCA 模式为 %1，保留 %2 个主成分%3，检测到 %4 个 T²/Q 异常观测。异常阈值只作诊断，T²/Q 超限不是过程合格或失控判定。</source>
+        <source>PCA 模式为 %1，保留 %2 个主成分%3，检测到 %4 个 T²/Q 异常观测。T²/Q 超限提示复核异常观测和过程背景，单独使用无法判断过程状态。</source>
         <translation>PCA mode is %1, retaining %2 principal component(s)%3; detected %4 T²/Q anomaly observation(s). Anomaly thresholds are diagnostic only—T²/Q exceedances are not process pass/fail or out-of-control decisions.</translation>
     </message>
     <message id="interp.kmeans_summary">
@@ -4636,7 +4636,7 @@
         <translation>Normality assumption status is %1.</translation>
     </message>
     <message id="interp.attr_percent_defective">
-        <source>%Defective = %1（Average P = %2）。这是当前样本的不合格品率估计，不是过程合格判定。</source>
+        <source>%Defective = %1（Average P = %2）。该比例估计本次样本中的缺陷品占比，不能单独用于放行。</source>
         <translation>%Defective = %1 (Average P = %2). This estimates the current sample defective rate and is not a process pass/fail decision.</translation>
     </message>
     <message id="interp.attr_process_z">
@@ -4644,15 +4644,15 @@
         <translation>Process Z = %1, obtained from the standard-normal right tail of Average P.</translation>
     </message>
     <message id="interp.attr_mean_dpu">
-        <source>Mean DPU = %1。这是当前样本的单位缺陷率估计，不是过程合格判定。</source>
+        <source>Mean DPU = %1。该值估计每单位的平均缺陷数，不能单独用于放行。</source>
         <translation>Mean DPU = %1. This estimates the current sample defects-per-unit rate and is not a process pass/fail decision.</translation>
     </message>
     <message id="interp.attr_binomial_assumption">
-        <source>二项过程能力未验证独立性、恒定 p 与稳定性（assumption_status=%1），不能写成过程合格。</source>
+        <source>二项过程能力未验证独立性、恒定 p 与稳定性（assumption_status=%1），请先复核抽样条件和控制图。</source>
         <translation>Binomial capability did not verify independence, constant p, or stability (assumption_status=%1); do not claim process pass.</translation>
     </message>
     <message id="interp.attr_poisson_assumption">
-        <source>泊松过程能力未验证独立性、恒定 DPU 与稳定性（assumption_status=%1），不能写成过程合格。</source>
+        <source>泊松过程能力未验证独立性、恒定 DPU 与稳定性（assumption_status=%1），请先复核抽样条件和控制图。</source>
         <translation>Poisson capability did not verify independence, constant DPU, or stability (assumption_status=%1); do not claim process pass.</translation>
     </message>
     <message id="interp.outlier_reject">
@@ -4712,12 +4712,12 @@
         <translation>Lot size N = %1 is summary only; this OC still uses a binomial (infinite-lot) approximation.</translation>
     </message>
     <message id="interp.equiv_within">
-        <source>等价性检验比较%1与界限 [%2, %3]%4，区间落在等价界限内。%5这只陈述界限关系，不能写成已证明等价。</source>
-        <translation>Equivalence testing compares %1 to limits [%2, %3]%4; the interval falls inside the equivalence limits. %5This states a limit relationship only and does not prove equivalence.</translation>
+        <source>等价性检验比较%1与界限 [%2, %3]%4，区间落在等价界限内。%5结论限于预设界限和本次抽样条件。</source>
+        <translation>Equivalence testing compares %1 to limits [%2, %3]%4; the interval falls inside the equivalence limits. %5The conclusion applies only to the specified limits and sampling conditions.</translation>
     </message>
     <message id="interp.equiv_outside">
-        <source>等价性检验比较%1与界限 [%2, %3]%4，区间未落入等价界限内。%5这只陈述界限关系，不能写成已证明等价。</source>
-        <translation>Equivalence testing compares %1 to limits [%2, %3]%4; the interval does not fall inside the equivalence limits. %5This states a limit relationship only and does not prove equivalence.</translation>
+        <source>等价性检验比较%1与界限 [%2, %3]%4，区间未落入等价界限内。%5结论限于预设界限和本次抽样条件。</source>
+        <translation>Equivalence testing compares %1 to limits [%2, %3]%4; the interval does not fall inside the equivalence limits. %5The conclusion applies only to the specified limits and sampling conditions.</translation>
     </message>
     <message id="interp.equiv_quantity_diff">
         <source>差值</source>
@@ -4780,15 +4780,15 @@
         <translation>Poisson-rate assumptions did not verify independent homogeneous incidence (assumption_status=%1).</translation>
     </message>
     <message id="interp.boxcox_summary">
-        <source>Box-Cox 选定 λ = %1，有效观测 N = %2%3。概率图只是诊断，不能写成数据已正态。</source>
+        <source>Box-Cox 选定 λ = %1，有效观测 N = %2%3。概率图仅供检查分布形态，请结合拟合优度检验。</source>
         <translation>Box-Cox selected λ = %1 with effective N = %2%3. The probability plot is diagnostic only; do not claim the data are normal.</translation>
     </message>
     <message id="interp.boxcox_assumption">
-        <source>变换后能力指数（若出现）不是过程合格判定（assumption_status=%1）。</source>
+        <source>变换后的能力指数仅供调查（assumption_status=%1）。</source>
         <translation>Any capability index after transformation is not a process pass/fail decision (assumption_status=%1).</translation>
     </message>
     <message id="interp.box_cox_spec_limit_gate">
-        <source>规格限无法变换或顺序无效，已跳过变换后过程能力表（非合格判定）。</source>
+        <source>规格限无法变换或顺序无效，已跳过变换后过程能力表。</source>
         <translation>Spec limits could not be transformed or are out of order; the post-transform capability table was skipped (not a pass/fail decision).</translation>
     </message>
     <message id="interp.johnson_spec_limit_gate">
@@ -10206,6 +10206,854 @@
     <message id="rule.anova.catalog.residual_normality.message">
         <source>用残差 Anderson-Darling 作为假设证据。</source>
         <translation>Use residual Anderson-Darling as assumption evidence.</translation>
+    </message>
+    <message id="page.best_subsets_regression">
+        <source>Best Subsets 回归</source>
+        <translation>Best subsets regression</translation>
+    </message>
+    <message id="page.batch_capability">
+        <source>批次过程能力</source>
+        <translation>Batch capability analysis</translation>
+    </message>
+    <message id="interp.descriptive_multiple_rows">
+        <source>各行分别报告有效观测数、缺失数和均值。请按变量和分组逐行比较，不能据此判定过程合格。</source>
+        <translation>Each row reports its own valid count, missing count and mean. Compare the rows by variable and group. These statistics alone cannot establish process conformance.</translation>
+    </message>
+    <message id="interp.equiv_unavailable">
+        <source>等价性检验比较%1与界限 [%2, %3]%4，置信区间不可用，无法判断是否落入界限。%5</source>
+        <translation>Equivalence testing compares %1 to limits [%2, %3]%4. The confidence interval is unavailable, so containment cannot be assessed. %5</translation>
+    </message>
+    <message id="interp.rf_summary">
+        <source>随机森林：任务 = %1，N = %2，树数 = %3。训练集指标不能外推为过程合格。</source>
+        <translation>Random forest: task = %1, N = %2, trees = %3. Training metrics must not be extrapolated to process acceptance.</translation>
+    </message>
+    <message id="interp.rf_importance">
+        <source>变量重要性以平均不纯度下降汇总；仅描述相对分裂贡献。</source>
+        <translation>Variable importance aggregates mean impurity decrease; it only describes relative split contribution.</translation>
+    </message>
+    <message id="interp.rf_disclosure">
+        <source>Bagging CART 集成；非 TreeNet / Minitab Random Forests 数值对齐。</source>
+        <translation>Bagging CART ensemble; not TreeNet / Minitab Random Forests numeric alignment.</translation>
+    </message>
+    <message id="interp.rf_honesty">
+        <source>禁止 TreeNet/Minitab RF对齐 / 过程合格。</source>
+        <translation>Forbid TreeNet/Minitab RF alignment / process acceptance claims.</translation>
+    </message>
+    <message id="interp.weibayes_summary">
+        <source>Weibayes：N = %1，失效 r = %2，形状先验 β = %3。</source>
+        <translation>Weibayes: N = %1, failures r = %2, shape prior β = %3.</translation>
+    </message>
+    <message id="interp.weibayes_shape_prior">
+        <source>形状先验固定；η 由 Σ t_i^β / r 估计（r≥1）。</source>
+        <translation>Shape prior is fixed; η is estimated from Σ t_i^β / r when r≥1.</translation>
+    </message>
+    <message id="interp.weibayes_limits">
+        <source>少失效/无失效走诚实边界；禁止「寿命已达标」。</source>
+        <translation>Few/zero-failure paths stay honest; forbid life-target-met claims.</translation>
+    </message>
+    <message id="interp.taguchi_design_summary">
+        <source>Taguchi 正交设计：阵列 = %1，因子 = %2，运行 = %3。</source>
+        <translation>Taguchi orthogonal design: array = %1, factors = %2, runs = %3.</translation>
+    </message>
+    <message id="interp.taguchi_export_hint">
+        <source>设计矩阵可写入工作表；新表不携带旧 excluded_rows/hidden_rows。</source>
+        <translation>Design matrix can be written to a worksheet; new sheet does not carry old excluded_rows/hidden_rows.</translation>
+    </message>
+    <message id="interp.taguchi_scope">
+        <source>仅设计生成，不是完整 Taguchi ANOVA / SN 分析。</source>
+        <translation>Design generation only; not full Taguchi ANOVA / SN analysis.</translation>
+    </message>
+    <message id="interp.distcalc_result">
+        <source>分布计算器：%1 / %2 ≈ %3。</source>
+        <translation>Distribution calculator: %1 / %2 ≈ %3.</translation>
+    </message>
+    <message id="interp.distcalc_params">
+        <source>参数：p1=%1，p2=%2，输入=%3。</source>
+        <translation>Parameters: p1=%1, p2=%2, input=%3.</translation>
+    </message>
+    <message id="interp.distcalc_scope">
+        <source>工具计算 PDF/CDF/分位；不改 GOF 数值核；禁止「分布已正态」。</source>
+        <translation>Tool computes PDF/CDF/quantile; does not change GOF numeric cores; forbid distribution-already-normal claims.</translation>
+    </message>
+    <message id="interp.taguchi_analyze_summary">
+        <source>Taguchi 分析：S/N = %1，因子 = %2，运行 = %3。</source>
+        <translation>Taguchi analyze: S/N = %1, factors = %2, runs = %3.</translation>
+    </message>
+    <message id="interp.taguchi_analyze_sn">
+        <source>信噪比响应表给出水平均值、Delta 与 Rank；仅描述相对效应。</source>
+        <translation>S/N response table gives level means, Delta, and Rank; relative effects only.</translation>
+    </message>
+    <message id="interp.taguchi_analyze_scope">
+        <source>静态 Taguchi；禁止「过程已优化 / 已合格」。</source>
+        <translation>Static Taguchi only; forbid process-optimized / qualified claims.</translation>
+    </message>
+    <message id="interp.mixture_design_summary">
+        <source>Mixture 设计：simplex-lattice m=%1，q=%2，N=%3。</source>
+        <translation>Mixture design: simplex-lattice m=%1, q=%2, N=%3.</translation>
+    </message>
+    <message id="interp.mixture_design_export_hint">
+        <source>设计矩阵可写入工作表；新表不携带旧 excluded_rows/hidden_rows。</source>
+        <translation>Design matrix can be written to a worksheet; new sheet does not carry old excluded/hidden rows.</translation>
+    </message>
+    <message id="interp.mixture_design_scope">
+        <source>仅设计生成；非 Scheffé 分析。</source>
+        <translation>Design generation only; not Scheffé analysis.</translation>
+    </message>
+    <message id="interp.nhpp_summary">
+        <source>可修复 NHPP：n=%1，T=%2，β≈%3。</source>
+        <translation>Repairable NHPP: n=%1, T=%2, β≈%3.</translation>
+    </message>
+    <message id="interp.nhpp_params">
+        <source>Crow–AMSAA MLE 参数；强度/M(t) 供趋势阅读。</source>
+        <translation>Crow–AMSAA MLE parameters; intensity/M(t) for trend reading.</translation>
+    </message>
+    <message id="interp.nhpp_scope">
+        <source>幂律 NHPP 窄化；禁止「ROCOF合格 / 已证明稳定」。</source>
+        <translation>Power-law NHPP only; forbid ROCOF-qualified / proven-stable claims.</translation>
+    </message>
+    <message id="interp.rtp_summary">
+        <source>可靠性试验计划：β=%1，R=%2，CL=%3，n=%4。</source>
+        <translation>Reliability test plan: β=%1, R=%2, CL=%3, n=%4.</translation>
+    </message>
+    <message id="interp.rtp_assumptions">
+        <source>β 为工程假设；演示型计划，非寿命估计。</source>
+        <translation>β is an engineering assumption; demonstration plan, not life estimation.</translation>
+    </message>
+    <message id="interp.rtp_scope">
+        <source>禁止「寿命已达标 / 过程已优化」。</source>
+        <translation>Forbid life-target-met / process-optimized claims.</translation>
+    </message>
+    <message id="interp.mixture_analyze_summary">
+        <source>Mixture 分析：q = %1，模型 = %2，N = %3。</source>
+        <translation>Mixture analyze: q = %1, model = %2, N = %3.</translation>
+    </message>
+    <message id="interp.mixture_analyze_coef">
+        <source>Scheffé OLS 系数与 ANOVA；无常数项混料模型。</source>
+        <translation>Scheffé OLS coefficients and ANOVA; no-intercept mixture model.</translation>
+    </message>
+    <message id="interp.mixture_analyze_scope">
+        <source>独立于 mixture_design；禁止「配方已优化」。</source>
+        <translation>Independent of mixture_design; forbid formulation-optimized claims.</translation>
+    </message>
+    <message id="interp.glm_two_way_summary">
+        <source>双因子 GLM：N = %1，交互 = %2，平衡 = %3。</source>
+        <translation>Two-way GLM: N = %1, interaction = %2, balanced = %3.</translation>
+    </message>
+    <message id="interp.glm_two_way_fitted">
+        <source>Fitted Means 为回归预测按水平平均；非原始单元均值。</source>
+        <translation>Fitted means average regression predictions by level; not raw cell means.</translation>
+    </message>
+    <message id="interp.glm_two_way_scope">
+        <source>Type III 窄化；禁止「过程已合格」。</source>
+        <translation>Type III narrow scope; forbid process-qualified claims.</translation>
+    </message>
+    <message id="interp.analyze_variability_summary">
+        <source>Analyze Variability：运行 = %1，因子 = %2，重复 = %3。</source>
+        <translation>Analyze variability: runs = %1, factors = %2, replicates = %3.</translation>
+    </message>
+    <message id="interp.analyze_variability_effects">
+        <source>ln(s) 分散模型；2 水平效应 = 2×系数。</source>
+        <translation>ln(s) dispersion model; two-level effect = 2×coefficient.</translation>
+    </message>
+    <message id="interp.analyze_variability_scope">
+        <source>2 水平窄化；非 Taguchi 分析。</source>
+        <translation>Two-level narrow scope; not Taguchi analyze.</translation>
+    </message>
+    <message id="interp.factor_analysis_summary">
+        <source>因子分析：N = %1，变量 = %2，因子 = %3。</source>
+        <translation>Factor analysis: N = %1, variables = %2, factors = %3.</translation>
+    </message>
+    <message id="interp.factor_analysis_loadings">
+        <source>主成分提取载荷与 % Var；含 Scree 图。</source>
+        <translation>PCA-extraction loadings and % variance; includes scree plot.</translation>
+    </message>
+    <message id="interp.factor_analysis_scope">
+        <source>无 Hotelling T²；与 pca 命令区分。</source>
+        <translation>No Hotelling T²; distinct from pca command.</translation>
+    </message>
+    <message id="interp.binary_response_doe_summary">
+        <source>二值响应 DOE：设计行 = %1，展开 N = %2，事件 = %3，试验 = %4。</source>
+        <translation>Binary response DOE: design rows = %1, expanded N = %2, events = %3, trials = %4.</translation>
+    </message>
+    <message id="interp.binary_response_doe_or">
+        <source>Logit 系数与 OR = exp(β)；读 Coefficients 与 Odds Ratio 表。</source>
+        <translation>Logit coefficients and OR = exp(beta); read coefficient and odds ratio tables.</translation>
+    </message>
+    <message id="interp.binary_response_doe_scope">
+        <source>Logit IRWLS 窄化；禁止「过程已合格」。</source>
+        <translation>Logit IRWLS narrow scope; forbid process-qualified claims.</translation>
+    </message>
+    <message id="interp.cluster_variables_summary">
+        <source>变量聚类：N = %1，变量 = %2，合并 = %3，连结 = %4。</source>
+        <translation>Cluster variables: N = %1, variables = %2, merges = %3, linkage = %4.</translation>
+    </message>
+    <message id="interp.cluster_variables_dendrogram">
+        <source>d_ij = 1 − |ρ_ij|；amalgamation 步数 = p − 1。</source>
+        <translation>d_ij = 1 - |rho_ij|; amalgamation steps = p - 1.</translation>
+    </message>
+    <message id="interp.cluster_variables_scope">
+        <source>变量层次聚类；非 cluster_observations。</source>
+        <translation>Variable hierarchical clustering; not cluster_observations.</translation>
+    </message>
+    <message id="interp.glm_three_factor_summary">
+        <source>三因子 GLM：N = %1，平衡 = %2，AB/AC/BC 交互开关见 Facts。</source>
+        <translation>Three-factor GLM: N = %1, balanced = %2; see Facts for pairwise interactions.</translation>
+    </message>
+    <message id="interp.glm_three_factor_fitted">
+        <source>Fitted Means 为回归预测按水平平均；无 ABC 三阶交互。</source>
+        <translation>Fitted means average regression predictions; no ABC third-order interaction.</translation>
+    </message>
+    <message id="interp.glm_three_factor_scope">
+        <source>Type III 窄化；禁止「过程已合格」。</source>
+        <translation>Type III narrow scope; forbid process-qualified claims.</translation>
+    </message>
+    <message id="interp.life_data_regression_summary">
+        <source>寿命回归：N = %1，失败 = %2，删失 = %3，Shape = %4。</source>
+        <translation>Life regression: N = %1, failures = %2, censored = %3, shape = %4.</translation>
+    </message>
+    <message id="interp.life_data_regression_coef">
+        <source>Weibull MLE 回归表；log Y_p = β₀ + Σβ_k x_k + σΦ⁻¹(p)。</source>
+        <translation>Weibull MLE regression table; log Y_p = beta0 + sum beta_k x_k + sigma Phi^-1(p).</translation>
+    </message>
+    <message id="interp.life_data_regression_scope">
+        <source>1～2 协变量窄化；非 accelerated_life。</source>
+        <translation>One-to-two covariate narrow scope; not accelerated_life.</translation>
+    </message>
+    <message id="interp.expanded_gage_unbalanced_summary">
+        <source>不平衡 Gage：N = %1，Part = %2，Operator = %3，平衡 = %4。</source>
+        <translation>Unbalanced Gage: N = %1, parts = %2, operators = %3, balanced = %4.</translation>
+    </message>
+    <message id="interp.expanded_gage_unbalanced_varcomp">
+        <source>VarComp 由 MS 估计；%Contribution = VarComp/Total；NDC 读 Facts。</source>
+        <translation>VarComp from MS; %Contribution = VarComp/Total; read NDC in Facts.</translation>
+    </message>
+    <message id="interp.expanded_gage_unbalanced_scope">
+        <source>不平衡 GLM 窄化；非 expanded_gage_rr 对话框。</source>
+        <translation>Unbalanced GLM narrow scope; not expanded_gage_rr dialog.</translation>
+    </message>
+    <message id="interp.split_plot_analyze_summary">
+        <source>裂区：N = %1，WP = %2，WP R² = %3。</source>
+        <translation>Split-plot: N = %1, WP = %2, WP R² = %3.</translation>
+    </message>
+    <message id="interp.split_plot_analyze_errors">
+        <source>F_HTC 分母 MS_WP_Error；F_ETC 分母 MS_SP_Error。</source>
+        <translation>F_HTC uses MS_WP_Error; F_ETC uses MS_SP_Error.</translation>
+    </message>
+    <message id="interp.split_plot_analyze_scope">
+        <source>裂区双误差窄化；非 doe_factorial 对话框。</source>
+        <translation>Split-plot dual-error narrow scope; not doe_factorial dialog.</translation>
+    </message>
+    <message id="interp.mixture_process_variable_summary">
+        <source>Mixture+过程：N = %1，q = %2，R² = %3。</source>
+        <translation>Mixture+process: N = %1, q = %2, R² = %3.</translation>
+    </message>
+    <message id="interp.mixture_process_variable_scheffe">
+        <source>Scheffé 无截距 OLS；Σ x_i ≈ 1 容差检查。</source>
+        <translation>Scheffé no-intercept OLS; sum-to-one tolerance check.</translation>
+    </message>
+    <message id="interp.mixture_process_variable_scope">
+        <source>1 过程变量窄化；非 mixture_analyze 对话框。</source>
+        <translation>One process variable narrow scope; not mixture_analyze dialog.</translation>
+    </message>
+    <message id="interp.manova_one_way_summary">
+        <source>MANOVA：N = %1，响应 = %2，组 = %3。</source>
+        <translation>MANOVA: N = %1, responses = %2, groups = %3.</translation>
+    </message>
+    <message id="interp.manova_one_way_tests">
+        <source>Wilks/Pillai/LH/Roy；λ_i 为 E^{-1}H 特征值。</source>
+        <translation>Wilks/Pillai/LH/Roy; lambda_i are eigenvalues of E^{-1}H.</translation>
+    </message>
+    <message id="interp.manova_one_way_scope">
+        <source>单因子 MANOVA 窄化；非 General MANOVA。</source>
+        <translation>One-way MANOVA narrow scope; not General MANOVA.</translation>
+    </message>
+    <message id="interp.general_manova_summary">
+        <source>General MANOVA：N = %1，响应 = %2，效应 = %3。</source>
+        <translation>General MANOVA: N = %1, responses = %2, effects = %3.</translation>
+    </message>
+    <message id="interp.general_manova_tests">
+        <source>Type III SSCP；λ_i 为 E^{-1}H 特征值；四检验 F 近似。</source>
+        <translation>Type III SSCP; lambda_i eigenvalues of E^{-1}H; four-test F approx.</translation>
+    </message>
+    <message id="interp.general_manova_scope">
+        <source>多因子/协变量 General MANOVA；非 manova_one_way 对话框。</source>
+        <translation>Multi-factor General MANOVA; not manova_one_way dialog.</translation>
+    </message>
+    <message id="interp.mixed_effects_reml_summary">
+        <source>混合 REML：N = %1，随机水平 = %2，σ² = %3，σ_u² = %4。</source>
+        <translation>Mixed REML: N = %1, random levels = %2, sigma2 = %3, sigma_u2 = %4.</translation>
+    </message>
+    <message id="interp.mixed_effects_reml_method">
+        <source>y = Xβ + Zμ + ε；REML 方差分量 + GLS 固定效应。</source>
+        <translation>y = Xb + Zmu + eps; REML VarComp + GLS fixed effects.</translation>
+    </message>
+    <message id="interp.mixed_effects_reml_scope">
+        <source>单随机项 REML 窄化；非单页 GLM 壳。</source>
+        <translation>Single random-term REML narrow scope; not one-page GLM shell.</translation>
+    </message>
+    <message id="interp.binary_doe_probit_summary">
+        <source>二值 DOE Probit：N = %1，link = %2，收敛 = %3。</source>
+        <translation>Binary DOE probit: N = %1, link = %2, converged = %3.</translation>
+    </message>
+    <message id="interp.binary_doe_probit_irwls">
+        <source>Probit Φ⁻¹(μ) 或 Gompit log(-log(1-μ))；IRWLS。</source>
+        <translation>Probit Phi^-1(mu) or Gompit log(-log(1-mu)); IRWLS.</translation>
+    </message>
+    <message id="interp.binary_doe_probit_scope">
+        <source>Probit/Gompit 窄化；非 binary_response_doe logit。</source>
+        <translation>Probit/Gompit narrow scope; not binary_response_doe logit.</translation>
+    </message>
+    <message id="interp.life_data_lognormal_summary">
+        <source>Lognormal 寿命：N = %1，失败 = %2，删失 = %3。</source>
+        <translation>Lognormal life: N = %1, failures = %2, censored = %3.</translation>
+    </message>
+    <message id="interp.life_data_lognormal_mle">
+        <source>log(T) ~ Normal；右删失 MLE；百分位 exp(μ + σΦ⁻¹(p))。</source>
+        <translation>log(T) ~ Normal; right-censoring MLE; percentiles exp(mu + sigma Phi^-1(p)).</translation>
+    </message>
+    <message id="interp.life_data_lognormal_scope">
+        <source>Lognormal 窄化；非 life_data_regression Weibull。</source>
+        <translation>Lognormal narrow scope; not life_data_regression Weibull.</translation>
+    </message>
+    <message id="interp.simple_correspondence_summary">
+        <source>简单对应：N = %1，惯性 = %2，χ² = %3。</source>
+        <translation>Simple CA: N = %1, inertia = %2, chi-square = %3.</translation>
+    </message>
+    <message id="interp.simple_correspondence_method">
+        <source>I = χ²/n；SVD 主坐标；行/列贡献。</source>
+        <translation>I = chi2/n; SVD principal coordinates; row/column contributions.</translation>
+    </message>
+    <message id="interp.simple_correspondence_scope">
+        <source>2 列分类窄化；非 multiple_correspondence 对话框。</source>
+        <translation>Two-column CA narrow scope; not multiple_correspondence dialog.</translation>
+    </message>
+    <message id="interp.multiple_correspondence_summary">
+        <source>多重对应：N = %1，变量 = %2，惯性 = %3。</source>
+        <translation>MCA: N = %1, variables = %2, inertia = %3.</translation>
+    </message>
+    <message id="interp.multiple_correspondence_method">
+        <source>指示矩阵 Burt/MCA；Column Contributions。</source>
+        <translation>Indicator matrix MCA; column contributions.</translation>
+    </message>
+    <message id="interp.multiple_correspondence_scope">
+        <source>3～6 列分类；非 simple_correspondence 对话框。</source>
+        <translation>3-6 categorical columns; not simple_correspondence dialog.</translation>
+    </message>
+    <message id="interp.nonlinear_regression_summary">
+        <source>非线性回归：N = %1，模型 = %2，收敛 = %3。</source>
+        <translation>Nonlinear regression: N = %1, model = %2, converged = %3.</translation>
+    </message>
+    <message id="interp.nonlinear_regression_method">
+        <source>GN/LM 迭代；相对 offset 收敛判据。</source>
+        <translation>GN/LM iteration; relative offset convergence.</translation>
+    </message>
+    <message id="interp.nonlinear_regression_scope">
+        <source>内置模型窄化；非 linear_regression 对话框。</source>
+        <translation>Built-in models narrow scope; not linear_regression dialog.</translation>
+    </message>
+    <message id="interp.split_plot_design_summary">
+        <source>裂区设计：因子 = %1，Whole plots = %2，Runs = %3。</source>
+        <translation>Split-plot design: factors = %1, whole plots = %2, runs = %3.</translation>
+    </message>
+    <message id="interp.split_plot_design_method">
+        <source>2 水平 HTC/ETC；Whole plot 列；可接 split_plot_analyze。</source>
+        <translation>2-level HTC/ETC; whole plot column; feeds split_plot_analyze.</translation>
+    </message>
+    <message id="interp.split_plot_design_scope">
+        <source>设计生成窄化；非 split_plot_analyze 对话框。</source>
+        <translation>Design generation narrow scope; not split_plot_analyze dialog.</translation>
+    </message>
+    <message id="interp.pls_regression_summary">
+        <source>PLS：N = %1，预测变量 = %2，成分 = %3。</source>
+        <translation>PLS: N = %1, predictors = %2, components = %3.</translation>
+    </message>
+    <message id="interp.pls_regression_method">
+        <source>NIPALS 迭代；留一 CV 选成分；Model Selection + Coefficients。</source>
+        <translation>NIPALS iteration; LOO CV component selection; model selection + coefficients.</translation>
+    </message>
+    <message id="interp.pls_regression_scope">
+        <source>1 响应 + 多 X 窄化；非 linear/stepwise 对话框。</source>
+        <translation>Single response PLS narrow scope; not linear/stepwise dialog.</translation>
+    </message>
+    <message id="interp.definitive_screening_design_summary">
+        <source>DSD：因子 = %1，Runs = %2，中心复制 = %3。</source>
+        <translation>DSD: factors = %1, runs = %2, center replicates = %3.</translation>
+    </message>
+    <message id="interp.definitive_screening_design_method">
+        <source>会议矩阵 D=[C;-C;0]；3 水平 -1/0/+1。</source>
+        <translation>Conference matrix D=[C;-C;0]; 3-level -1/0/+1 coding.</translation>
+    </message>
+    <message id="interp.definitive_screening_design_scope">
+        <source>设计生成窄化；非 doe_factorial/split_plot 对话框。</source>
+        <translation>Design generation narrow scope; not factorial/split_plot dialog.</translation>
+    </message>
+    <message id="interp.parallel_plot_summary">
+        <source>平行坐标：变量 = %1，y_scale = %2，layout = %3。</source>
+        <translation>Parallel plot: variables = %1, y_scale = %2, layout = %3.</translation>
+    </message>
+    <message id="interp.parallel_plot_method">
+        <source>三 y-scale + 可选变异排序；Individual/by-group。</source>
+        <translation>Three y-scales + optional variation sort; individual/by-group.</translation>
+    </message>
+    <message id="interp.parallel_plot_scope">
+        <source>2～8 数值列；专用 parallel_plot_dialog。</source>
+        <translation>2-8 numeric columns; dedicated parallel_plot_dialog.</translation>
+    </message>
+    <message id="interp.best_subsets_regression_summary">
+        <source>Best Subsets：N = %1，候选 = %2，模型数 = %3。</source>
+        <translation>Best subsets: N = %1, candidates = %2, models = %3.</translation>
+    </message>
+    <message id="interp.best_subsets_regression_method">
+        <source>穷举子集；R²/adj R²/Cp/s 表；p≤15 门禁。</source>
+        <translation>Exhaustive subsets; R²/adj R²/Cp/s table; p≤15 gate.</translation>
+    </message>
+    <message id="interp.best_subsets_regression_scope">
+        <source>专用 best_subsets 对话框；非 stepwise 对话框。</source>
+        <translation>Dedicated best_subsets dialog; not stepwise dialog.</translation>
+    </message>
+    <message id="interp.analyze_definitive_screening_summary">
+        <source>Analyze DSD：N = %1，因子 = %2，活跃主效应 = %3。</source>
+        <translation>Analyze DSD: N = %1, factors = %2, active main effects = %3.</translation>
+    </message>
+    <message id="interp.analyze_definitive_screening_method">
+        <source>YME/Y2nd 正交拆分；AICc forward stepwise；强 heredity 二阶表。</source>
+        <translation>YME/Y2nd orthogonal split; AICc forward stepwise; strong heredity 2nd-order table.</translation>
+    </message>
+    <message id="interp.analyze_definitive_screening_scope">
+        <source>4～12 因子窄化；专用 analyze_definitive_screening_dialog。</source>
+        <translation>4-12 factors narrow scope; dedicated analyze_definitive_screening_dialog.</translation>
+    </message>
+    <message id="interp.mixture_extreme_vertices_design_summary">
+        <source>Extreme Vertices：q = %1，顶点 = %2，Runs = %3。</source>
+        <translation>Extreme vertices: q = %1, vertices = %2, runs = %3.</translation>
+    </message>
+    <message id="interp.mixture_extreme_vertices_design_method">
+        <source>XVERT 窄化 + 线性约束；degree 增广；StdOrder/RunOrder。</source>
+        <translation>Narrowed XVERT + linear constraints; degree augmentation; StdOrder/RunOrder.</translation>
+    </message>
+    <message id="interp.mixture_extreme_vertices_design_scope">
+        <source>q=3～5；≠ mixture_design simplex lattice 对话框。</source>
+        <translation>q=3-5; not mixture_design simplex lattice dialog.</translation>
+    </message>
+    <message id="interp.bubble_plot_summary">
+        <source>气泡图：X/Y/Size；size_mode = %1；facet_max = %2。</source>
+        <translation>Bubble plot: X/Y/Size; size_mode = %1; facet_max = %2.</translation>
+    </message>
+    <message id="interp.bubble_plot_method">
+        <source>面积/半径缩放；分组+分面窄化。</source>
+        <translation>Area/radius scaling; grouping + facet narrow scope.</translation>
+    </message>
+    <message id="interp.bubble_plot_scope">
+        <source>专用 bubble_plot_dialog；≠ analysis_setup_dialog。</source>
+        <translation>Dedicated bubble_plot_dialog; not analysis_setup_dialog.</translation>
+    </message>
+    <message id="interp.dotplot_summary">
+        <source>点图：Y；layout = %1；jitter = %2。</source>
+        <translation>Dotplot: Y; layout = %1; jitter = %2.</translation>
+    </message>
+    <message id="interp.dotplot_method">
+        <source>simple/with_groups/stack_groups；可选 jitter。</source>
+        <translation>simple/with_groups/stack_groups; optional jitter.</translation>
+    </message>
+    <message id="interp.dotplot_scope">
+        <source>专用 dotplot_dialog；≠ boxplot/histogram 对话框。</source>
+        <translation>Dedicated dotplot_dialog; not boxplot/histogram dialog.</translation>
+    </message>
+    <message id="interp.simplex_design_plot_summary">
+        <source>混料三角图：q = %1，layout = %2。</source>
+        <translation>Simplex plot: q = %1, layout = %2.</translation>
+    </message>
+    <message id="interp.simplex_design_plot_method">
+        <source>重心坐标投影；proportions 行和≈1。</source>
+        <translation>Barycentric projection; proportions sum ≈ 1.</translation>
+    </message>
+    <message id="interp.simplex_design_plot_scope">
+        <source>专用 simplex_design_plot_dialog；≠ contour_plot。</source>
+        <translation>Dedicated simplex_design_plot_dialog; not contour_plot.</translation>
+    </message>
+    <message id="interp.doe_ccd_summary">
+        <source>CCD：因子 = %1，runs = %2，α = %3。</source>
+        <translation>CCD: factors = %1, runs = %2, alpha = %3.</translation>
+    </message>
+    <message id="interp.doe_ccd_method">
+        <source>ccf/cci 窄化；立方+星点+中心。</source>
+        <translation>ccf/cci narrow scope; cube + star + center.</translation>
+    </message>
+    <message id="interp.doe_ccd_scope">
+        <source>专用 ccd_design_dialog；≠ analysis_setup_dialog。</source>
+        <translation>Dedicated ccd_design_dialog; not analysis_setup_dialog.</translation>
+    </message>
+    <message id="interp.doe_bbd_summary">
+        <source>BBD：因子 = %1，runs = %2。</source>
+        <translation>BBD: factors = %1, runs = %2.</translation>
+    </message>
+    <message id="interp.doe_bbd_method">
+        <source>边中点设计；无全因子极端角点。</source>
+        <translation>Edge midpoint design; no full-factor corners.</translation>
+    </message>
+    <message id="interp.doe_bbd_scope">
+        <source>专用 bbd_design_dialog；≠ ccd_design_dialog。</source>
+        <translation>Dedicated bbd_design_dialog; not ccd_design_dialog.</translation>
+    </message>
+    <message id="interp.mosaic_plot_summary">
+        <source>马赛克图：列 = %1，组合 = %2，measure = %3。</source>
+        <translation>Mosaic: columns = %1, combos = %2, measure = %3.</translation>
+    </message>
+    <message id="interp.mosaic_plot_method">
+        <source>矩形面积∝计数/比例；组合上限门禁。</source>
+        <translation>Area ∝ count/proportion; combination cap gate.</translation>
+    </message>
+    <message id="interp.mosaic_plot_scope">
+        <source>专用 mosaic_plot_dialog；≠ bar_chart/heatmap。</source>
+        <translation>Dedicated mosaic_plot_dialog; not bar_chart/heatmap.</translation>
+    </message>
+    <message id="interp.cox_counting_process_summary">
+        <source>Cox 计数过程：区间 = %1，受试者 = %2，事件 = %3。</source>
+        <translation>Cox counting process: intervals = %1, subjects = %2, events = %3.</translation>
+    </message>
+    <message id="interp.cox_counting_process_method">
+        <source>区间 (Start,End] 偏似然；Efron ties；Lin–Wei 稳健 VC 窄化。</source>
+        <translation>Interval (Start,End] partial likelihood; Efron ties; Lin–Wei robust VC narrow scope.</translation>
+    </message>
+    <message id="interp.cox_counting_process_scope">
+        <source>专用 cox_counting_process_dialog；≠ cox_regression 固定 PH。</source>
+        <translation>Dedicated cox_counting_process_dialog; not fixed-PH cox_regression.</translation>
+    </message>
+    <message id="interp.bootstrap_two_sample_summary">
+        <source>Bootstrap 双样本：方法 = %1，N1 = %2，N2 = %3，B = %4。</source>
+        <translation>Bootstrap two-sample: method = %1, N1 = %2, N2 = %3, B = %4.</translation>
+    </message>
+    <message id="interp.bootstrap_two_sample_method">
+        <source>percentile 或 BCa（z₀ + jackknife a）；独立两组重抽样。</source>
+        <translation>Percentile or BCa (z₀ + jackknife a); independent two-sample resampling.</translation>
+    </message>
+    <message id="interp.bootstrap_two_sample_scope">
+        <source>专用 bootstrap_two_sample_dialog；≠ analysis_setup_dialog。</source>
+        <translation>Dedicated bootstrap_two_sample_dialog; not analysis_setup_dialog.</translation>
+    </message>
+    <message id="interp.response_optimization_summary">
+        <source>响应优化：因子 = %1，响应 = %2，目标 = %3。</source>
+        <translation>Response optimization: factors = %1, responses = %2, objective = %3.</translation>
+    </message>
+    <message id="interp.response_optimization_method">
+        <source>调用 optimize_response_desirability；Derringer–Suich desirability 几何均值。</source>
+        <translation>Calls optimize_response_desirability; Derringer–Suich geometric mean desirability.</translation>
+    </message>
+    <message id="interp.response_optimization_scope">
+        <source>专用 response_optimization_dialog；勿重写 desirability domain。</source>
+        <translation>Dedicated response_optimization_dialog; do not rewrite desirability domain.</translation>
+    </message>
+    <message id="interp.graph_gallery_summary">
+        <source>探索性图形：画廊图型 = %1，委托 = %2，图数 = %3。</source>
+        <translation>Graph gallery: kind = %1, delegated = %2, plots = %3.</translation>
+    </message>
+    <message id="interp.graph_gallery_method">
+        <source>列角色复用后在画廊内切换图型；GraphService 编排。</source>
+        <translation>Reuse column roles and switch gallery kinds via GraphService orchestration.</translation>
+    </message>
+    <message id="interp.graph_gallery_scope">
+        <source>专用 graph_gallery_dialog；无拖拽画布。</source>
+        <translation>Dedicated graph_gallery_dialog; no drag-and-drop canvas.</translation>
+    </message>
+    <message id="interp.bootstrap_mean_interval_summary">
+        <source>Bootstrap 均值（%1）：N = %2，B = %3，均值 ≈ %4，CI ≈ [%5, %6]。</source>
+        <translation>Bootstrap mean (%1): N = %2, B = %3, mean ≈ %4, CI ≈ [%5, %6].</translation>
+    </message>
+    <message id="interp.bootstrap_mean_method">
+        <source>百分位或 BCa（bias-correction + jackknife acceleration）重抽样 CI。</source>
+        <translation>Percentile or BCa (bias-correction + jackknife acceleration) bootstrap CI.</translation>
+    </message>
+    <message id="interp.bootstrap_mean_scope">
+        <source>专用 bootstrap_mean_dialog；区间只描述重抽样不确定性。</source>
+        <translation>Dedicated bootstrap_mean_dialog; CI describes resampling uncertainty only.</translation>
+    </message>
+    <message id="interp.fine_gray_regression_summary">
+        <source>Fine-Gray IPCW（%1）：N = %2，目标原因 = %3，收敛 = %4。</source>
+        <translation>Fine-Gray IPCW (%1): N = %2, target mode = %3, converged = %4.</translation>
+    </message>
+    <message id="interp.fine_gray_regression_method">
+        <source>包装 fine_gray.cpp IPCW；≠ cause-specific Cox。</source>
+        <translation>Wraps fine_gray.cpp IPCW; not cause-specific Cox.</translation>
+    </message>
+    <message id="interp.fine_gray_regression_scope">
+        <source>专用 fine_gray_regression_dialog；formula_reference 证据。</source>
+        <translation>Dedicated fine_gray_regression_dialog; formula_reference evidence.</translation>
+    </message>
+    <message id="interp.chi_square_mosaic_link_summary">
+        <source>卡方–马赛克联动：列数 = %1，表数 = %2，图数 = %3。</source>
+        <translation>Chi-square mosaic link: columns = %1, tables = %2, plots = %3.</translation>
+    </message>
+    <message id="interp.chi_square_mosaic_link_method">
+        <source>chi_square 调整残差 + mosaic 同列编排；GraphService 委托。</source>
+        <translation>Chi-square adjusted residuals + mosaic same-column orchestration via GraphService.</translation>
+    </message>
+    <message id="interp.chi_square_mosaic_link_scope">
+        <source>专用 chi_square_mosaic_link_dialog；单元颜色不是假设检验合格判据。</source>
+        <translation>Dedicated chi_square_mosaic_link_dialog; cell color is not a pass/fail test verdict.</translation>
+    </message>
+    <message id="interp.anom_attribute_summary">
+        <source>属性 ANOM（%1）：%2 = %3，组数 = %4，超出限 = %5。</source>
+        <translation>Attribute ANOM (%1): %2 = %3, groups = %4, outside limits = %5.</translation>
+    </message>
+    <message id="interp.anom_attribute_method">
+        <source>Minitab LDL/UDL 正态近似：中心 ± h·s·√((k−1)/k)，h = z_{1−α/(2k)}。</source>
+        <translation>Minitab LDL/UDL normal approx: center ± h·s·√((k−1)/k), h = z_{1−α/(2k)}.</translation>
+    </message>
+    <message id="interp.anom_attribute_scope">
+        <source>专用 anom_attribute_dialog；≠ 正态均值 anom 命令。</source>
+        <translation>Dedicated anom_attribute_dialog; not normal-mean anom command.</translation>
+    </message>
+    <message id="interp.mixed_effects_reml_dual_summary">
+        <source>混合 REML 双随机：N = %1，随机水平 = %2，σ² = %3，σ₁² = %4，σ₂² = %5。</source>
+        <translation>Mixed REML dual random: N = %1, random levels = %2, sigma2 = %3, sigma1^2 = %4, sigma2^2 = %5.</translation>
+    </message>
+    <message id="interp.mixed_effects_reml_dual_method">
+        <source>y = Xβ + Z₁u₁ + Z₂u₂ + ε；V = σ²I + σ₁²Z₁Z₁' + σ₂²Z₂Z₂'；REML 三 VC。</source>
+        <translation>y = Xb + Z1u1 + Z2u2 + eps; V = sigma2 I + sigma1^2 Z1Z1' + sigma2^2 Z2Z2'; REML 3 VC.</translation>
+    </message>
+    <message id="interp.mixed_effects_reml_dual_scope">
+        <source>双随机项 REML 窄化；非全混合模型壳。</source>
+        <translation>Dual random-term REML narrow scope; not full mixed-model shell.</translation>
+    </message>
+    <message id="interp.pls_regression_multi_summary">
+        <source>PLS（%1）：N = %2，预测变量 = %3，响应 = %4，成分 = %5。</source>
+        <translation>PLS (%1): N = %2, predictors = %3, responses = %4, components = %5.</translation>
+    </message>
+    <message id="interp.pls_regression_multi_method">
+        <source>NIPALS + LOO CV；R-Sq(pred) = %1。</source>
+        <translation>NIPALS + LOO CV; R-Sq(pred) = %1.</translation>
+    </message>
+    <message id="interp.pls_regression_method_pls2">
+        <source>PLS2 NIPALS + LOO CV；R-Sq(pred) = %1。</source>
+        <translation>PLS2 NIPALS + LOO CV; R-Sq(pred) = %1.</translation>
+    </message>
+    <message id="interp.pls_regression_multi_scope">
+        <source>专用 pls_regression_dialog；非 linear/stepwise 对话框。</source>
+        <translation>Dedicated pls_regression_dialog; not linear/stepwise dialog.</translation>
+    </message>
+    <message id="interp.life_data_regression_distribution">
+        <source>寿命回归分布 = %1；Weibull / Lognormal / Exponential 右删失 MLE。</source>
+        <translation>Life regression distribution = %1; right-censored MLE for Weibull / Lognormal / Exponential.</translation>
+    </message>
+    <message id="interp.life_data_regression_coef_lognormal">
+        <source>Lognormal MLE 回归表；log T ~ N(β₀ + Σβ_k x_k, σ²)。</source>
+        <translation>Lognormal MLE regression table; log T ~ N(beta0 + sum beta_k x_k, sigma^2).</translation>
+    </message>
+    <message id="interp.life_data_regression_coef_exponential">
+        <source>Exponential MLE 回归表；λ_i = exp(β₀ + Σβ_k x_k)。</source>
+        <translation>Exponential MLE regression table; lambda_i = exp(beta0 + sum beta_k x_k).</translation>
+    </message>
+    <message id="interp.mixture_analyze_terms_summary">
+        <source>Mixture 分析（%1）：q = %2，项数 = %3，PV = %4。</source>
+        <translation>Mixture analyze (%1): q = %2, term count = %3, PV = %4.</translation>
+    </message>
+    <message id="interp.mixture_analyze_terms_method">
+        <source>Scheffé OLS + 可选过程变量与交叉项；完整 Terms 表。</source>
+        <translation>Scheffé OLS + optional process variable and crosses; full Terms table.</translation>
+    </message>
+    <message id="interp.mixture_analyze_terms_scope">
+        <source>专用 mixture_analyze_dialog；不作配方优化结论。</source>
+        <translation>Dedicated mixture_analyze_dialog; no recipe-optimization claims.</translation>
+    </message>
+    <message id="interp.randomization_test_summary">
+        <source>随机化检验：N1 = %1，N2 = %2，B = %3，P = %4。</source>
+        <translation>Randomization test: N1 = %1, N2 = %2, B = %3, P = %4.</translation>
+    </message>
+    <message id="interp.randomization_test_method">
+        <source>D₀ = X̄₁ − X̄₂；标签置换；蒙特卡洛双侧 P = (#{|D*| ≥ |D₀|} + 1) / (B + 1)，精确枚举双侧 P = #{|D*| ≥ |D₀|} / B。</source>
+        <translation>D0 = Xbar1 - Xbar2; label permutation; Monte Carlo two-sided P = (count + 1) / (B + 1), exact enumeration two-sided P = count / B.</translation>
+    </message>
+    <message id="interp.randomization_test_scope">
+        <source>专用 randomization_test_dialog；≠ bootstrap_two_sample。</source>
+        <translation>Dedicated randomization_test_dialog; not bootstrap_two_sample.</translation>
+    </message>
+    <message id="interp.orthogonal_regression_summary">
+        <source>正交回归（orthogonal_regression）：N = %1，斜率 = %2，截距 = %3。</source>
+        <translation>Orthogonal regression: N = %1, slope = %2, intercept = %3.</translation>
+    </message>
+    <message id="interp.orthogonal_regression_method">
+        <source>等方差 MLE 斜率；delta 法 SE/CI（S_yy、S_xx、S_xy 闭式）。</source>
+        <translation>Equal-variance MLE slope; delta-method SE/CI from S_yy, S_xx, S_xy closed form.</translation>
+    </message>
+    <message id="interp.orthogonal_regression_scope">
+        <source>专用 orthogonal_regression_dialog；非 OLS/逐步回归。</source>
+        <translation>Dedicated orthogonal_regression_dialog; not OLS or stepwise regression.</translation>
+    </message>
+    <message id="interp.trend_analysis_summary">
+        <source>趋势分析（%1）：N = %2，斜率 = %3，R² = %4。</source>
+        <translation>Trend analysis (%1): N = %2, slope = %3, R² = %4.</translation>
+    </message>
+    <message id="interp.trend_analysis_method">
+        <source>线性 OLS 趋势；可选 Mann-Kendall S + 正态近似 P。</source>
+        <translation>Linear OLS trend; optional Mann-Kendall S with normal-approximation P.</translation>
+    </message>
+    <message id="interp.trend_analysis_scope">
+        <source>专用 trend_analysis_dialog；≠ time_series_decomposition。</source>
+        <translation>Dedicated trend_analysis_dialog; not time_series_decomposition.</translation>
+    </message>
+    <message id="interp.doe_d_optimal_summary">
+        <source>D-最优：因子 = %1，候选 = %2，运行 = %3，log|det| = %4。</source>
+        <translation>D-optimal: factors = %1, candidates = %2, runs = %3, log|det| = %4.</translation>
+    </message>
+    <message id="interp.doe_d_optimal_method">
+        <source>Fedorov 交换 D-optimal；2^k 候选 + 截距/主效应/可选 2FI。</source>
+        <translation>Fedorov exchange D-optimal; 2^k candidates + intercept/main (+ optional 2FI).</translation>
+    </message>
+    <message id="interp.doe_d_optimal_scope">
+        <source>专用 doe_d_optimal_dialog；≠ vendor_oracle。</source>
+        <translation>Dedicated doe_d_optimal_dialog; not vendor_oracle.</translation>
+    </message>
+    <message id="diag.km_interval.unsupported_observation">
+        <source>存在没有任何候选质量点支持的观测，无法给出包含全部观测的 Turnbull 估计。</source>
+        <translation>At least one observation is not supported by any candidate mass point, so a Turnbull estimate that includes every observation cannot be given.</translation>
+    </message>
+    <message id="diag.km_interval.tail_mass">
+        <source>最大观测时间之后仍有右删失单元未失效：生存曲线停在末端 S(t)，不会降到 0；该部分概率的失效时间无法由数据确定。</source>
+        <translation>Some right-censored units were still unfailed after the largest observed time: the survival curve stops at its last S(t) and does not drop to 0; the data cannot place the failure time of that share of the probability.</translation>
+    </message>
+    <message id="interp.g_err_non_integer_interval">
+        <source>G 图的间隔是事件之间的天数或机会数，必须为非负整数；连续时间间隔请改用 T 图。</source>
+        <translation>G-chart intervals count days or opportunities between events and must be non-negative integers; use a T chart for continuous time between events.</translation>
+    </message>
+    <message id="diag.cap.nonnormal_z_not_finite">
+        <source>有规格限落在拟合分布的取值范围之外，或对应的尾概率小到无法用数值表示；相应的 Z 值为无穷大，按缺失显示。</source>
+        <translation>A specification limit lies outside the support of the fitted distribution, or its tail probability is too small to represent; the corresponding Z value is infinite and is shown as missing.</translation>
+    </message>
+    <message id="diag.density_curve_not_discrete_marks">
+        <source>密度曲线是连续的 KDE 网格。选择曲线无法定位到单条观测，隐藏和排除仍分别影响显示和分析样本数。</source>
+        <translation>Density curves are continuous KDE grids, not discrete observation marks; selecting the curve does not map to individual worksheet rows (hidden/excluded still count separately for analysis vs display N).</translation>
+    </message>
+    <message id="diag.cap.bimodality_suspected">
+        <source>直方图显示约 %1 个可分离峰，请先确认是否需要分层。</source>
+        <translation>The histogram suggests about %1 separable peak(s). Check stratification before interpreting single-distribution capability.</translation>
+    </message>
+    <message id="diag.cap.hartigan_evidence_against">
+        <source>Hartigan 单峰性筛查 dip=%1%2，存在反对单峰假设的证据。</source>
+        <translation>Hartigan dip=%1%2. Evidence against unimodality precludes a single-distribution pass/fail judgment.</translation>
+    </message>
+    <message id="diag.cap.mixture_preferred_bic">
+        <source>BIC 倾向于 k=%1 个成分，ΔBIC≈%2，搜索上限为 %3。</source>
+        <translation>BIC favors k=%1 components (ΔBIC≈%2, maximum k=%3). Investigate mixtures before assessing capability.</translation>
+    </message>
+    <message id="diag.gaussian_mixture2.scope">
+        <source>双成分高斯混合通过 EM 拟合，用 BIC 与单正态模型比较。</source>
+        <translation>gaussian_mixture_2_em compares two Gaussian components against one using EM and BIC. This formula reference cannot establish process acceptance.</translation>
+    </message>
+    <message id="diag.gaussian_mixture_k.scope">
+        <source>高斯混合通过 EM 拟合，搜索范围为 1 至 %1，BIC 选择 k=%2。</source>
+        <translation>gaussian_mixture_k_bic fits 1 to %1 components by EM. BIC selects k=%2. This is a formula reference only.</translation>
+    </message>
+    <message id="diag.censoring.classic_km_rejects_left_interval">
+        <source>经典 Kaplan–Meier 不接受左删失或区间删失，请改用区间删失估计或筛选精确及右删失记录。</source>
+        <translation>Classic Kaplan–Meier does not support left/interval censoring. Use the interval-censored estimator or select exact and right-censored observations.</translation>
+    </message>
+    <message id="diag.censoring.worksheet_imported">
+        <source>已从工作表导入 %1 条删失观测。</source>
+        <translation>Imported %1 censoring observation(s) from the worksheet.</translation>
+    </message>
+    <message id="diag.mode_fit.unlabeled_exact_excluded">
+        <source>%1 条精确失效记录缺少模式，未纳入分模式拟合。</source>
+        <translation>Excluded %1 exact failure(s) without a mode from mode-specific fits.</translation>
+    </message>
+    <message id="diag.km_interval.evidence">
+        <source>区间删失估计使用简化网格 Turnbull NPMLE，仅作公式参考。</source>
+        <translation>Interval-censored estimate uses turnbull_npmle_simplified_grid (formula_reference), without vendor validation.</translation>
+    </message>
+    <message id="diag.warranty.strata_pooled_reliability">
+        <source>各层预期失效数等于层暴露量乘总体失效概率。</source>
+        <translation>Stratum expected failures use stratum exposure times F(T_w) from pooled R(T_w), without mode-specific fits.</translation>
+    </message>
+    <message id="diag.warranty.stratum_exposure_proportional">
+        <source>分层暴露量按有效记录数分摊，并非实测分母。</source>
+        <translation>Stratum exposure is allocated by valid_count, not measured. Label the denominator exposure_attribution=proportional_scalar.</translation>
+    </message>
+    <message id="diag.warranty.stratum_exposure_sum_mismatch">
+        <source>分层暴露量合计与总体不一致，保留各层实测暴露量。</source>
+        <translation>Stratum exposures do not sum to the overall exposure. Expected failures use each stratum’s own exposure without rescaling.</translation>
+    </message>
+    <message id="diag.warranty_exposure_column_overrides_scalar">
+        <source>已选择暴露量列，优先采用列合计并忽略输入的标量。</source>
+        <translation>Warranty analysis uses the exposure column sum and ignores the scalar.</translation>
+    </message>
+    <message id="diag.warranty_zero_exposure">
+        <source>暴露量必须为正有限数，不能自动替换无效值。</source>
+        <translation>Exposure must be positive and finite. No silent fallback is used.</translation>
+    </message>
+    <message id="diag.invalid_exposure_value">
+        <source>暴露量必须为有限非负数，缺失或非法值不会自动补齐。</source>
+        <translation>Exposure must be finite and nonnegative. Missing or invalid values are not silently imputed.</translation>
+    </message>
+    <message id="diag.invalid_exposure_value_reliability">
+        <source>暴露量列必须为有限非负数，缺失或非法值不会被当作 0 或 1。</source>
+        <translation>Exposure must be finite and nonnegative. Missing or invalid values are not silently treated as 0 or 1.</translation>
+    </message>
+    <message id="rule.anova.catalog.family_error_rate.computed">
+        <source>Tukey 同时置信水平 = %1，显著性由同时置信区间是否包含 0 决定。</source>
+        <translation>Tukey simultaneous confidence level = %1. Significance depends on whether the simultaneous confidence interval includes zero.</translation>
+    </message>
+    <message id="page.binary_doe_probit">
+        <source>二值 DOE Probit/Gompit</source>
+        <translation>Binary DOE Probit/Gompit</translation>
+    </message>
+    <message id="page.expanded_gage_unbalanced">
+        <source>不平衡 Expanded Gage R&amp;R</source>
+        <translation>Unbalanced expanded gage R&amp;R</translation>
+    </message>
+    <message id="page.general_manova">
+        <source>General MANOVA</source>
+        <translation>General MANOVA</translation>
+    </message>
+    <message id="page.life_data_lognormal">
+        <source>寿命数据 Lognormal</source>
+        <translation>Lognormal life data</translation>
+    </message>
+    <message id="page.manova_one_way">
+        <source>单因子 MANOVA</source>
+        <translation>One-way MANOVA</translation>
+    </message>
+    <message id="page.mixed_effects_reml">
+        <source>混合效应 REML</source>
+        <translation>Mixed effects REML</translation>
+    </message>
+    <message id="page.mixture_process_variable">
+        <source>Mixture + 过程变量</source>
+        <translation>Mixture with process variables</translation>
+    </message>
+    <message id="page.split_plot_analyze">
+        <source>裂区析因分析</source>
+        <translation>Split-plot factorial analysis</translation>
+    </message>
+    <message id="diag.cap.nonnormal_iso">
+        <source>非正态能力按 ISO 百分位法计算，用拟合分布的 0.135%、50%、99.865% 分位数估计整体 Pp/Ppk，不报告 Cp/Cpk。</source>
+        <translation>Nonnormal capability computes Pp/Ppk using the fitted 0.135th, 50th and 99.865th percentiles (ISO percentile method). Cp/Cpk are not reported.</translation>
+    </message>
+    <message id="interp.gof_invalid">
+        <source>未计算拟合优度。请检查有效类别及期望比例，修正后重新分析。</source>
+        <translation>Goodness of fit was not calculated. Check the observed categories and expected proportions before repeating the analysis.</translation>
+    </message>
+    <message id="diag.gof_invalid_proportion">
+        <source>期望比例必须为正有限数。</source>
+        <translation>Enter one positive finite proportion per category. Check for empty or invalid entries.</translation>
+    </message>
+    <message id="diag.gof_proportion_count">
+        <source>期望比例个数必须与类别个数相同。</source>
+        <translation>The number of expected proportions must match the number of observed categories.</translation>
+    </message>
+    <message id="diag.gof_proportion_sum">
+        <source>期望比例之和必须为 1。</source>
+        <translation>The expected proportions must sum to one.</translation>
+    </message>
+    <message id="diag.fine_gray_target_mode_not_found">
+        <source>有效失效记录中没有指定的目标模式，请核对名称及缺失值。</source>
+        <translation>The specified target mode was not found among usable failures. Check the mode name and missing values.</translation>
+    </message>
+    <message id="diag.insufficient_sample">
+        <source>样本量不足。</source>
+        <translation>Insufficient sample size.</translation>
+    </message>
+    <message id="diag.heavy_censoring">
+        <source>存在大量删失。</source>
+        <translation>A large share of observations are censored.</translation>
     </message>
 </context>
 <context>

@@ -30,6 +30,23 @@ using datalab::domain::resolve_report_text;
 
 namespace {
 
+bool preserves_diagnostics_and_appends_language_notice(
+    const std::vector<DiagnosticMessage>& source, const std::vector<DiagnosticMessage>& visible)
+{
+    if (visible.size() != source.size() + 1
+        || visible.back().code != "report_body_partial_bilingual"
+        || visible.back().severity != DiagnosticMessage::Severity::info
+        || visible.back().message.empty()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < source.size(); ++i) {
+        if (visible[i].code != source[i].code || visible[i].severity != source[i].severity) {
+            return false;
+        }
+    }
+    return true;
+}
+
 DataTable sample_table()
 {
     DataTable table;
@@ -1926,9 +1943,9 @@ private slots:
         const auto localized = localize_report_document(document);
         const auto& lim = localized.document.pages[0].visible_interpretation[0].bullets;
         QVERIFY(lim[0].find("Analysis error") != std::string::npos);
-        QVERIFY(lim[0].find("样本量不足") != std::string::npos);
+        QVERIFY(lim[0].find("Insufficient sample size") != std::string::npos);
         QVERIFY(lim[1].find("Analysis limitation") != std::string::npos);
-        QVERIFY(lim[1].find("存在大量删失") != std::string::npos);
+        QVERIFY(lim[1].find("observations are censored") != std::string::npos);
         QVERIFY(lim[2].find("Weibull shape") != std::string::npos);
         QVERIFY(lim[2].find("2.5") != std::string::npos);
         QVERIFY(lim[2].find("形状参数") == std::string::npos);
@@ -4701,7 +4718,8 @@ private slots:
         }
 
         const auto& diags = localized.document.pages[0].visible_diagnostics;
-        QVERIFY(diags.size() == 27);
+        QCOMPARE(page.diagnostics.size(), std::size_t{27});
+        QVERIFY(preserves_diagnostics_and_appends_language_notice(page.diagnostics, diags));
         QVERIFY2(diags[0].message.find("not computed") != std::string::npos,
                  diags[0].message.c_str());
         QVERIFY2(diags[1].message.find("too small") != std::string::npos,
@@ -4861,7 +4879,8 @@ private slots:
         }
 
         const auto& diags = localized.document.pages[0].visible_diagnostics;
-        QCOMPARE(static_cast<int>(diags.size()), 28);
+        QCOMPARE(page.diagnostics.size(), std::size_t{28});
+        QVERIFY(preserves_diagnostics_and_appends_language_notice(page.diagnostics, diags));
         QVERIFY2(diags[0].message.find("beyond the 3") != std::string::npos,
                  diags[0].message.c_str());
         QVERIFY2(diags[8].message.find("I-MR does not allow") != std::string::npos,
@@ -5018,7 +5037,8 @@ private slots:
         }
 
         const auto& diags = localized.document.pages[0].visible_diagnostics;
-        QCOMPARE(static_cast<int>(diags.size()), 28);
+        QCOMPARE(page.diagnostics.size(), std::size_t{28});
+        QVERIFY(preserves_diagnostics_and_appends_language_notice(page.diagnostics, diags));
         QVERIFY2(diags[0].message.find("empty") != std::string::npos,
                  diags[0].message.c_str());
         QVERIFY2(diags[3].message.find("at least one observation") != std::string::npos,
@@ -5166,7 +5186,8 @@ private slots:
         }
 
         const auto& diags = localized.document.pages[0].visible_diagnostics;
-        QCOMPARE(static_cast<int>(diags.size()), 26);
+        QCOMPARE(page.diagnostics.size(), std::size_t{26});
+        QVERIFY(preserves_diagnostics_and_appends_language_notice(page.diagnostics, diags));
         QVERIFY2(diags[1].message.find("Hotelling") != std::string::npos,
                  diags[1].message.c_str());
         QVERIFY2(diags[4].message.find("non-rectangular") != std::string::npos,
@@ -5282,7 +5303,8 @@ private slots:
         }
 
         const auto& diags = localized.document.pages[0].visible_diagnostics;
-        QCOMPARE(static_cast<int>(diags.size()), 16);
+        QCOMPARE(page.diagnostics.size(), std::size_t{16});
+        QVERIFY(preserves_diagnostics_and_appends_language_notice(page.diagnostics, diags));
         QVERIFY2(diags[0].message.find("skipping Aalen") != std::string::npos,
                  diags[0].message.c_str());
         QVERIFY2(diags[1].message.find("not vendor_oracle") != std::string::npos,
@@ -5425,7 +5447,8 @@ private slots:
         }
 
         const auto& diags = localized.document.pages[0].visible_diagnostics;
-        QCOMPARE(static_cast<int>(diags.size()), 25);
+        QCOMPARE(page.diagnostics.size(), std::size_t{25});
+        QVERIFY(preserves_diagnostics_and_appends_language_notice(page.diagnostics, diags));
         QVERIFY2(diags[0].message.find("Isolation Forest") != std::string::npos,
                  diags[0].message.c_str());
         QVERIFY2(diags[5].message.find("must be ≥ k") != std::string::npos,
@@ -5573,7 +5596,8 @@ private slots:
         }
 
         const auto& diags = localized.document.pages[0].visible_diagnostics;
-        QCOMPARE(static_cast<int>(diags.size()), 25);
+        QCOMPARE(page.diagnostics.size(), std::size_t{25});
+        QVERIFY(preserves_diagnostics_and_appends_language_notice(page.diagnostics, diags));
         QVERIFY2(diags[0].message.find("stability and normality") != std::string::npos,
                  diags[0].message.c_str());
         QVERIFY2(diags[1].message.find("process stability") != std::string::npos,
@@ -5629,7 +5653,8 @@ private slots:
         const auto localized = localize_report_document(document);
 
         const auto& diags = localized.document.pages[0].visible_diagnostics;
-        QCOMPARE(static_cast<int>(diags.size()), 4);
+        QCOMPARE(page.diagnostics.size(), std::size_t{4});
+        QVERIFY(preserves_diagnostics_and_appends_language_notice(page.diagnostics, diags));
         QVERIFY2(diags[0].message.find("Lower spec limit") != std::string::npos,
                  diags[0].message.c_str());
         QVERIFY2(diags[1].message.find("Upper spec limit") != std::string::npos,
@@ -5697,7 +5722,8 @@ private slots:
         const auto localized = localize_report_document(document);
 
         const auto& diags = localized.document.pages[0].visible_diagnostics;
-        QCOMPARE(static_cast<int>(diags.size()), 4);
+        QCOMPARE(page.diagnostics.size(), std::size_t{4});
+        QVERIFY(preserves_diagnostics_and_appends_language_notice(page.diagnostics, diags));
         QVERIFY2(
             diags[0].message.find("not silently imputed") != std::string::npos,
             diags[0].message.c_str());
@@ -6414,7 +6440,8 @@ private slots:
         const auto localized = localize_report_document(document);
         QVERIFY(!localized.document.pages.empty());
         const auto& diags = localized.document.pages[0].visible_diagnostics;
-        QCOMPARE(static_cast<int>(diags.size()), 16);
+        QCOMPARE(page.diagnostics.size(), std::size_t{16});
+        QVERIFY(preserves_diagnostics_and_appends_language_notice(page.diagnostics, diags));
         QCOMPARE(QString::fromStdString(diags[0].message),
                  QStringLiteral(
                      "Effective sample size is too small for AICc small-sample correction; "
@@ -6501,7 +6528,8 @@ private slots:
         const auto localized = localize_report_document(document);
         QVERIFY(!localized.document.pages.empty());
         const auto& diags = localized.document.pages[0].visible_diagnostics;
-        QCOMPARE(static_cast<int>(diags.size()), 22);
+        QCOMPARE(page.diagnostics.size(), std::size_t{22});
+        QVERIFY(preserves_diagnostics_and_appends_language_notice(page.diagnostics, diags));
         QCOMPARE(QString::fromStdString(diags[0].message),
                  QStringLiteral("Factor ID must not be empty."));
         QCOMPARE(QString::fromStdString(diags[3].message),
@@ -6588,7 +6616,8 @@ private slots:
         const auto localized = localize_report_document(document);
         QVERIFY(!localized.document.pages.empty());
         const auto& diags = localized.document.pages[0].visible_diagnostics;
-        QCOMPARE(static_cast<int>(diags.size()), 20);
+        QCOMPARE(page.diagnostics.size(), std::size_t{20});
+        QVERIFY(preserves_diagnostics_and_appends_language_notice(page.diagnostics, diags));
         QCOMPARE(QString::fromStdString(diags[0].message),
                  QStringLiteral("Unable to estimate process σ (moving range)."));
         QCOMPARE(QString::fromStdString(diags[5].message),
@@ -6677,7 +6706,8 @@ private slots:
         const auto localized = localize_report_document(document);
         QVERIFY(!localized.document.pages.empty());
         const auto& diags = localized.document.pages[0].visible_diagnostics;
-        QCOMPARE(static_cast<int>(diags.size()), 26);
+        QCOMPARE(page.diagnostics.size(), std::size_t{26});
+        QVERIFY(preserves_diagnostics_and_appends_language_notice(page.diagnostics, diags));
         QCOMPARE(QString::fromStdString(diags[0].message),
                  QStringLiteral("Two-sample equivalence skipped missing or invalid cells."));
         QCOMPARE(QString::fromStdString(diags[2].message),
@@ -7552,7 +7582,8 @@ private slots:
                  bullets[1].c_str());
 
         const auto& diags = localized.document.pages[0].visible_diagnostics;
-        QCOMPARE(static_cast<int>(diags.size()), 8);
+        QCOMPARE(page.diagnostics.size(), std::size_t{8});
+        QVERIFY(preserves_diagnostics_and_appends_language_notice(page.diagnostics, diags));
         QVERIFY2(diags[0].message.find("complete-case") != std::string::npos,
                  diags[0].message.c_str());
         QVERIFY2(diags[1].message.find("SE cannot be estimated") != std::string::npos,
@@ -7831,7 +7862,8 @@ private slots:
         QVERIFY2(plots[4].title.find("运行图") == std::string::npos, plots[4].title.c_str());
 
         const auto& diags = localized.document.pages[0].visible_diagnostics;
-        QCOMPARE(static_cast<int>(diags.size()), 4);
+        QCOMPARE(page.diagnostics.size(), std::size_t{4});
+        QVERIFY(preserves_diagnostics_and_appends_language_notice(page.diagnostics, diags));
         QVERIFY2(diags[0].message.find("Fisher exact test requires exactly 2×2")
                      != std::string::npos,
                  diags[0].message.c_str());
@@ -8021,7 +8053,8 @@ private slots:
                  interp[0].bullets[1].c_str());
 
         const auto& diags = localized.document.pages[0].visible_diagnostics;
-        QCOMPARE(static_cast<int>(diags.size()), 3);
+        QCOMPARE(page.diagnostics.size(), std::size_t{3});
+        QVERIFY(preserves_diagnostics_and_appends_language_notice(page.diagnostics, diags));
         QVERIFY2(diags[0].message.find("Stage column has missing labels")
                      != std::string::npos,
                  diags[0].message.c_str());
@@ -8104,7 +8137,8 @@ private slots:
                  tables[0].title.c_str());
 
         const auto& diags = localized.document.pages[0].visible_diagnostics;
-        QCOMPARE(static_cast<int>(diags.size()), 7);
+        QCOMPARE(page.diagnostics.size(), std::size_t{7});
+        QVERIFY(preserves_diagnostics_and_appends_language_notice(page.diagnostics, diags));
         QVERIFY2(diags[0].message.find("2-parameter Weibull") != std::string::npos,
                  diags[0].message.c_str());
         QVERIFY2(diags[0].message.find("model=weibull3") != std::string::npos,
@@ -8438,26 +8472,26 @@ private slots:
                  diags[2].message.c_str());
         QVERIFY2(diags[3].message.find("G chart requires at least two finite") != std::string::npos,
                  diags[3].message.c_str());
-        QVERIFY2(diags[8].message.find("T chart requires at least two positive") != std::string::npos,
+        QVERIFY2(diags[7].message.find("T chart requires at least two positive") != std::string::npos,
+                 diags[7].message.c_str());
+        QVERIFY2(diags[8].message.find("Weibull parameters not identifiable") != std::string::npos,
                  diags[8].message.c_str());
-        QVERIFY2(diags[9].message.find("Weibull parameters not identifiable") != std::string::npos,
+        QVERIFY2(diags[9].message.find("log-log regression") != std::string::npos,
                  diags[9].message.c_str());
-        QVERIFY2(diags[10].message.find("log-log regression") != std::string::npos,
-                 diags[10].message.c_str());
-        QVERIFY2(diags[12].message.find("non-positive shape") != std::string::npos,
+        QVERIFY2(diags[11].message.find("non-positive shape") != std::string::npos,
+                 diags[11].message.c_str());
+        QVERIFY2(diags[12].message.find("Interval plot has no valid groups") != std::string::npos,
                  diags[12].message.c_str());
-        QVERIFY2(diags[13].message.find("Interval plot has no valid groups") != std::string::npos,
-                 diags[13].message.c_str());
-        QVERIFY2(diags[15].message.find("complete observation rows") != std::string::npos,
-                 diags[15].message.c_str());
-        QVERIFY2(diags[17].message.find("Heatmap has no complete") != std::string::npos,
+        QVERIFY2(diags[14].message.find("complete observation rows") != std::string::npos,
+                 diags[14].message.c_str());
+        QVERIFY2(diags[16].message.find("Heatmap has no complete") != std::string::npos,
+                 diags[16].message.c_str());
+        QVERIFY2(diags[17].message.find("Duplicate time points") != std::string::npos,
                  diags[17].message.c_str());
-        QVERIFY2(diags[18].message.find("Duplicate time points") != std::string::npos,
+        QVERIFY2(diags[18].message.find("Irregular time spacing") != std::string::npos,
                  diags[18].message.c_str());
-        QVERIFY2(diags[19].message.find("Irregular time spacing") != std::string::npos,
-                 diags[19].message.c_str());
-        QVERIFY2(diags[21].message.find("complete regular X/Y/Z grid") != std::string::npos,
-                 diags[21].message.c_str());
+        QVERIFY2(diags[20].message.find("complete regular X/Y/Z grid") != std::string::npos,
+                 diags[20].message.c_str());
         QVERIFY2(diags[22].message.find("totals must be greater than 0") != std::string::npos,
                  diags[22].message.c_str());
 
@@ -8635,7 +8669,7 @@ private slots:
         QVERIFY(!localized.document.pages.empty());
 
         const auto& table = localized.document.pages[0].visible_tables.front();
-        QVERIFY2(table.rows[0][3].find("out-of-control stability-chart") != std::string::npos,
+        QVERIFY2(table.rows[0][3].find("stability chart has out-of-control points") != std::string::npos,
                  table.rows[0][3].c_str());
         QVERIFY2(table.rows[0][5].find("investigation hint only") != std::string::npos,
                  table.rows[0][5].c_str());
@@ -10489,7 +10523,7 @@ private slots:
         QVERIFY2(summary.find("类别数 =") == std::string::npos, summary.c_str());
 
         const auto& tables = localized.document.pages[0].visible_tables;
-        QCOMPARE(QString::fromStdString(tables[0].title), QStringLiteral("Process data"));
+        QCOMPARE(QString::fromStdString(tables[0].title), QStringLiteral("Process Data"));
         QCOMPARE(QString::fromStdString(tables[0].rows[0][0]),
                  QStringLiteral("Total defectives"));
         QCOMPARE(QString::fromStdString(tables[0].rows[1][0]),

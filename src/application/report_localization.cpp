@@ -95,6 +95,13 @@ std::string localize_known_plain_message(
     std::vector<domain::MissingTranslation>* missing_out)
 {
     static const std::pair<const char*, const char*> exact_ids[] = {
+        {"样本量不足。", "diag.insufficient_sample"},
+        {"存在大量删失。", "diag.heavy_censoring"},
+        {"未计算拟合优度。请检查有效类别及期望比例，修正后重新分析。", "interp.gof_invalid"},
+        {"证据类型 formula_reference；未宣称全域预测最优；非 vendor_oracle。",
+         "interp.bbd_design_honesty"},
+        {"证据类型 formula_reference；非 vendor_oracle / 商业软件对齐。",
+         "interp.ccd_design_honesty"},
         {"建议合并相邻类别后复算；当前 P 值可作为探索性证据。",
          "interp.gof_rec_merge_adjacent"},
         {"期望频数过低，建议先调整分组（合并类别）再进行拟合优度检验。",
@@ -2028,18 +2035,15 @@ std::string localize_spc_rule_action(
         {"调查混合总体或双群模式，按分组/批次复核。",
          "spc.rule.eight_beyond_1sigma.action"},
     };
-    // Strip trailing period variants for matching if needed.
-    std::string trimmed = action;
-    if (!trimmed.empty() && (trimmed.back() == '。' || trimmed.back() == '.')) {
-        // Keep as catalog includes Chinese period.
-    }
     for (const auto& [zh, id] : action_ids) {
-        if (trimmed == zh
-            || trimmed == domain::resolve_report_text(id, "en-US", nullptr).text) {
+        if (action == zh
+            || action == domain::resolve_report_text(id, "en-US", nullptr).text) {
             return domain::resolve_report_text(id, language, missing_out).text;
         }
     }
-    return localize_zh_payload_punctuation(std::move(trimmed), language);
+    // Other SPC fields may contain list separators. Keep them intact until
+    // their full explanations and trigger suffixes have been matched.
+    return action;
 }
 
 std::string localize_spc_rule_exact_map(
@@ -6423,8 +6427,10 @@ void localize_visibility_limitation_bullets(
                         "%1",
                         name);
                 } else if (starts_with(rest, "：")) {
-                    const std::string action = localize_spc_rule_action(
-                        rest.substr(std::string("：").size()), language, missing_out);
+                    const std::string action = localize_zh_payload_punctuation(
+                        localize_spc_rule_action(rest.substr(std::string("：").size()),
+                                                 language, missing_out),
+                        language);
                     bullet = replace_all_tokens(
                         domain::resolve_report_text(
                             "interp.spc_rule_triggered_action", language, missing_out)
@@ -8526,10 +8532,6 @@ void localize_visibility_limitation_bullets(
                      "interp.zone_chart_honesty"},
                     {"分辨率 III；非 CCD/BBD；非 Minitab golden。",
                      "interp.plackett_burman_honesty"},
-                    {"证据类型 formula_reference；未宣称全域预测最优；非 vendor_oracle。",
-                     "interp.bbd_design_honesty"},
-                    {"证据类型 formula_reference；非 vendor_oracle / 商业软件对齐。",
-                     "interp.ccd_design_honesty"},
                     {"分模式 R 为 cause-specific（竞争失效作右删失）formula_reference，不是 vendor_oracle；不得写成商业软件对齐。",
                      "interp.warranty_mode_r_honesty"},
                     {"与 correlation_plot 分流；非 Graph Builder。",
@@ -9418,9 +9420,9 @@ void localize_visible_tables(
                 }
                 const std::string localized_message =
                     localize_spc_rule_message(cell, language, missing_out);
-                if (localized_message != cell) {
-                    cell = localized_message;
-                }
+                cell = localized_message != cell
+                    ? localized_message
+                    : localize_zh_payload_punctuation(cell, language);
             }
         }
     }
@@ -10246,7 +10248,22 @@ void localize_visible_diagnostics(
         return;
     }
     for (domain::DiagnosticMessage& diagnostic : diagnostics) {
-        if (diagnostic.code == "expected_count_below_five") {
+        if (diagnostic.code == "invalid_test_proportion") {
+            diagnostic.message = domain::resolve_report_text(
+                "diag.gof_invalid_proportion", language, missing_out).text;
+        } else if (diagnostic.code == "proportion_count_mismatch") {
+            diagnostic.message = domain::resolve_report_text(
+                "diag.gof_proportion_count", language, missing_out).text;
+        } else if (diagnostic.code == "proportions_not_sum_to_one") {
+            diagnostic.message = domain::resolve_report_text(
+                "diag.gof_proportion_sum", language, missing_out).text;
+        } else if (diagnostic.code == "fine_gray_target_mode_not_found") {
+            diagnostic.message = domain::resolve_report_text(
+                "diag.fine_gray_target_mode_not_found", language, missing_out).text;
+        } else if (diagnostic.code == "nonnormal_method_note") {
+            diagnostic.message = domain::resolve_report_text(
+                "diag.cap.nonnormal_iso", language, missing_out).text;
+        } else if (diagnostic.code == "expected_count_below_five") {
             diagnostic.message = domain::resolve_report_text(
                 "interp.gof_diag_expected_lt5_cats", language, missing_out)
                                      .text;
@@ -11380,15 +11397,23 @@ void localize_parameter_summary(
         {"因子 = ", "param.summary.factors_eq"},
         {"目标 = ", "param.summary.target_eq"},
     };
-    // Longer tokens listed before shorter prefixes; Chinese producers → localize only.
-    for (const auto& [zh, id] : tokens) {
-        const std::string from = zh;
-        const std::string to =
-            domain::resolve_report_text(id, language, missing_out).text;
-        if (from.empty() || from == to) {
+    // Resolve more specific labels before their suffixes, e.g. 目标比例 before 比例.
+    static const auto ordered_tokens = [] {
+        std::vector<std::pair<std::string, const char*>> ordered(
+            std::begin(tokens), std::end(tokens));
+        std::stable_sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) {
+            return a.first.size() > b.first.size();
+        });
+        return ordered;
+    }();
+    for (const auto& [zh, id] : ordered_tokens) {
+        if (zh.empty() || summary.find(zh) == std::string::npos) {
             continue;
         }
-        replace_all_inplace(summary, from, to);
+        const auto to = domain::resolve_report_text(id, language, missing_out).text;
+        if (to != zh) {
+            replace_all_inplace(summary, zh, to);
+        }
     }
 }
 

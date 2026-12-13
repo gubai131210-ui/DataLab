@@ -16,6 +16,8 @@
 
 #include <QFile>
 #include <QFileInfo>
+#include <QProcess>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
@@ -58,6 +60,57 @@ using datalab::infrastructure::report_export_manifest_to_json;
 using datalab::infrastructure::run_optional_verapdf;
 
 namespace {
+
+// Keep byte size and rendered page content separate. A compressed PDF can
+// contain a string in metadata while the corresponding page omits it.
+struct InspectedPdf {
+    qint64 file_size = 0;
+    QStringList pages;
+
+    bool contains(const QByteArray& utf8) const
+    {
+        const auto needle = QString::fromUtf8(utf8).simplified();
+        return !needle.isEmpty() && std::any_of(pages.cbegin(), pages.cend(),
+            [&](const QString& page) { return page.contains(needle); });
+    }
+};
+
+InspectedPdf inspect_pdf(const QFile& file)
+{
+    // Test-only dependency. Keep PDFium and Python out of the desktop package.
+    const QString script = QStringLiteral(R"PY(
+import json, sys
+from contextlib import closing
+import pypdfium2 as pdfium
+pages = []
+with pdfium.PdfDocument(sys.argv[1]) as doc:
+    for i in range(len(doc)):
+        with closing(doc[i]) as page:
+            with closing(page.get_textpage()) as text:
+                pages.append(text.get_text_bounded())
+sys.stdout.buffer.write(json.dumps({"pages": pages}).encode("ascii"))
+)PY");
+    QProcess reader;
+    reader.start(qEnvironmentVariable("DATALAB_TEST_PYTHON", QStringLiteral("python")),
+                 {QStringLiteral("-B"), QStringLiteral("-c"), script, file.fileName()});
+    QVERIFY2(reader.waitForStarted(), qPrintable(reader.errorString()));
+    QVERIFY2(reader.waitForFinished(30000), qPrintable(reader.errorString()));
+    const QByteArray errors = reader.readAllStandardError();
+    QVERIFY2(reader.exitStatus() == QProcess::NormalExit && reader.exitCode() == 0,
+             errors.constData());
+    const auto result = QJsonDocument::fromJson(reader.readAllStandardOutput());
+    const auto pages = result.object().value(QStringLiteral("pages")).toArray();
+    QVERIFY2(!pages.isEmpty(), "PDFium could not read any pages");
+    InspectedPdf inspected;
+    inspected.file_size = file.size();
+    for (const auto& page : pages) {
+        inspected.pages.push_back(page.toString().simplified());
+    }
+    QVERIFY2(std::any_of(inspected.pages.cbegin(), inspected.pages.cend(),
+                        [](const QString& page) { return !page.isEmpty(); }),
+             "No page text could be extracted from the exported report");
+    return inspected;
+}
 
 DataTable sample_table()
 {
@@ -519,11 +572,8 @@ private slots:
             static_cast<int>(PdfComplianceStatus::unsupported));
     }
 
-    void optional_pdf_byte_scan_finds_report_id_and_facts_hash_literals()
+    void exported_pdf_displays_report_id_and_facts_hash()
     {
-        // Best-effort optional PDF "text extract": QPainter header embeds ASCII
-        // report_id / facts_hash. This is NOT full PDF text extraction and does
-        // not claim PDF/A/UA compliance.
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         const QString pdf_path = directory.filePath(QStringLiteral("scan.pdf"));
@@ -539,20 +589,20 @@ private slots:
 
         QFile pdf_file(pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = pdf_file.readAll();
-        QVERIFY(bytes.size() > 100);
+        const InspectedPdf bytes = inspect_pdf(pdf_file);
+        QVERIFY(bytes.file_size > 100);
         const QByteArray report_id =
             QByteArray::fromStdString(document.provenance.report_id);
         const QByteArray facts_hash =
             QByteArray::fromStdString(document.provenance.facts_hash);
         QVERIFY2(!report_id.isEmpty(), "sample document must carry report_id");
         QVERIFY2(
-            bytes.contains(report_id) || bytes.contains("report_id="),
-            "PDF should embed report_id header literal when QPainter draws ASCII");
+            bytes.contains(report_id),
+            "PDF page should display the report identifier");
         if (!facts_hash.isEmpty()) {
             QVERIFY2(
-                bytes.contains(facts_hash) || bytes.contains("facts_hash="),
-                "PDF should embed facts_hash header literal when present");
+                bytes.contains(facts_hash),
+                "PDF page should display the facts hash");
         }
     }
 
@@ -760,8 +810,8 @@ private slots:
         // Optional byte scan: report_id literal only — not a compliance proof.
         QFile pdf_file(exported.pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = pdf_file.readAll();
-        QVERIFY(bytes.size() > 500);
+        const InspectedPdf bytes = inspect_pdf(pdf_file);
+        QVERIFY(bytes.file_size > 500);
         const QByteArray report_id =
             QByteArray::fromStdString(document.provenance.report_id);
         QVERIFY2(
@@ -871,8 +921,8 @@ private slots:
 
         QFile pdf_file(exported.pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = pdf_file.readAll();
-        QVERIFY2(bytes.size() > 500, "audit PDF should contain drawn evidence appendix");
+        const InspectedPdf bytes = inspect_pdf(pdf_file);
+        QVERIFY2(bytes.file_size > 500, "audit PDF should contain drawn evidence appendix");
         QVERIFY2(
             bytes.contains("Dataset snapshot"),
             "PDF evidence appendix should render localized label_text_id");
@@ -922,7 +972,7 @@ private slots:
 
         QFile pdf_file(exported.pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = pdf_file.readAll();
+        const InspectedPdf bytes = inspect_pdf(pdf_file);
         QVERIFY2(
             bytes.contains("No displayable data"),
             "en-US PDF empty chart should render localized empty-state text");
@@ -973,7 +1023,7 @@ private slots:
 
         QFile pdf_file(exported.pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = pdf_file.readAll();
+        const InspectedPdf bytes = inspect_pdf(pdf_file);
         QVERIFY2(
             bytes.contains("No displayable data"),
             "en-US PDF all-excluded scatter should render localized empty-state text");
@@ -1116,8 +1166,8 @@ private slots:
 
         QFile pdf_file(exported.pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = pdf_file.readAll();
-        QVERIFY2(bytes.size() > 500, "warranty audit PDF should contain drawn content");
+        const InspectedPdf bytes = inspect_pdf(pdf_file);
+        QVERIFY2(bytes.file_size > 500, "warranty audit PDF should contain drawn content");
         QVERIFY2(
             bytes.contains("Warranty summary"),
             "en-US warranty PDF should render localized page/table title");
@@ -1143,7 +1193,7 @@ private slots:
 
         auto export_warranty_pdf = [&](const DataTable& table,
                                        const AnalysisConfiguration& configuration,
-                                       const QString& file_stem) -> QByteArray {
+                                       const QString& file_stem) -> InspectedPdf {
             OutputPage page =
                 AnalysisService::reliability_warranty(table, configuration);
             InterpretationService::enrich(page);
@@ -1165,7 +1215,7 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
         DataTable invalid_table;
@@ -1189,7 +1239,7 @@ private slots:
             QString::fromStdString(invalid_page.diagnostics.front().code),
             QStringLiteral("invalid_exposure_value"));
 
-        const QByteArray invalid_bytes = export_warranty_pdf(
+        const InspectedPdf invalid_bytes = export_warranty_pdf(
             invalid_table,
             invalid_cfg,
             QStringLiteral("warranty_invalid_exposure_en"));
@@ -1221,7 +1271,7 @@ private slots:
             QString::fromStdString(zero_page.diagnostics.front().code),
             QStringLiteral("warranty_zero_exposure"));
 
-        const QByteArray zero_bytes = export_warranty_pdf(
+        const InspectedPdf zero_bytes = export_warranty_pdf(
             zero_table,
             zero_cfg,
             QStringLiteral("warranty_zero_exposure_en"));
@@ -1315,7 +1365,7 @@ private slots:
 
         QFile pdf_file(exported.pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = pdf_file.readAll();
+        const InspectedPdf bytes = inspect_pdf(pdf_file);
         QVERIFY2(
             bytes.contains("not silently imputed"),
             "en-US PDF should render localized invalid exposure diagnostic");
@@ -1455,7 +1505,7 @@ private slots:
         assert_zero_exposure_en(audit_doc, "audit en-US");
 
         auto export_bytes = [&](const ReportDocument& document,
-                                const QString& filename) -> QByteArray {
+                                const QString& filename) -> InspectedPdf {
             QTemporaryDir directory;
             QVERIFY2(directory.isValid(), "temp dir required for PDF export");
             const QString pdf_path = directory.filePath(filename);
@@ -1466,10 +1516,10 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
-        const QByteArray audit_bytes =
+        const InspectedPdf audit_bytes =
             export_bytes(audit_doc, QStringLiteral("warranty_zero_exposure_audit_en.pdf"));
         QVERIFY2(
             audit_bytes.contains("silent fallback"),
@@ -1558,7 +1608,7 @@ private slots:
 
         QFile pdf_file(exported.pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = pdf_file.readAll();
+        const InspectedPdf bytes = inspect_pdf(pdf_file);
         QVERIFY2(
             bytes.contains("column sum and ignores the scalar"),
             "en-US PDF should render localized exposure override diagnostic");
@@ -1649,8 +1699,8 @@ private slots:
 
         QFile pdf_file(exported.pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = pdf_file.readAll();
-        QVERIFY2(bytes.size() > 800, "strata warranty PDF should contain multiple tables");
+        const InspectedPdf bytes = inspect_pdf(pdf_file);
+        QVERIFY2(bytes.file_size > 800, "strata warranty PDF should contain multiple tables");
         QVERIFY2(
             bytes.contains("Failure-mode denominator trace"),
             "en-US PDF should render localized stratum table title");
@@ -1716,7 +1766,7 @@ private slots:
         QCOMPARE(engineer_doc.provenance.facts_hash, audit_doc.provenance.facts_hash);
 
         auto export_bytes = [&](const ReportDocument& document,
-                                const QString& filename) -> QByteArray {
+                                const QString& filename) -> InspectedPdf {
             QTemporaryDir directory;
             QVERIFY2(directory.isValid(), "temp dir required for PDF export");
             const QString pdf_path = directory.filePath(filename);
@@ -1731,14 +1781,14 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
-        const QByteArray customer_bytes =
+        const InspectedPdf customer_bytes =
             export_bytes(customer_doc, QStringLiteral("warranty_customer_en.pdf"));
-        const QByteArray engineer_bytes =
+        const InspectedPdf engineer_bytes =
             export_bytes(engineer_doc, QStringLiteral("warranty_engineer_en.pdf"));
-        const QByteArray audit_bytes =
+        const InspectedPdf audit_bytes =
             export_bytes(audit_doc, QStringLiteral("warranty_audit_en.pdf"));
 
         QVERIFY2(
@@ -1751,7 +1801,7 @@ private slots:
             !customer_bytes.contains("Claims per 1000"),
             "customer PDF must omit warranty statistic table rows");
 
-        for (const QByteArray& bytes :
+        for (const InspectedPdf& bytes :
              {engineer_bytes, audit_bytes}) {
             QVERIFY2(
                 bytes.contains("Warranty summary"),
@@ -1826,7 +1876,7 @@ private slots:
         QCOMPARE(engineer_doc.provenance.facts_hash, audit_doc.provenance.facts_hash);
 
         auto export_bytes = [&](const ReportDocument& document,
-                                const QString& filename) -> QByteArray {
+                                const QString& filename) -> InspectedPdf {
             QTemporaryDir directory;
             QVERIFY2(directory.isValid(), "temp dir required for PDF export");
             const QString pdf_path = directory.filePath(filename);
@@ -1841,14 +1891,14 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
-        const QByteArray customer_bytes =
+        const InspectedPdf customer_bytes =
             export_bytes(customer_doc, QStringLiteral("warranty_summary_customer_en.pdf"));
-        const QByteArray engineer_bytes =
+        const InspectedPdf engineer_bytes =
             export_bytes(engineer_doc, QStringLiteral("warranty_summary_engineer_en.pdf"));
-        const QByteArray audit_bytes =
+        const InspectedPdf audit_bytes =
             export_bytes(audit_doc, QStringLiteral("warranty_summary_audit_en.pdf"));
 
         QVERIFY2(
@@ -1861,7 +1911,7 @@ private slots:
             !customer_bytes.contains("Failure-mode denominator trace"),
             "scalar warranty customer PDF must not include stratum table");
 
-        for (const QByteArray& bytes : {engineer_bytes, audit_bytes}) {
+        for (const InspectedPdf& bytes : {engineer_bytes, audit_bytes}) {
             QVERIFY2(
                 bytes.contains("Warranty summary"),
                 "engineer/audit PDF should render localized page title");
@@ -1964,7 +2014,7 @@ private slots:
 
         QFile pdf_file(exported.pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = pdf_file.readAll();
+        const InspectedPdf bytes = inspect_pdf(pdf_file);
         QVERIFY2(
             bytes.contains("Johnson-transform process capability"),
             "en-US PDF should render localized Johnson capability page title");
@@ -2115,7 +2165,7 @@ private slots:
 
         QFile pdf_file(exported.pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = pdf_file.readAll();
+        const InspectedPdf bytes = inspect_pdf(pdf_file);
         QVERIFY2(
             bytes.contains("outside the Johnson transform support"),
             "en-US PDF should render localized Johnson spec-outside diagnostic");
@@ -2236,7 +2286,7 @@ private slots:
             "audit en-US keeps johnson_spec_limit limiting gate ref");
 
         auto export_bytes = [&](const ReportDocument& document,
-                                const QString& filename) -> QByteArray {
+                                const QString& filename) -> InspectedPdf {
             QTemporaryDir directory;
             QVERIFY2(directory.isValid(), "temp dir required for PDF export");
             const QString pdf_path = directory.filePath(filename);
@@ -2247,17 +2297,17 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
-        const QByteArray customer_bytes =
+        const InspectedPdf customer_bytes =
             export_bytes(customer_doc, QStringLiteral("johnson_spec_outside_customer_en.pdf"));
-        const QByteArray engineer_bytes =
+        const InspectedPdf engineer_bytes =
             export_bytes(engineer_doc, QStringLiteral("johnson_spec_outside_engineer_en.pdf"));
-        const QByteArray audit_bytes =
+        const InspectedPdf audit_bytes =
             export_bytes(audit_doc, QStringLiteral("johnson_spec_outside_audit_en.pdf"));
 
-        for (const QByteArray& bytes : {customer_bytes, engineer_bytes, audit_bytes}) {
+        for (const InspectedPdf& bytes : {customer_bytes, engineer_bytes, audit_bytes}) {
             QVERIFY2(
                 bytes.contains("outside the Johnson transform support"),
                 "en-US PDF should render localized spec-outside diagnostic");
@@ -2332,7 +2382,7 @@ private slots:
         QCOMPARE(engineer_doc.provenance.facts_hash, audit_doc.provenance.facts_hash);
 
         auto export_bytes = [&](const ReportDocument& document,
-                                const QString& filename) -> QByteArray {
+                                const QString& filename) -> InspectedPdf {
             QTemporaryDir directory;
             QVERIFY2(directory.isValid(), "temp dir required for PDF export");
             const QString pdf_path = directory.filePath(filename);
@@ -2343,14 +2393,14 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
-        const QByteArray customer_bytes =
+        const InspectedPdf customer_bytes =
             export_bytes(customer_doc, QStringLiteral("johnson_customer_en.pdf"));
-        const QByteArray engineer_bytes =
+        const InspectedPdf engineer_bytes =
             export_bytes(engineer_doc, QStringLiteral("johnson_engineer_en.pdf"));
-        const QByteArray audit_bytes =
+        const InspectedPdf audit_bytes =
             export_bytes(audit_doc, QStringLiteral("johnson_audit_en.pdf"));
 
         QVERIFY2(
@@ -2363,7 +2413,7 @@ private slots:
             !customer_bytes.contains("Selected Family"),
             "customer PDF must omit Johnson transform statistic table rows");
 
-        for (const QByteArray& bytes : {engineer_bytes, audit_bytes}) {
+        for (const InspectedPdf& bytes : {engineer_bytes, audit_bytes}) {
             QVERIFY2(
                 bytes.contains("Johnson-transform process capability"),
                 "engineer/audit PDF should render localized page title");
@@ -2473,8 +2523,8 @@ private slots:
 
         QFile pdf_file(exported.pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = pdf_file.readAll();
-        QVERIFY2(bytes.size() > 800, "normal capability audit PDF should contain content");
+        const InspectedPdf bytes = inspect_pdf(pdf_file);
+        QVERIFY2(bytes.file_size > 800, "normal capability audit PDF should contain content");
         QVERIFY2(
             bytes.contains("Normal process capability analysis"),
             "en-US PDF should render localized normal capability page title");
@@ -2578,7 +2628,7 @@ private slots:
         QCOMPARE(engineer_doc.provenance.facts_hash, audit_doc.provenance.facts_hash);
 
         auto export_bytes = [&](const ReportDocument& document,
-                                const QString& filename) -> QByteArray {
+                                const QString& filename) -> InspectedPdf {
             QTemporaryDir directory;
             QVERIFY2(directory.isValid(), "temp dir required for PDF export");
             const QString pdf_path = directory.filePath(filename);
@@ -2589,14 +2639,14 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
-        const QByteArray customer_bytes =
+        const InspectedPdf customer_bytes =
             export_bytes(customer_doc, QStringLiteral("normal_cap_customer_en.pdf"));
-        const QByteArray engineer_bytes =
+        const InspectedPdf engineer_bytes =
             export_bytes(engineer_doc, QStringLiteral("normal_cap_engineer_en.pdf"));
-        const QByteArray audit_bytes =
+        const InspectedPdf audit_bytes =
             export_bytes(audit_doc, QStringLiteral("normal_cap_audit_en.pdf"));
 
         QVERIFY2(
@@ -2609,7 +2659,7 @@ private slots:
             !customer_bytes.contains("Capability indices"),
             "customer PDF must omit capability statistic table rows");
 
-        for (const QByteArray& bytes : {engineer_bytes, audit_bytes}) {
+        for (const InspectedPdf& bytes : {engineer_bytes, audit_bytes}) {
             QVERIFY2(
                 bytes.contains("Normal process capability analysis"),
                 "engineer/audit PDF should render localized page title");
@@ -2704,7 +2754,7 @@ private slots:
              "Evidence appendix"});
 
         auto export_bytes = [&](const ReportDocument& document,
-                                const QString& filename) -> QByteArray {
+                                const QString& filename) -> InspectedPdf {
             QTemporaryDir directory;
             QVERIFY2(directory.isValid(), "temp dir required for PDF export");
             const QString pdf_path = directory.filePath(filename);
@@ -2715,12 +2765,12 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
-        const QByteArray en_bytes =
+        const InspectedPdf en_bytes =
             export_bytes(doc_en, QStringLiteral("pinlength_cap_en.pdf"));
-        const QByteArray zh_bytes =
+        const InspectedPdf zh_bytes =
             export_bytes(doc_zh, QStringLiteral("pinlength_cap_zh.pdf"));
 
         QVERIFY2(
@@ -2779,18 +2829,18 @@ private slots:
             document.pages[0].source_page.title,
             std::string("Nonnormal process capability"));
 
-        bool saw_zscore_diagnostic = false;
+        bool saw_method_diagnostic = false;
         bool saw_stability_diagnostic = false;
         for (const auto& diagnostic : document.pages[0].visible_diagnostics) {
-            if (diagnostic.code == "nonnormal_z_score_formula_reference") {
-                saw_zscore_diagnostic = true;
+            if (diagnostic.code == "nonnormal_method_note") {
+                saw_method_diagnostic = true;
                 QVERIFY2(
                     diagnostic.message.find("Nonnormal capability computes Pp/Ppk")
                         != std::string::npos,
-                    "localized nonnormal Z-score diagnostic must be en-US");
+                    "localized nonnormal method diagnostic must be en-US");
                 QVERIFY2(
                     diagnostic.message.find("非正态能力") == std::string::npos,
-                    "nonnormal Z-score diagnostic must not leak Chinese");
+                    "nonnormal method diagnostic must not leak Chinese");
             }
             if (diagnostic.code == "capability_stability_prerequisite"
                 || diagnostic.code == "capability_pass_fail_blocked_by_stability_prerequisite") {
@@ -2798,8 +2848,8 @@ private slots:
             }
         }
         QVERIFY2(
-            saw_zscore_diagnostic,
-            "audit visible_diagnostics must include nonnormal Z-score formula_reference");
+            saw_method_diagnostic,
+            "audit visible_diagnostics must include nonnormal capability method");
         QVERIFY2(
             saw_stability_diagnostic,
             "audit visible_diagnostics must include stability/pass-fail gate diagnostic");
@@ -2834,15 +2884,15 @@ private slots:
 
         QFile pdf_file(exported.pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = pdf_file.readAll();
-        QVERIFY2(bytes.size() > 800, "nonnormal capability audit PDF should contain content");
+        const InspectedPdf bytes = inspect_pdf(pdf_file);
+        QVERIFY2(bytes.file_size > 800, "nonnormal capability audit PDF should contain content");
         QVERIFY2(
             bytes.contains("Nonnormal process capability"),
             "en-US PDF should render localized nonnormal capability page title");
         QVERIFY2(
             bytes.contains("Nonnormal capability computes Pp/Ppk")
                 || bytes.contains("formula reference"),
-            "en-US PDF should render localized nonnormal Z-score diagnostic");
+            "en-US PDF should render localized nonnormal method diagnostic");
         QVERIFY2(
             bytes.contains("Capability stability/normality prerequisite unmet")
                 || bytes.contains("pass/fail blocked"),
@@ -2930,7 +2980,7 @@ private slots:
         QCOMPARE(engineer_doc.provenance.facts_hash, audit_doc.provenance.facts_hash);
 
         auto export_bytes = [&](const ReportDocument& document,
-                                const QString& filename) -> QByteArray {
+                                const QString& filename) -> InspectedPdf {
             QTemporaryDir directory;
             QVERIFY2(directory.isValid(), "temp dir required for PDF export");
             const QString pdf_path = directory.filePath(filename);
@@ -2941,28 +2991,27 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
-        const QByteArray customer_bytes =
+        const InspectedPdf customer_bytes =
             export_bytes(customer_doc, QStringLiteral("nonnormal_cap_customer_en.pdf"));
-        const QByteArray engineer_bytes =
+        const InspectedPdf engineer_bytes =
             export_bytes(engineer_doc, QStringLiteral("nonnormal_cap_engineer_en.pdf"));
-        const QByteArray audit_bytes =
+        const InspectedPdf audit_bytes =
             export_bytes(audit_doc, QStringLiteral("nonnormal_cap_audit_en.pdf"));
 
         QVERIFY2(
             customer_bytes.contains("Nonnormal process capability"),
             "customer PDF should still render localized page title");
         QVERIFY2(
-            customer_bytes.contains("Nonnormal capability computes Pp/Ppk")
-                || customer_bytes.contains("formula reference"),
-            "customer PDF should retain nonnormal Z-score warning diagnostic");
+            customer_bytes.contains("Capability stability prerequisite"),
+            "customer PDF should retain the capability stability warning");
         QVERIFY2(
             !customer_bytes.contains("Capability indices"),
             "customer PDF must omit nonnormal capability statistic table rows");
 
-        for (const QByteArray& bytes : {engineer_bytes, audit_bytes}) {
+        for (const InspectedPdf& bytes : {engineer_bytes, audit_bytes}) {
             QVERIFY2(
                 bytes.contains("Nonnormal process capability"),
                 "engineer/audit PDF should render localized page title");
@@ -3064,7 +3113,7 @@ private slots:
 
         QFile pdf_file(exported.pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = pdf_file.readAll();
+        const InspectedPdf bytes = inspect_pdf(pdf_file);
         QVERIFY2(
             bytes.contains("Box-Cox transformation"),
             "en-US PDF should render localized Box-Cox page title");
@@ -3137,7 +3186,7 @@ private slots:
         QCOMPARE(engineer_doc.provenance.facts_hash, audit_doc.provenance.facts_hash);
 
         auto export_bytes = [&](const ReportDocument& document,
-                                const QString& filename) -> QByteArray {
+                                const QString& filename) -> InspectedPdf {
             QTemporaryDir directory;
             QVERIFY2(directory.isValid(), "temp dir required for PDF export");
             const QString pdf_path = directory.filePath(filename);
@@ -3148,14 +3197,14 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
-        const QByteArray customer_bytes =
+        const InspectedPdf customer_bytes =
             export_bytes(customer_doc, QStringLiteral("box_cox_customer_en.pdf"));
-        const QByteArray engineer_bytes =
+        const InspectedPdf engineer_bytes =
             export_bytes(engineer_doc, QStringLiteral("box_cox_engineer_en.pdf"));
-        const QByteArray audit_bytes =
+        const InspectedPdf audit_bytes =
             export_bytes(audit_doc, QStringLiteral("box_cox_audit_en.pdf"));
 
         QVERIFY2(
@@ -3171,7 +3220,7 @@ private slots:
             !customer_bytes.contains("Transform parameters"),
             "customer PDF must omit Box-Cox transform parameter table");
 
-        for (const QByteArray& bytes : {engineer_bytes, audit_bytes}) {
+        for (const InspectedPdf& bytes : {engineer_bytes, audit_bytes}) {
             QVERIFY2(
                 bytes.contains("Box-Cox transformation"),
                 "engineer/audit PDF should render localized page title");
@@ -3304,7 +3353,7 @@ private slots:
 
         QFile pdf_file(exported.pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = pdf_file.readAll();
+        const InspectedPdf bytes = inspect_pdf(pdf_file);
         QVERIFY2(
             bytes.contains("Lower spec limit cannot be transformed"),
             "en-US PDF should render localized invalid LSL diagnostic");
@@ -3421,7 +3470,7 @@ private slots:
             "customer en-US should include risk-level invalid spec diagnostic");
 
         auto export_bytes = [&](const ReportDocument& document,
-                                const QString& filename) -> QByteArray {
+                                const QString& filename) -> InspectedPdf {
             QTemporaryDir directory;
             QVERIFY2(directory.isValid(), "temp dir required for PDF export");
             const QString pdf_path = directory.filePath(filename);
@@ -3432,17 +3481,17 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
-        const QByteArray customer_bytes =
+        const InspectedPdf customer_bytes =
             export_bytes(customer_doc, QStringLiteral("box_cox_invalid_spec_customer_en.pdf"));
-        const QByteArray engineer_bytes =
+        const InspectedPdf engineer_bytes =
             export_bytes(engineer_doc, QStringLiteral("box_cox_invalid_spec_engineer_en.pdf"));
-        const QByteArray audit_bytes =
+        const InspectedPdf audit_bytes =
             export_bytes(audit_doc, QStringLiteral("box_cox_invalid_spec_audit_en.pdf"));
 
-        for (const QByteArray& bytes :
+        for (const InspectedPdf& bytes :
              {customer_bytes, engineer_bytes, audit_bytes}) {
             QVERIFY2(
                 bytes.contains("Lower spec limit cannot be transformed"),
@@ -3550,7 +3599,7 @@ private slots:
 
         QFile pdf_file(exported.pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = pdf_file.readAll();
+        const InspectedPdf bytes = inspect_pdf(pdf_file);
         QVERIFY2(
             bytes.contains("Box-Cox transformation"),
             "en-US PDF should render localized Box-Cox page title");
@@ -3652,7 +3701,7 @@ private slots:
 
         QFile pdf_file(exported.pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = pdf_file.readAll();
+        const InspectedPdf bytes = inspect_pdf(pdf_file);
         QVERIFY2(
             bytes.contains("Scatterplot (faceted)"),
             "en-US PDF should render localized faceted scatter page title");
@@ -3729,7 +3778,7 @@ private slots:
         QCOMPARE(engineer_doc.provenance.facts_hash, audit_doc.provenance.facts_hash);
 
         auto export_bytes = [&](const ReportDocument& document,
-                                const QString& filename) -> QByteArray {
+                                const QString& filename) -> InspectedPdf {
             QTemporaryDir directory;
             QVERIFY2(directory.isValid(), "temp dir required for PDF export");
             const QString pdf_path = directory.filePath(filename);
@@ -3740,14 +3789,14 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
-        const QByteArray customer_bytes =
+        const InspectedPdf customer_bytes =
             export_bytes(customer_doc, QStringLiteral("graph_scatter_customer_en.pdf"));
-        const QByteArray engineer_bytes =
+        const InspectedPdf engineer_bytes =
             export_bytes(engineer_doc, QStringLiteral("graph_scatter_engineer_en.pdf"));
-        const QByteArray audit_bytes =
+        const InspectedPdf audit_bytes =
             export_bytes(audit_doc, QStringLiteral("graph_scatter_audit_en.pdf"));
 
         QVERIFY2(
@@ -3760,7 +3809,7 @@ private slots:
             !customer_bytes.contains("Display N ="),
             "customer PDF must omit engineer-only display/analysis counts");
 
-        for (const QByteArray& bytes : {engineer_bytes, audit_bytes}) {
+        for (const InspectedPdf& bytes : {engineer_bytes, audit_bytes}) {
             QVERIFY2(
                 bytes.contains("Scatterplot (faceted)"),
                 "engineer/audit PDF should render localized page title");
@@ -3845,7 +3894,7 @@ private slots:
         QVERIFY(engineer_doc.pages[0].show_parameter_summary);
 
         auto export_bytes = [&](const ReportDocument& document,
-                                const QString& filename) -> QByteArray {
+                                const QString& filename) -> InspectedPdf {
             QTemporaryDir directory;
             QVERIFY2(directory.isValid(), "temp dir required for PDF export");
             const QString pdf_path = directory.filePath(filename);
@@ -3856,14 +3905,14 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
-        const QByteArray customer_bytes =
+        const InspectedPdf customer_bytes =
             export_bytes(customer_doc, QStringLiteral("graph_bar_customer_en.pdf"));
-        const QByteArray engineer_bytes =
+        const InspectedPdf engineer_bytes =
             export_bytes(engineer_doc, QStringLiteral("graph_bar_engineer_en.pdf"));
-        const QByteArray audit_bytes =
+        const InspectedPdf audit_bytes =
             export_bytes(audit_doc, QStringLiteral("graph_bar_audit_en.pdf"));
 
         QVERIFY2(
@@ -3873,7 +3922,7 @@ private slots:
             !customer_bytes.contains("Category ="),
             "customer PDF must omit engineer-only category parameter summary");
 
-        for (const QByteArray& bytes : {engineer_bytes, audit_bytes}) {
+        for (const InspectedPdf& bytes : {engineer_bytes, audit_bytes}) {
             QVERIFY2(
                 bytes.contains("Bar chart (faceted)"),
                 "engineer/audit PDF should render localized page title");
@@ -3916,7 +3965,7 @@ private slots:
         qputenv("DATALAB_PAC", QByteArray());
 
         auto export_localized_pdf = [&](const OutputPage& page,
-                                        const QString& filename) -> QByteArray {
+                                        const QString& filename) -> InspectedPdf {
             auto profile = make_report_profile(ReportTemplateKind::engineer);
             profile.locale.language_tag = "en-US";
             ReportDocument document =
@@ -3932,7 +3981,7 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
         AnalysisConfiguration bar_configuration;
@@ -3950,7 +3999,7 @@ private slots:
         QVERIFY(bar_page.plots.size() >= 2);
         QVERIFY(bar_page.facts.eda->hidden_excluded_distinct);
 
-        const QByteArray bar_bytes = export_localized_pdf(
+        const InspectedPdf bar_bytes = export_localized_pdf(
             bar_page, QStringLiteral("graph_facet_bar_en.pdf"));
         QVERIFY2(
             bar_bytes.contains("Bar chart (faceted)"),
@@ -3997,7 +4046,7 @@ private slots:
         }
         QVERIFY(saw_density_mark_note);
 
-        const QByteArray density_bytes = export_localized_pdf(
+        const InspectedPdf density_bytes = export_localized_pdf(
             density_page, QStringLiteral("graph_facet_density_en.pdf"));
         QVERIFY2(
             density_bytes.contains("Density plot (faceted)"),
@@ -4043,7 +4092,7 @@ private slots:
         qputenv("DATALAB_PAC", QByteArray());
 
         auto export_localized_pdf = [&](const OutputPage& page,
-                                        const QString& filename) -> QByteArray {
+                                        const QString& filename) -> InspectedPdf {
             auto profile = make_report_profile(ReportTemplateKind::engineer);
             profile.locale.language_tag = "en-US";
             ReportDocument document =
@@ -4059,7 +4108,7 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
         AnalysisConfiguration interval_configuration;
@@ -4079,7 +4128,7 @@ private slots:
         QVERIFY(interval_page.plots.size() >= 2);
         QCOMPARE(interval_page.facts.eda->facet_truncated_levels, std::size_t{1});
 
-        const QByteArray interval_bytes = export_localized_pdf(
+        const InspectedPdf interval_bytes = export_localized_pdf(
             interval_page, QStringLiteral("graph_facet_interval_en.pdf"));
         QVERIFY2(
             interval_bytes.contains("Interval scatterplot (faceted)"),
@@ -4126,7 +4175,7 @@ private slots:
         QVERIFY(violin_page.facts.eda->facet_enabled);
         QVERIFY(violin_page.plots.size() >= 2);
 
-        const QByteArray violin_bytes = export_localized_pdf(
+        const InspectedPdf violin_bytes = export_localized_pdf(
             violin_page, QStringLiteral("graph_facet_violin_en.pdf"));
         QVERIFY2(
             violin_bytes.contains("Violin plot (faceted)"),
@@ -4229,7 +4278,7 @@ private slots:
 
         QFile pdf_file(exported.pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = pdf_file.readAll();
+        const InspectedPdf bytes = inspect_pdf(pdf_file);
         QVERIFY2(
             bytes.contains("Hexbin (faceted)"),
             "en-US PDF should render localized faceted hexbin page title");
@@ -4349,7 +4398,7 @@ private slots:
 
         QFile pdf_file(exported.pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = pdf_file.readAll();
+        const InspectedPdf bytes = inspect_pdf(pdf_file);
         QVERIFY2(
             bytes.contains("Hexbin (faceted)"),
             "en-US PDF should render localized hexbin page title");
@@ -4475,7 +4524,7 @@ private slots:
             "audit en-US keeps hexbin rectangular-bin limiting gate ref");
 
         auto export_bytes = [&](const ReportDocument& document,
-                                const QString& filename) -> QByteArray {
+                                const QString& filename) -> InspectedPdf {
             QTemporaryDir directory;
             QVERIFY2(directory.isValid(), "temp dir required for PDF export");
             const QString pdf_path = directory.filePath(filename);
@@ -4486,14 +4535,14 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
-        const QByteArray customer_bytes =
+        const InspectedPdf customer_bytes =
             export_bytes(customer_doc, QStringLiteral("graph_hexbin_customer_en.pdf"));
-        const QByteArray engineer_bytes =
+        const InspectedPdf engineer_bytes =
             export_bytes(engineer_doc, QStringLiteral("graph_hexbin_engineer_en.pdf"));
-        const QByteArray audit_bytes =
+        const InspectedPdf audit_bytes =
             export_bytes(audit_doc, QStringLiteral("graph_hexbin_audit_en.pdf"));
 
         QVERIFY2(
@@ -4503,7 +4552,7 @@ private slots:
             !customer_bytes.contains("Facet ="),
             "customer PDF must omit engineer-only facet parameter summary");
 
-        for (const QByteArray& bytes : {engineer_bytes, audit_bytes}) {
+        for (const InspectedPdf& bytes : {engineer_bytes, audit_bytes}) {
             QVERIFY2(
                 bytes.contains("Hexbin (faceted)"),
                 "engineer/audit PDF should render localized page title");
@@ -4629,7 +4678,7 @@ private slots:
 
         QFile pdf_file(exported.pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = pdf_file.readAll();
+        const InspectedPdf bytes = inspect_pdf(pdf_file);
         QVERIFY2(
             bytes.contains("Density plot (faceted)"),
             "en-US PDF should render localized density page title");
@@ -4747,7 +4796,7 @@ private slots:
             "audit en-US keeps density curve honesty limiting gate ref");
 
         auto export_bytes = [&](const ReportDocument& document,
-                                const QString& filename) -> QByteArray {
+                                const QString& filename) -> InspectedPdf {
             QTemporaryDir directory;
             QVERIFY2(directory.isValid(), "temp dir required for PDF export");
             const QString pdf_path = directory.filePath(filename);
@@ -4758,14 +4807,14 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
-        const QByteArray customer_bytes =
+        const InspectedPdf customer_bytes =
             export_bytes(customer_doc, QStringLiteral("graph_density_customer_en.pdf"));
-        const QByteArray engineer_bytes =
+        const InspectedPdf engineer_bytes =
             export_bytes(engineer_doc, QStringLiteral("graph_density_engineer_en.pdf"));
-        const QByteArray audit_bytes =
+        const InspectedPdf audit_bytes =
             export_bytes(audit_doc, QStringLiteral("graph_density_audit_en.pdf"));
 
         QVERIFY2(
@@ -4775,7 +4824,7 @@ private slots:
             !customer_bytes.contains("Facet ="),
             "customer PDF must omit engineer-only facet parameter summary");
 
-        for (const QByteArray& bytes : {engineer_bytes, audit_bytes}) {
+        for (const InspectedPdf& bytes : {engineer_bytes, audit_bytes}) {
             QVERIFY2(
                 bytes.contains("Density curves are continuous KDE grids"),
                 "engineer/audit PDF should render localized density honesty diagnostic");
@@ -4815,7 +4864,7 @@ private slots:
 
         auto export_localized_pdf = [&](const DataTable& table,
                                         const OutputPage& page,
-                                        const QString& filename) -> QByteArray {
+                                        const QString& filename) -> InspectedPdf {
             auto profile = make_report_profile(ReportTemplateKind::engineer);
             profile.locale.language_tag = "en-US";
             ReportDocument document =
@@ -4831,7 +4880,7 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
         DataTable contour_table;
@@ -4871,7 +4920,7 @@ private slots:
         QVERIFY(contour_page.plots.size() >= 2);
         QCOMPARE(contour_page.facts.eda->facet_truncated_levels, std::size_t{1});
 
-        const QByteArray contour_bytes = export_localized_pdf(
+        const InspectedPdf contour_bytes = export_localized_pdf(
             contour_table,
             contour_page,
             QStringLiteral("graph_facet_contour_en.pdf"));
@@ -4923,7 +4972,7 @@ private slots:
         QVERIFY(matrix_page.plots.size() >= 2);
         QCOMPARE(matrix_page.facts.eda->facet_truncated_levels, std::size_t{1});
 
-        const QByteArray matrix_bytes = export_localized_pdf(
+        const InspectedPdf matrix_bytes = export_localized_pdf(
             matrix_table,
             matrix_page,
             QStringLiteral("graph_facet_matrix_en.pdf"));
@@ -4962,7 +5011,7 @@ private slots:
 
         auto export_localized_pdf = [&](const DataTable& table,
                                         const OutputPage& page,
-                                        const QString& filename) -> QByteArray {
+                                        const QString& filename) -> InspectedPdf {
             auto profile = make_report_profile(ReportTemplateKind::engineer);
             profile.locale.language_tag = "en-US";
             ReportDocument document =
@@ -4978,7 +5027,7 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
         DataTable bubble_table;
@@ -5017,7 +5066,7 @@ private slots:
         }
         QVERIFY(saw_visibility_contract);
 
-        const QByteArray bubble_bytes = export_localized_pdf(
+        const InspectedPdf bubble_bytes = export_localized_pdf(
             bubble_table,
             bubble_page,
             QStringLiteral("graph_facet_bubble_en.pdf"));
@@ -5116,7 +5165,7 @@ private slots:
         }
         QVERIFY(saw_overlap_diagnostic_en);
 
-        const QByteArray series_bytes = export_localized_pdf(
+        const InspectedPdf series_bytes = export_localized_pdf(
             series_table,
             series_page,
             QStringLiteral("graph_facet_time_series_en.pdf"));
@@ -5167,7 +5216,7 @@ private slots:
 
         auto export_localized_pdf = [&](const DataTable& table,
                                         const OutputPage& page,
-                                        const QString& filename) -> QByteArray {
+                                        const QString& filename) -> InspectedPdf {
             auto profile = make_report_profile(ReportTemplateKind::engineer);
             profile.locale.language_tag = "en-US";
             ReportDocument document =
@@ -5183,7 +5232,7 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
         DataTable area_table;
@@ -5215,7 +5264,7 @@ private slots:
         QVERIFY(area_page.facts.eda->facet_enabled);
         QVERIFY(area_page.plots.size() >= 2);
 
-        const QByteArray area_bytes = export_localized_pdf(
+        const InspectedPdf area_bytes = export_localized_pdf(
             area_table, area_page, QStringLiteral("graph_facet_area_en.pdf"));
         QVERIFY2(
             area_bytes.contains("Faceted Area Plot"),
@@ -5255,7 +5304,7 @@ private slots:
         QVERIFY(parallel_page.facts.eda->facet_enabled);
         QVERIFY(parallel_page.plots.size() >= 2);
 
-        const QByteArray parallel_bytes = export_localized_pdf(
+        const InspectedPdf parallel_bytes = export_localized_pdf(
             area_table, parallel_page, QStringLiteral("graph_facet_parallel_en.pdf"));
         QVERIFY2(
             parallel_bytes.contains("Parallel coordinates (faceted)"),
@@ -5307,7 +5356,7 @@ private slots:
         QVERIFY(marginal_page.facts.eda->facet_enabled);
         QVERIFY(marginal_page.plots.size() >= 2);
 
-        const QByteArray marginal_bytes = export_localized_pdf(
+        const InspectedPdf marginal_bytes = export_localized_pdf(
             marginal_table, marginal_page, QStringLiteral("graph_facet_marginal_en.pdf"));
         QVERIFY2(
             marginal_bytes.contains("Marginal plot (faceted)"),
@@ -5337,7 +5386,7 @@ private slots:
 
         auto export_localized_pdf = [&](const DataTable& table,
                                         const OutputPage& page,
-                                        const QString& filename) -> QByteArray {
+                                        const QString& filename) -> InspectedPdf {
             auto profile = make_report_profile(ReportTemplateKind::engineer);
             profile.locale.language_tag = "en-US";
             ReportDocument document =
@@ -5353,7 +5402,7 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
         DataTable table;
@@ -5383,7 +5432,7 @@ private slots:
         QVERIFY(probability_page.facts.eda->facet_enabled);
         QVERIFY(probability_page.plots.size() >= 2);
 
-        const QByteArray probability_bytes = export_localized_pdf(
+        const InspectedPdf probability_bytes = export_localized_pdf(
             table, probability_page, QStringLiteral("graph_facet_probability_en.pdf"));
         QVERIFY2(
             probability_bytes.contains("Normal probability plot (faceted)"),
@@ -5425,7 +5474,7 @@ private slots:
         QVERIFY(ecdf_page.facts.eda->facet_enabled);
         QVERIFY(ecdf_page.plots.size() >= 2);
 
-        const QByteArray ecdf_bytes = export_localized_pdf(
+        const InspectedPdf ecdf_bytes = export_localized_pdf(
             table, ecdf_page, QStringLiteral("graph_facet_ecdf_en.pdf"));
         QVERIFY2(
             ecdf_bytes.contains("Empirical CDF (faceted)"),
@@ -5461,7 +5510,7 @@ private slots:
 
         auto export_localized_pdf = [&](const DataTable& table,
                                         const OutputPage& page,
-                                        const QString& filename) -> QByteArray {
+                                        const QString& filename) -> InspectedPdf {
             auto profile = make_report_profile(ReportTemplateKind::engineer);
             profile.locale.language_tag = "en-US";
             ReportDocument document =
@@ -5477,7 +5526,7 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
         DataTable table;
@@ -5516,7 +5565,7 @@ private slots:
         QVERIFY(correlation_page.plots.size() >= 2);
         QVERIFY(correlation_page.plots.front().member_source_rows.empty());
 
-        const QByteArray correlation_bytes = export_localized_pdf(
+        const InspectedPdf correlation_bytes = export_localized_pdf(
             table, correlation_page, QStringLiteral("graph_facet_correlation_en.pdf"));
         QVERIFY2(
             correlation_bytes.contains("Correlogram (faceted)"),
@@ -5567,7 +5616,7 @@ private slots:
         QVERIFY(heatmap_page.plots.size() >= 2);
         QVERIFY(heatmap_page.plots.front().member_source_rows.empty());
 
-        const QByteArray heatmap_bytes = export_localized_pdf(
+        const InspectedPdf heatmap_bytes = export_localized_pdf(
             table, heatmap_page, QStringLiteral("graph_facet_heatmap_en.pdf"));
         QVERIFY2(
             heatmap_bytes.contains("Heatmap (faceted)"),
@@ -5612,7 +5661,7 @@ private slots:
 
         auto export_localized_pdf = [&](const DataTable& table,
                                         const OutputPage& page,
-                                        const QString& filename) -> QByteArray {
+                                        const QString& filename) -> InspectedPdf {
             auto profile = make_report_profile(ReportTemplateKind::engineer);
             profile.locale.language_tag = "en-US";
             ReportDocument document =
@@ -5628,7 +5677,7 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
         DataTable table;
@@ -5673,7 +5722,7 @@ private slots:
         }
         QVERIFY(!hidden_leaked);
 
-        const QByteArray heatmap_bytes = export_localized_pdf(
+        const InspectedPdf heatmap_bytes = export_localized_pdf(
             table, heatmap_page, QStringLiteral("graph_facet_category_heatmap_en.pdf"));
         QVERIFY2(
             heatmap_bytes.contains("Heatmap (faceted)"),
@@ -5742,7 +5791,7 @@ private slots:
         QVERIFY2(exported.ok, qPrintable(exported.error_message));
         QFile pdf_file(exported.pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray pie_bytes = pdf_file.readAll();
+        const InspectedPdf pie_bytes = inspect_pdf(pdf_file);
         QVERIFY2(
             pie_bytes.contains("Pie chart"),
             "en-US PDF should render localized pie page title");
@@ -5854,8 +5903,8 @@ private slots:
 
         QFile pdf_file(exported.pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = pdf_file.readAll();
-        QVERIFY2(bytes.size() > 800, "RSM audit PDF should contain drawn content");
+        const InspectedPdf bytes = inspect_pdf(pdf_file);
+        QVERIFY2(bytes.file_size > 800, "RSM audit PDF should contain drawn content");
         QVERIFY2(
             bytes.contains("Response surface analysis"),
             "en-US PDF should render localized RSM page title");
@@ -5972,7 +6021,7 @@ private slots:
         QCOMPARE(engineer_doc.provenance.facts_hash, audit_doc.provenance.facts_hash);
 
         auto export_bytes = [&](const ReportDocument& document,
-                                const QString& filename) -> QByteArray {
+                                const QString& filename) -> InspectedPdf {
             QTemporaryDir directory;
             QVERIFY2(directory.isValid(), "temp dir required for PDF export");
             const QString pdf_path = directory.filePath(filename);
@@ -5983,14 +6032,14 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
-        const QByteArray customer_bytes =
+        const InspectedPdf customer_bytes =
             export_bytes(customer_doc, QStringLiteral("rsm_lof_customer_en.pdf"));
-        const QByteArray engineer_bytes =
+        const InspectedPdf engineer_bytes =
             export_bytes(engineer_doc, QStringLiteral("rsm_lof_engineer_en.pdf"));
-        const QByteArray audit_bytes =
+        const InspectedPdf audit_bytes =
             export_bytes(audit_doc, QStringLiteral("rsm_lof_audit_en.pdf"));
 
         QVERIFY2(
@@ -6003,7 +6052,7 @@ private slots:
             !customer_bytes.contains("Pure error and lack of fit"),
             "customer PDF must omit pure-error/LOF statistic table");
 
-        for (const QByteArray& bytes : {engineer_bytes, audit_bytes}) {
+        for (const InspectedPdf& bytes : {engineer_bytes, audit_bytes}) {
             QVERIFY2(
                 bytes.contains("Response surface analysis"),
                 "engineer/audit PDF should render localized page title");
@@ -6041,7 +6090,7 @@ private slots:
 
         auto export_localized_pdf = [&](const DataTable& table,
                                         const OutputPage& page,
-                                        const QString& filename) -> QByteArray {
+                                        const QString& filename) -> InspectedPdf {
             auto profile = make_report_profile(ReportTemplateKind::engineer);
             profile.locale.language_tag = "en-US";
             ReportDocument document =
@@ -6057,7 +6106,7 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
         DataTable km_table;
@@ -6078,7 +6127,7 @@ private slots:
         InterpretationService::enrich(km_page);
         QVERIFY(km_page.facts.reliability.has_value());
 
-        const QByteArray km_bytes = export_localized_pdf(
+        const InspectedPdf km_bytes = export_localized_pdf(
             km_table, km_page, QStringLiteral("reliability_km_en.pdf"));
         QVERIFY2(
             km_bytes.contains("Reliability analysis"),
@@ -6114,7 +6163,7 @@ private slots:
             QString::fromStdString(weibull_page.facts.reliability->evidence_type),
             QStringLiteral("formula_reference"));
 
-        const QByteArray weibull_bytes = export_localized_pdf(
+        const InspectedPdf weibull_bytes = export_localized_pdf(
             weibull_table, weibull_page, QStringLiteral("reliability_weibull_en.pdf"));
         QVERIFY2(
             weibull_bytes.contains("Reliability analysis"),
@@ -6148,7 +6197,7 @@ private slots:
             QString::fromStdString(lognormal_page.facts.reliability->evidence_type),
             QStringLiteral("formula_reference"));
 
-        const QByteArray lognormal_bytes = export_localized_pdf(
+        const InspectedPdf lognormal_bytes = export_localized_pdf(
             weibull_table, lognormal_page, QStringLiteral("reliability_lognormal_en.pdf"));
         QVERIFY2(
             lognormal_bytes.contains("Reliability analysis"),
@@ -6237,12 +6286,12 @@ private slots:
 
         QFile pdf_file(exported.pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = pdf_file.readAll();
+        const InspectedPdf bytes = inspect_pdf(pdf_file);
         QVERIFY2(
-            bytes.size() > 2500,
+            bytes.file_size > 2500,
             "long KM survival table PDF should contain substantial drawn content");
         QVERIFY2(
-            bytes.count("/Type /Page") >= 2,
+            bytes.pages.size() >= 2,
             "long KM survival table should span multiple PDF pages");
         QVERIFY2(
             bytes.contains("Kaplan-Meier survival table"),
@@ -6310,9 +6359,9 @@ private slots:
 
         QFile pdf_file(exported.pdf_path);
         QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = pdf_file.readAll();
+        const InspectedPdf bytes = inspect_pdf(pdf_file);
         QVERIFY2(
-            bytes.count("/Type /Page") >= 2,
+            bytes.pages.size() >= 2,
             "audit long-table KM PDF should span multiple pages");
         QVERIFY2(
             bytes.contains("Evidence appendix"),
@@ -6394,7 +6443,7 @@ private slots:
                 audit_doc.provenance.facts_hash);
 
             auto export_bytes = [&](const ReportDocument& document,
-                                    const QString& filename) -> QByteArray {
+                                    const QString& filename) -> InspectedPdf {
                 QTemporaryDir directory;
                 QVERIFY2(directory.isValid(), "temp dir required for PDF export");
                 const QString pdf_path = directory.filePath(filename);
@@ -6405,14 +6454,14 @@ private slots:
                 QVERIFY2(exported.ok, qPrintable(exported.error_message));
                 QFile pdf_file(exported.pdf_path);
                 QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-                return pdf_file.readAll();
+                return inspect_pdf(pdf_file);
             };
 
-            const QByteArray customer_bytes = export_bytes(
+            const InspectedPdf customer_bytes = export_bytes(
                 customer_doc, QString::fromUtf8(customer_pdf_name));
-            const QByteArray engineer_bytes = export_bytes(
+            const InspectedPdf engineer_bytes = export_bytes(
                 engineer_doc, QString::fromUtf8(engineer_pdf_name));
-            const QByteArray audit_bytes = export_bytes(
+            const InspectedPdf audit_bytes = export_bytes(
                 audit_doc, QString::fromUtf8(audit_pdf_name));
 
             QVERIFY2(
@@ -6422,7 +6471,7 @@ private slots:
                 !customer_bytes.contains(table_marker_en),
                 "customer PDF must omit reliability statistic table rows");
 
-            for (const QByteArray& bytes : {engineer_bytes, audit_bytes}) {
+            for (const InspectedPdf& bytes : {engineer_bytes, audit_bytes}) {
                 QVERIFY2(
                     bytes.contains(page_title_en),
                     "engineer/audit PDF should render localized page title");
@@ -6521,7 +6570,7 @@ private slots:
 
         auto export_localized_pdf = [&](const DataTable& table,
                                         const OutputPage& page,
-                                        const QString& filename) -> QByteArray {
+                                        const QString& filename) -> InspectedPdf {
             auto profile = make_report_profile(ReportTemplateKind::engineer);
             profile.locale.language_tag = "en-US";
             ReportDocument document =
@@ -6537,7 +6586,7 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
         DataTable empty_table;
@@ -6563,7 +6612,7 @@ private slots:
             QString::fromStdString(ccd_page.facts.design_generation->evidence_type),
             QStringLiteral("formula_reference"));
 
-        const QByteArray ccd_bytes = export_localized_pdf(
+        const InspectedPdf ccd_bytes = export_localized_pdf(
             empty_table, ccd_page, QStringLiteral("doe_ccd_en.pdf"));
         QVERIFY2(
             ccd_bytes.contains("Central composite design (CCD)"),
@@ -6606,7 +6655,7 @@ private slots:
             QString::fromStdString(bbd_page.facts.design_generation->design_kind),
             QStringLiteral("bbd"));
 
-        const QByteArray bbd_bytes = export_localized_pdf(
+        const InspectedPdf bbd_bytes = export_localized_pdf(
             empty_table, bbd_page, QStringLiteral("doe_bbd_en.pdf"));
         QVERIFY2(
             bbd_bytes.contains("Box–Behnken design"),
@@ -6706,7 +6755,7 @@ private slots:
                 audit_doc.provenance.facts_hash);
 
             auto export_bytes = [&](const ReportDocument& document,
-                                    const QString& filename) -> QByteArray {
+                                    const QString& filename) -> InspectedPdf {
                 QTemporaryDir directory;
                 QVERIFY2(directory.isValid(), "temp dir required for PDF export");
                 const QString pdf_path = directory.filePath(filename);
@@ -6717,14 +6766,14 @@ private slots:
                 QVERIFY2(exported.ok, qPrintable(exported.error_message));
                 QFile pdf_file(exported.pdf_path);
                 QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-                return pdf_file.readAll();
+                return inspect_pdf(pdf_file);
             };
 
-            const QByteArray customer_bytes = export_bytes(
+            const InspectedPdf customer_bytes = export_bytes(
                 customer_doc, QString::fromUtf8(customer_pdf_name));
-            const QByteArray engineer_bytes = export_bytes(
+            const InspectedPdf engineer_bytes = export_bytes(
                 engineer_doc, QString::fromUtf8(engineer_pdf_name));
-            const QByteArray audit_bytes = export_bytes(
+            const InspectedPdf audit_bytes = export_bytes(
                 audit_doc, QString::fromUtf8(audit_pdf_name));
 
             QVERIFY2(
@@ -6737,7 +6786,7 @@ private slots:
                 !customer_bytes.contains("Design information"),
                 "customer PDF must omit DOE design information table");
 
-            for (const QByteArray& bytes : {engineer_bytes, audit_bytes}) {
+            for (const InspectedPdf& bytes : {engineer_bytes, audit_bytes}) {
                 QVERIFY2(
                     bytes.contains(page_title_en),
                     "engineer/audit PDF should render localized page title");
@@ -6901,7 +6950,7 @@ private slots:
         };
 
         auto export_bytes = [&](const ReportDocument& document,
-                                const QString& filename) -> QByteArray {
+                                const QString& filename) -> InspectedPdf {
             QTemporaryDir directory;
             QVERIFY2(directory.isValid(), "temp dir required for PDF export");
             const QString pdf_path = directory.filePath(filename);
@@ -6912,20 +6961,20 @@ private slots:
             QVERIFY2(exported.ok, qPrintable(exported.error_message));
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            return pdf_file.readAll();
+            return inspect_pdf(pdf_file);
         };
 
         const ReportDocument doc_en = build_localized("en-US");
         QVERIFY(!doc_en.pages.empty());
         QVERIFY(!doc_en.pages[0].visible_tables.empty());
 
-        const QByteArray en_bytes =
+        const InspectedPdf en_bytes =
             export_bytes(doc_en, QStringLiteral("doe_ccd_k4_long_en.pdf"));
         QVERIFY2(
-            en_bytes.size() > 2500,
+            en_bytes.file_size > 2500,
             "long DOE design matrix PDF should contain substantial drawn content");
         QVERIFY2(
-            en_bytes.count("/Type /Page") >= 2,
+            en_bytes.pages.size() >= 2,
             "long DOE design matrix should span multiple PDF pages");
         QVERIFY2(
             en_bytes.contains("Design matrix"),
@@ -6955,10 +7004,10 @@ private slots:
              "Design information",
              "Evidence appendix"});
 
-        const QByteArray zh_bytes =
+        const InspectedPdf zh_bytes =
             export_bytes(doc_zh, QStringLiteral("doe_ccd_k4_long_zh.pdf"));
         QVERIFY2(
-            zh_bytes.count("/Type /Page") >= 2,
+            zh_bytes.pages.size() >= 2,
             "long zh-CN DOE design matrix should span multiple PDF pages");
         QVERIFY2(
             zh_bytes.contains("设计矩阵"),
@@ -6986,7 +7035,7 @@ private slots:
 
         struct AuditExportArtifacts {
             QJsonArray evidence_refs;
-            QByteArray pdf_bytes;
+            InspectedPdf pdf_bytes;
             ReportDocument document;
         };
 
@@ -7020,7 +7069,7 @@ private slots:
                     .toArray();
             QFile pdf_file(exported.pdf_path);
             QVERIFY(pdf_file.open(QIODevice::ReadOnly));
-            artifacts.pdf_bytes = pdf_file.readAll();
+            artifacts.pdf_bytes = inspect_pdf(pdf_file);
             return artifacts;
         };
 
@@ -7068,7 +7117,7 @@ private slots:
             "audit evidence bundle must include CCD design_generation formula ref");
 
         QVERIFY2(
-            ccd_export.pdf_bytes.size() > 800,
+            ccd_export.pdf_bytes.file_size > 800,
             "CCD audit PDF should contain drawn content");
         QVERIFY2(
             ccd_export.pdf_bytes.contains("Central composite design (CCD)"),
@@ -7149,7 +7198,7 @@ private slots:
             "audit evidence bundle must include BBD bbd_no_corners limiting gate ref");
 
         QVERIFY2(
-            bbd_export.pdf_bytes.size() > 800,
+            bbd_export.pdf_bytes.file_size > 800,
             "BBD audit PDF should contain drawn content");
         QVERIFY2(
             bbd_export.pdf_bytes.contains("Box–Behnken design"),
@@ -7620,16 +7669,16 @@ private slots:
             "Nonnormal capability",
             {"非正态过程能力", "变量:", "非正态能力使用拟合", "不得自动开放合格判定",
              "过程合格"});
-        bool saw_nonnormal_zscore_en = false;
+        bool saw_nonnormal_method_en = false;
         bool saw_stability_gate_en = false;
         for (const auto& diagnostic : nonnormal_en.pages[0].visible_diagnostics) {
-            if (diagnostic.code == "nonnormal_z_score_formula_reference") {
-                saw_nonnormal_zscore_en = true;
+            if (diagnostic.code == "nonnormal_method_note") {
+                saw_nonnormal_method_en = true;
                 QVERIFY2(
                     diagnostic.message.find("Nonnormal capability computes Pp/Ppk")
                         != std::string::npos
                         || diagnostic.message.find("formula reference") != std::string::npos,
-                    "en-US nonnormal Z-score diagnostic must localize to English");
+                    "en-US nonnormal method diagnostic must localize to English");
             }
             if (diagnostic.code == "capability_stability_prerequisite"
                 || diagnostic.code == "capability_stability_screen_clear_not_verified"
@@ -7639,8 +7688,8 @@ private slots:
             }
         }
         QVERIFY2(
-            saw_nonnormal_zscore_en,
-            "en-US nonnormal visible layer should include Z-score formula_reference diagnostic");
+            saw_nonnormal_method_en,
+            "en-US nonnormal visible layer should include capability method diagnostic");
         QVERIFY2(
             saw_stability_gate_en,
             "en-US nonnormal visible layer should include stability/assumption gate diagnostic");
@@ -8717,12 +8766,12 @@ private slots:
         QVERIFY(audit_en.pages[0].show_evidence_appendix);
 
         const auto has_nonnormal_risk_diagnostics =
-            [](const datalab::domain::ReportPageView& page) {
-                bool zscore = false;
+            [](const datalab::domain::ReportPageView& page, bool require_method_note = true) {
+                bool method_note = false;
                 bool stability = false;
                 for (const auto& diagnostic : page.visible_diagnostics) {
-                    if (diagnostic.code == "nonnormal_z_score_formula_reference") {
-                        zscore = diagnostic.message.find("Nonnormal capability") != std::string::npos
+                    if (diagnostic.code == "nonnormal_method_note") {
+                        method_note = diagnostic.message.find("Nonnormal capability") != std::string::npos
                             || diagnostic.message.find("formula reference") != std::string::npos;
                     }
                     if (diagnostic.code == "capability_stability_prerequisite"
@@ -8732,17 +8781,17 @@ private slots:
                         stability = true;
                     }
                 }
-                return zscore && stability;
+                return method_note == require_method_note && stability;
             };
         QVERIFY2(
-            has_nonnormal_risk_diagnostics(customer_en.pages[0]),
-            "customer en-US should surface nonnormal Z-score + stability risk diagnostics");
+            has_nonnormal_risk_diagnostics(customer_en.pages[0], false),
+            "customer en-US should surface stability risk diagnostics");
         QVERIFY2(
             has_nonnormal_risk_diagnostics(engineer_en.pages[0]),
-            "engineer en-US should surface nonnormal Z-score + stability risk diagnostics");
+            "engineer en-US should surface nonnormal method + stability risk diagnostics");
         QVERIFY2(
             has_nonnormal_risk_diagnostics(audit_en.pages[0]),
-            "audit en-US should surface nonnormal Z-score + stability risk diagnostics");
+            "audit en-US should surface nonnormal method + stability risk diagnostics");
 
         bool audit_pass_fail_gate = false;
         for (const auto& ref : audit_en.pages[0].visible_evidence) {

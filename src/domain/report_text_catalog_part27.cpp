@@ -4,7 +4,7 @@ namespace datalab::domain {
 namespace {
 
 const ReportTextEntry kReportTextCatalogPart27[] = {
-{"interp.bootstrap_mean_summary",
+{"interp.bootstrap_mean_interval_summary",
  "Bootstrap 均值（%1）：N = %2，B = %3，均值 ≈ %4，CI ≈ [%5, %6]。",
  "Bootstrap mean (%1): N = %2, B = %3, mean ≈ %4, CI ≈ [%5, %6]."},
 {"interp.bootstrap_mean_method",

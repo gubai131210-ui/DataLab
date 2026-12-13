@@ -40,7 +40,9 @@ cmake -S . -B build/Desktop_Qt_6_11_1_MinGW_64_bit_Debug `
 cmake --build build/Desktop_Qt_6_11_1_MinGW_64_bit_Debug
 ```
 
-Run tests from a Qt-enabled terminal so the Qt DLL directory is available:
+The PDF export test reads page counts and text from the exported files. Install `pypdfium2==5.15.2` in the Python environment used for testing. The test uses `python` by default. Set `DATALAB_TEST_PYTHON` to the full interpreter path to override it. The desktop app and portable package do not require Python.
+
+Run tests from a terminal with the Qt DLL directory on the search path.
 
 ```powershell
 $env:Path = "D:\QT\6.11.1\mingw_64\bin;D:\QT\Tools\mingw1310_64\bin;$env:Path"

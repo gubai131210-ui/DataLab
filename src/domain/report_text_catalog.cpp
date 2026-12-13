@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdio>
 #include <sstream>
+#include <string_view>
+#include <unordered_map>
 
 namespace datalab::domain {
 namespace {
@@ -84,14 +86,29 @@ const std::vector<ReportTextEntry>& report_text_catalog()
     return catalog;
 }
 
+namespace {
+
+const ReportTextEntry* find_report_entry(const std::string& text_id)
+{
+    // The catalog is immutable for the life of the process. Index it once so
+    // translating a large results table need not rescan all labels per cell.
+    static const auto index = [] {
+        std::unordered_map<std::string_view, const ReportTextEntry*> entries;
+        entries.reserve(report_text_catalog().size());
+        for (const auto& entry : report_text_catalog()) {
+            entries.emplace(entry.id, &entry);
+        }
+        return entries;
+    }();
+    const auto it = index.find(text_id);
+    return it == index.end() ? nullptr : it->second;
+}
+
+}  // namespace
+
 bool catalog_has_text_id(const std::string& text_id)
 {
-    for (const ReportTextEntry& entry : report_text_catalog()) {
-        if (entry.id == text_id) {
-            return true;
-        }
-    }
-    return false;
+    return find_report_entry(text_id) != nullptr;
 }
 
 ReportTextResolveResult resolve_report_text(
@@ -100,12 +117,9 @@ ReportTextResolveResult resolve_report_text(
     std::vector<MissingTranslation>* missing_out)
 {
     ReportTextResolveResult result;
-    for (const ReportTextEntry& entry : report_text_catalog()) {
-        if (entry.id != text_id) {
-            continue;
-        }
+    if (const auto* entry = find_report_entry(text_id)) {
         bool used_fallback = false;
-        result.text = pick_text(entry, language_tag, &used_fallback);
+        result.text = pick_text(*entry, language_tag, &used_fallback);
         result.used_fallback = used_fallback;
         if (used_fallback && missing_out != nullptr) {
             MissingTranslation missing;
