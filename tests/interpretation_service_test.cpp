@@ -189,7 +189,8 @@ void InterpretationServiceTest::usesStructuredDescriptiveAndAdvancedFacts()
         logistic_hl.interpretation.cbegin(), logistic_hl.interpretation.cend(),
         [](const auto& section) { return section.heading == "统计结论"; });
     QVERIFY(hl_conclusion != logistic_hl.interpretation.cend());
-    QVERIFY(hl_conclusion->bullets.front().find("拒绝拟合不足") != std::string::npos);
+    QVERIFY(hl_conclusion->bullets.front().find("下发现失拟证据") != std::string::npos);
+    QVERIFY(hl_conclusion->bullets.front().find("拒绝拟合不足") == std::string::npos);
     QVERIFY(hl_conclusion->bullets.front().find("已充分") == std::string::npos);
 
     datalab::domain::OutputPage pca;

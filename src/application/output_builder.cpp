@@ -241,7 +241,7 @@ void append_rule_table(
     const bool special_cause = std::any_of(
         rules.begin(), rules.end(),
         [](const domain::RuleEvidence& rule) {
-            return !rule.window.empty() || rule.id.find('_') != std::string::npos;
+            return domain::statistics::find_special_cause_rule_by_id(rule.id) != nullptr;
         });
     if (special_cause) {
         page.tables.push_back(

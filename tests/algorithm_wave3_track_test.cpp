@@ -37,7 +37,11 @@ void AlgorithmWave3TrackTest::bootstrapTwoSampleMeanDifference()
     QCOMPARE(result.n_first, std::size_t{5});
     QCOMPARE(result.n_second, std::size_t{5});
     QVERIFY(result.mean_difference.has_value());
-    QVERIFY(*result.mean_difference > 1.5 && *result.mean_difference < 2.5);
+    QCOMPARE(*result.mean_difference, -2.0);  // mean(first) - mean(second)
+    const auto reversed = datalab::domain::statistics::bootstrap_two_sample_mean_difference_ci(
+        second, first, {200, 0.95, 42});
+    QVERIFY(reversed.mean_difference.has_value());
+    QCOMPARE(*reversed.mean_difference, 2.0);
     QVERIFY(result.ci_lower.has_value() && result.ci_upper.has_value());
     QVERIFY(*result.ci_lower < *result.mean_difference);
     QVERIFY(*result.ci_upper > *result.mean_difference);

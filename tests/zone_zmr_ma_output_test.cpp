@@ -16,7 +16,7 @@ class ZoneZmrMaOutputTest final : public QObject {
 private slots:
     void zoneFormulaReferenceNoSignalWithinOneSigma();
     void zoneServiceBuildsScoreTableAndFacts();
-    void zmrFormulaReferenceConstantColumnNearZero();
+    void zmrConstantColumnNeedsHistoricalScale();
     void zmrServiceBuildsDualChartsAndFacts();
     void movingAverageFormulaReferenceConstantColumnInControl();
     void movingAverageServiceBuildsPointTableAndFacts();
@@ -60,12 +60,18 @@ void ZoneZmrMaOutputTest::zoneServiceBuildsScoreTableAndFacts()
     QVERIFY(has_score_table);
 }
 
-void ZoneZmrMaOutputTest::zmrFormulaReferenceConstantColumnNearZero()
+void ZoneZmrMaOutputTest::zmrConstantColumnNeedsHistoricalScale()
 {
-    // # source: formula_reference — constant column → Z ≈ 0.
+    using namespace datalab::domain::statistics;
     const std::vector<double> observations = {5.0, 5.0, 5.0, 5.0, 5.0};
-    const auto result = datalab::domain::statistics::ControlCharts::z_mr_chart(
-        observations, {});
+    const auto unavailable = ControlCharts::z_mr_chart(observations, {});
+    QVERIFY(unavailable.z_values.empty());
+    QVERIFY(!unavailable.diagnostics.empty());
+    QCOMPARE(unavailable.diagnostics.back().code, std::string{"zmr_sigma"});
+    ZmrOptions options;
+    options.historical_means = {5.0};
+    options.historical_sigmas = {0.5};
+    const auto result = ControlCharts::z_mr_chart(observations, options);
     QCOMPARE(result.z_values.size(), observations.size());
     for (const double z : result.z_values) {
         QVERIFY(std::abs(z) < 1.0e-10);

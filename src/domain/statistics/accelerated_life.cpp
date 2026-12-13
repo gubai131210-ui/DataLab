@@ -1,64 +1,21 @@
 #include "domain/statistics/accelerated_life.h"
 
-#include "domain/statistics/reliability.h"
+#include "domain/statistics/likelihood_newton.h"
+#include "domain/statistics/normal_distribution.h"
 
 #include <algorithm>
-
 #include <array>
-
 #include <cmath>
-
 #include <limits>
-
 #include <set>
-
 #include <vector>
 
 namespace datalab::domain::statistics {
-
 namespace {
 
-using Matrix = std::vector<std::vector<double>>;
 double arrhenius_transform(double celsius)
 {
-    return 11604.83 / (celsius + 273.16);
-}
-
-double normal_quantile(double p)
-{
-    if (p <= 0.0) {
-        return -8.0;
-    }
-    if (p >= 1.0) {
-        return 8.0;
-    }
-    const double a[] = {-3.969683028665376e+01, 2.209460984245205e+02,
-                        -2.759285939946717e+02, 1.383577518672690e+02,
-                        -3.066479806614716e+01, 2.506628277459239e+00};
-    const double b[] = {-5.447609879822406e+01, 1.615858368580409e+02,
-                        -1.556989798598866e+02, 6.680654618783063e+01,
-                        -1.328068155288572e+01};
-    const double c[] = {-7.784894002430293e-03, -3.226964378048109e-01,
-                        -2.762148489337111e+00, -1.429488411088870e+00,
-                        -5.473931734884816e+00};
-    const double d[] = {7.784695709041462e-03, 3.224671290700397e-01,
-                        2.445134137142996e+00, 3.754408661907416e+00};
-    const double plow = 0.02425;
-    const double phigh = 1.0 - plow;
-    if (p < plow) {
-        const double q = std::sqrt(-2.0 * std::log(p));
-        return (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5])
-            / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1.0);
-    }
-    if (p > phigh) {
-        const double q = std::sqrt(-2.0 * std::log(1.0 - p));
-        return -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5])
-            / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1.0);
-    }
-    const double q = p - 0.5;
-    const double r = q * q;
-    return (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q
-        / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1.0);
+    return 11604.83 / (celsius + 273.15);
 }
 
 double two_sided_normal_p(double z)
@@ -66,179 +23,41 @@ double two_sided_normal_p(double z)
     return std::erfc(std::abs(z) / std::sqrt(2.0));
 }
 
-bool invert_matrix(const Matrix& input, Matrix& inverse)
+// In (a, b, shape) coordinates log cumulative hazard is linear:
+// z = a + b * centered_stress + shape * centered_log_time.
+// Each failure adds log(shape) - log(time) + z, each row subtracts exp(z).
+double weibull_likelihood(const likelihood::Vector& v, const std::vector<double>& log_times,
+    const std::vector<bool>& events, const std::vector<double>& stress,
+    double time_origin, double stress_origin, likelihood::Derivatives* d)
 {
-    const std::size_t size = input.size();
-    if (size == 0) {
-        return false;
-    }
-    Matrix augmented(size, std::vector<double>(size * 2, 0.0));
-    double scale = 0.0;
-    const double pivot_limit = 1.0e-12;
-    for (std::size_t row = 0; row < size; ++row) {
-        if (input[row].size() != size) {
-            return false;
-        }
-        for (std::size_t column = 0; column < size; ++column) {
-            augmented[row][column] = input[row][column];
-            scale = std::max(scale, std::abs(input[row][column]));
-        }
-        augmented[row][size + row] = 1.0;
-    }
-    const double limit = std::max(1.0, scale) * pivot_limit;
-    for (std::size_t column = 0; column < size; ++column) {
-        std::size_t pivot = column;
-        for (std::size_t row = column + 1; row < size; ++row) {
-            if (std::abs(augmented[row][column])
-                > std::abs(augmented[pivot][column])) {
-                pivot = row;
-            }
-        }
-        if (!std::isfinite(augmented[pivot][column])
-            || std::abs(augmented[pivot][column]) <= limit) {
-            return false;
-        }
-        std::swap(augmented[pivot], augmented[column]);
-        const double divisor = augmented[column][column];
-        for (double& value : augmented[column]) {
-            value /= divisor;
-        }
-        for (std::size_t row = 0; row < size; ++row) {
-            if (row == column) {
-                continue;
-            }
-            const double factor = augmented[row][column];
-            for (std::size_t value = 0; value < size * 2; ++value) {
-                augmented[row][value] -= factor * augmented[column][value];
-            }
-        }
-    }
-    inverse.assign(size, std::vector<double>(size, 0.0));
-    for (std::size_t row = 0; row < size; ++row) {
-        for (std::size_t column = 0; column < size; ++column) {
-            inverse[row][column] = augmented[row][size + column];
-        }
-    }
-    return true;
-}
-
-double weibull_log_likelihood(
-    double intercept,
-    double slope,
-    double log_shape,
-    const std::vector<double>& log_times,
-    const std::vector<bool>& events,
-    const std::vector<double>& stress)
-{
-    const double shape = std::exp(log_shape);
+    const double shape = v[2];
     if (!(shape > 0.0)) {
-        return -std::numeric_limits<double>::infinity();
+        return likelihood::invalid;
     }
     double ll = 0.0;
     for (std::size_t i = 0; i < log_times.size(); ++i) {
-        const double eta = intercept + slope * stress[i];
-        const double scale = std::exp(eta);
-        if (!(scale > 0.0)) {
-            return -std::numeric_limits<double>::infinity();
-        }
-        const double z = std::pow(std::exp(log_times[i]) / scale, shape);
+        const std::array<double, 3> x{1.0, stress[i] - stress_origin, log_times[i] - time_origin};
+        const double z = v[0] + v[1] * x[1] + shape * x[2];
+        const double hazard = std::exp(z);
+        ll -= hazard;
         if (events[i]) {
-            ll += std::log(shape / scale)
-                + (shape - 1.0) * (log_times[i] - eta)
-                - z;
-        } else {
-            ll -= z;
+            ll += std::log(shape) - log_times[i] + z;
+        }
+        if (d) {
+            const double residual = (events[i] ? 1.0 : 0.0) - hazard;
+            for (std::size_t j = 0; j < x.size(); ++j) {
+                d->score[j] += residual * x[j];
+                for (std::size_t l = 0; l <= j; ++l) {
+                    d->information[j][l] += hazard * x[j] * x[l];
+                }
+            }
+            if (events[i]) {
+                d->score[2] += 1.0 / shape;
+                d->information[2][2] += 1.0 / (shape * shape);
+            }
         }
     }
     return ll;
-}
-
-void weibull_log_likelihood_gradient(
-    double intercept,
-    double slope,
-    double log_shape,
-    const std::vector<double>& log_times,
-    const std::vector<bool>& events,
-    const std::vector<double>& stress,
-    std::array<double, 3>& gradient)
-{
-    gradient = {0.0, 0.0, 0.0};
-    const double shape = std::exp(log_shape);
-    if (!(shape > 0.0)) {
-        return;
-    }
-    for (std::size_t i = 0; i < log_times.size(); ++i) {
-        const double eta = intercept + slope * stress[i];
-        const double log_time = log_times[i];
-        const double z = std::exp(shape * (log_time - eta));
-        const double delta = events[i] ? 1.0 : 0.0;
-        const double g_eta = shape * (z - delta);
-        gradient[0] += g_eta;
-        gradient[1] += stress[i] * g_eta;
-        const double u = 1.0 + shape * (log_time - eta);
-        gradient[2] += delta * (1.0 - z) * u - (1.0 - delta) * z * u;
-    }
-}
-
-void observed_information_matrix(
-    double intercept,
-    double slope,
-    double log_shape,
-    const std::vector<double>& log_times,
-    const std::vector<bool>& events,
-    const std::vector<double>& stress,
-    Matrix& information)
-{
-    information.assign(3, std::vector<double>(3, 0.0));
-    const double eps = 1.0e-5;
-    std::array<double, 3> plus;
-    std::array<double, 3> minus;
-    for (std::size_t column = 0; column < 3; ++column) {
-        std::array<double, 3> params = {intercept, slope, log_shape};
-        params[column] += eps;
-        weibull_log_likelihood_gradient(
-            params[0], params[1], params[2], log_times, events, stress, plus);
-        params[column] -= 2.0 * eps;
-        weibull_log_likelihood_gradient(
-            params[0], params[1], params[2], log_times, events, stress, minus);
-        for (std::size_t row = 0; row < 3; ++row) {
-            information[row][column] = -(plus[row] - minus[row]) / (2.0 * eps);
-        }
-    }
-}
-
-double initial_log_shape(
-    const std::vector<double>& log_times,
-    const std::vector<bool>& events)
-{
-    double sum = 0.0;
-    std::size_t count = 0;
-    for (std::size_t i = 0; i < log_times.size(); ++i) {
-        if (!events[i]) {
-            continue;
-        }
-        sum += log_times[i];
-        ++count;
-    }
-    if (count < 2) {
-        return 0.0;
-    }
-    const double mean = sum / static_cast<double>(count);
-    double variance = 0.0;
-    for (std::size_t i = 0; i < log_times.size(); ++i) {
-        if (!events[i]) {
-            continue;
-        }
-        const double delta = log_times[i] - mean;
-        variance += delta * delta;
-    }
-    variance /= static_cast<double>(count - 1);
-    if (!(variance > 1.0e-12)) {
-        return 0.0;
-    }
-    const double cv = std::sqrt(variance) / std::max(std::abs(mean), 1.0e-6);
-    const double shape = std::max(0.2, 1.0 / std::max(cv, 1.0e-3));
-    return std::log(shape);
 }
 
 void append_percentile_triplet(
@@ -300,7 +119,7 @@ AcceleratedLifeCoefficient make_coefficient(
         coefficient.z_statistic = estimate / standard_error;
         coefficient.p_value = two_sided_normal_p(coefficient.z_statistic);
     }
-    const double z_crit = normal_quantile(0.5 + confidence_level / 2.0);
+    const double z_crit = -standard_normal_quantile((1.0 - confidence_level) / 2.0);
     coefficient.confidence_lower = estimate - z_crit * standard_error;
     coefficient.confidence_upper = estimate + z_crit * standard_error;
     return coefficient;
@@ -314,12 +133,12 @@ double accelerated_life_percentile_at_stress(
     double stress_celsius,
     double percentile)
 {
-    if (!(shape > 0.0) || !std::isfinite(stress_celsius)) {
+    if (!(shape > 0.0) || !std::isfinite(shape) || !std::isfinite(stress_celsius)
+        || stress_celsius <= -273.15 || !(percentile > 0.0 && percentile < 100.0)) {
         return std::numeric_limits<double>::quiet_NaN();
     }
-    const double stress_transform = arrhenius_transform(stress_celsius);
-    const double scale = std::exp(intercept + slope * stress_transform);
-    return percentile_life_weibull(shape, scale, percentile);
+    const double log_scale = intercept + slope * arrhenius_transform(stress_celsius);
+    return std::exp(log_scale + std::log(-std::log1p(-percentile / 100.0)) / shape);
 }
 
 AcceleratedLifeResult fit_accelerated_life_weibull_arrhenius(
@@ -342,6 +161,13 @@ AcceleratedLifeResult fit_accelerated_life_weibull_arrhenius(
             "加速寿命需要 ≥6 行且寿命/事件/应力列对齐。"});
         return result;
     }
+    if (!std::isfinite(use_stress_celsius) || use_stress_celsius <= -273.15
+        || !(confidence_level > 0.0 && confidence_level < 1.0)) {
+        result.diagnostics.push_back({
+            DiagnosticMessage::Severity::error, "alt_settings",
+            "使用温度须高于绝对零度，置信水平须在 0 与 1 之间。"});
+        return result;
+    }
     std::vector<double> log_times;
     std::vector<bool> aligned_events;
     std::vector<double> stress;
@@ -350,7 +176,7 @@ AcceleratedLifeResult fit_accelerated_life_weibull_arrhenius(
     double max_stress = -std::numeric_limits<double>::infinity();
     for (std::size_t i = 0; i < times.size(); ++i) {
         if (!(times[i] > 0.0) || !std::isfinite(times[i])
-            || !std::isfinite(stress_celsius[i])) {
+            || !std::isfinite(stress_celsius[i]) || stress_celsius[i] <= -273.15) {
             continue;
         }
         log_times.push_back(std::log(times[i]));
@@ -363,6 +189,11 @@ AcceleratedLifeResult fit_accelerated_life_weibull_arrhenius(
     }
     result.observation_count = log_times.size();
     result.stress_level_count = stress_levels.size();
+    if (result.observation_count < times.size()) {
+        result.diagnostics.push_back({
+            DiagnosticMessage::Severity::warning, "alt_invalid_rows",
+            "已排除寿命无效或温度无效的观测。"});
+    }
     if (result.observation_count < 6 || result.stress_level_count < 2) {
         result.diagnostics.push_back({
             DiagnosticMessage::Severity::error, "alt_levels",
@@ -382,107 +213,53 @@ AcceleratedLifeResult fit_accelerated_life_weibull_arrhenius(
             "ALT Weibull 至少需要 3 个失效观测。"});
         return result;
     }
-    double sum_x = 0.0;
-    double sum_y = 0.0;
-    double sum_xx = 0.0;
-    double sum_xy = 0.0;
-    std::size_t fail_n = 0;
-    for (std::size_t i = 0; i < log_times.size(); ++i) {
-        if (!aligned_events[i]) {
-            continue;
-        }
-        sum_x += stress[i];
-        sum_y += log_times[i];
-        sum_xx += stress[i] * stress[i];
-        sum_xy += stress[i] * log_times[i];
-        ++fail_n;
+    const double time_origin = *std::max_element(log_times.begin(), log_times.end());
+    const double stress_origin = (arrhenius_transform(min_stress)
+                                  + arrhenius_transform(max_stress)) * 0.5;
+    double exposure = 0.0;
+    for (double t : log_times) {
+        exposure += std::exp(t - time_origin);
     }
-    double intercept = 0.0;
-    double slope = 0.0;
-    const double denom = static_cast<double>(fail_n) * sum_xx - sum_x * sum_x;
-    if (std::abs(denom) > 1.0e-12) {
-        slope = (static_cast<double>(fail_n) * sum_xy - sum_x * sum_y) / denom;
-        intercept = (sum_y - slope * sum_x) / static_cast<double>(fail_n);
-    }
-    double log_shape = initial_log_shape(log_times, aligned_events);
-    std::array<double, 3> params = {intercept, slope, log_shape};
-    double previous_ll = weibull_log_likelihood(
-        params[0], params[1], params[2], log_times, aligned_events, stress);
-    constexpr std::size_t max_iterations = 50;
-    constexpr double tolerance = 1.0e-8;
-    Matrix information;
-    for (std::size_t iteration = 0; iteration < max_iterations; ++iteration) {
-        std::array<double, 3> gradient = {0.0, 0.0, 0.0};
-        weibull_log_likelihood_gradient(
-            params[0], params[1], params[2], log_times, aligned_events, stress, gradient);
-        observed_information_matrix(
-            params[0], params[1], params[2], log_times, aligned_events, stress, information);
-        Matrix covariance;
-        if (!invert_matrix(information, covariance)) {
-            result.diagnostics.push_back({
-                DiagnosticMessage::Severity::error, "alt_singular_information",
-                "ALT 观测信息矩阵奇异，无法求标准误。"});
-            break;
-        }
-        std::array<double, 3> delta = {0.0, 0.0, 0.0};
-        for (std::size_t row = 0; row < 3; ++row) {
-            for (std::size_t column = 0; column < 3; ++column) {
-                delta[row] += covariance[row][column] * gradient[column];
-            }
-        }
-        double step = 1.0;
-        std::array<double, 3> candidate = params;
-        double candidate_ll = previous_ll;
-        for (int backtrack = 0; backtrack < 12; ++backtrack) {
-            candidate[0] = params[0] + step * delta[0];
-            candidate[1] = params[1] + step * delta[1];
-            candidate[2] = params[2] + step * delta[2];
-            candidate_ll = weibull_log_likelihood(
-                candidate[0], candidate[1], candidate[2],
-                log_times, aligned_events, stress);
-            if (std::isfinite(candidate_ll) && candidate_ll >= previous_ll) {
-                break;
-            }
-            step *= 0.5;
-        }
-        params = candidate;
-        if (std::isfinite(candidate_ll)
-            && std::abs(candidate_ll - previous_ll) < tolerance) {
-            result.converged = true;
-            break;
-        }
-        previous_ll = candidate_ll;
-    }
-    result.intercept = params[0];
-    result.slope = params[1];
-    result.log_shape = params[2];
-    result.shape = std::exp(params[2]);
-    result.log_likelihood = weibull_log_likelihood(
-        params[0], params[1], params[2], log_times, aligned_events, stress);
-    result.converged = result.converged && std::isfinite(result.log_likelihood);
-    observed_information_matrix(
-        params[0], params[1], params[2], log_times, aligned_events, stress, information);
-    Matrix covariance;
-    const bool have_covariance = invert_matrix(information, covariance);
-    std::array<double, 3> standard_errors = {0.0, 0.0, 0.0};
-    if (have_covariance) {
-        for (std::size_t index = 0; index < 3; ++index) {
-            standard_errors[index] = std::sqrt(std::max(0.0, covariance[index][index]));
-        }
-        result.shape_se = result.shape * standard_errors[2];
-    } else {
+    likelihood::Vector v{std::log(static_cast<double>(result.failure_count) / exposure), 0.0, 1.0};
+    likelihood::Fit fit;
+    result.converged = likelihood::maximize(v, fit, 100, 1.0e-7,
+        [&](const likelihood::Vector& params, likelihood::Derivatives* d) {
+            return weibull_likelihood(params, log_times, aligned_events, stress,
+                                      time_origin, stress_origin, d);
+        });
+    if (!result.converged) {
         result.diagnostics.push_back({
-            DiagnosticMessage::Severity::warning, "alt_information_invert",
-            "无法反演观测信息矩阵；标准误不可用。"});
+            DiagnosticMessage::Severity::error, "alt_no_converge",
+            "加速寿命拟合未收敛，请检查各温度下的失效数和寿命变异。"});
+        return result;
     }
+
+    const double shape = v[2];
+    result.log_likelihood = fit.log_likelihood;
+    result.shape = shape;
+    result.log_shape = std::log(shape);
+    result.slope = -v[1] / shape;
+    result.intercept = time_origin - v[0] / shape - result.slope * stress_origin;
+    result.shape_se = fit.standard_error({0.0, 0.0, 1.0});
+    const double intercept_se = fit.standard_error({
+        -1.0 / shape, stress_origin / shape, (time_origin - result.intercept) / shape});
+    const double slope_se = fit.standard_error({0.0, -1.0 / shape, -result.slope / shape});
     result.coefficients.push_back(make_coefficient(
-        "Intercept", params[0], standard_errors[0], confidence_level));
+        "Intercept", result.intercept, intercept_se, confidence_level));
     result.coefficients.push_back(make_coefficient(
-        "Stress", params[1], standard_errors[1], confidence_level));
+        "Stress", result.slope, slope_se, confidence_level));
     append_percentile_triplet(
         result.percentiles_at_use_stress,
-        params[0], params[1], result.shape, use_stress_celsius);
-    if (!result.percentiles_at_use_stress.empty()) {
+        result.intercept, result.slope, result.shape, use_stress_celsius);
+    if (std::any_of(result.percentiles_at_use_stress.begin(),
+                    result.percentiles_at_use_stress.end(), [](const auto& row) {
+                        return !std::isfinite(row.life) || row.life <= 0.0;
+                    })) {
+        result.percentiles_at_use_stress.clear();
+        result.diagnostics.push_back({
+            DiagnosticMessage::Severity::warning, "alt_extrapolation",
+            "使用温度的外推寿命超出数值范围，已省略该温度的百分位。"});
+    } else {
         result.b10_at_use_stress = result.percentiles_at_use_stress[0].life;
         result.b50_at_use_stress = result.percentiles_at_use_stress[1].life;
         result.b90_at_use_stress = result.percentiles_at_use_stress[2].life;
@@ -490,19 +267,17 @@ AcceleratedLifeResult fit_accelerated_life_weibull_arrhenius(
     for (const double level : stress_levels) {
         append_percentile_triplet(
             result.percentiles_at_stress_levels,
-            params[0], params[1], result.shape, level);
+            result.intercept, result.slope, result.shape, level);
     }
     build_life_stress_curve(
         result.life_stress_curve,
-        params[0], params[1], result.shape, min_stress, max_stress);
+        result.intercept, result.slope, result.shape, min_stress, max_stress);
     result.diagnostics.push_back({
         DiagnosticMessage::Severity::info, "alt_newton_mle",
         "Weibull+Arrhenius 右删失数据采用 Newton-Raphson MLE 估计。"});
-    if (have_covariance) {
-        result.diagnostics.push_back({
-            DiagnosticMessage::Severity::info, "alt_observed_information",
-            "回归系数与形状参数标准误来自 MLE 处观测信息矩阵。"});
-    }
+    result.diagnostics.push_back({
+        DiagnosticMessage::Severity::info, "alt_observed_information",
+        "回归系数与形状参数标准误来自 MLE 处观测信息矩阵。"});
     result.diagnostics.push_back({
         DiagnosticMessage::Severity::info, "alt_scope",
         "Weibull+Arrhenius 窄化 ALT；非 Minitab golden；参数仅供调查。"});

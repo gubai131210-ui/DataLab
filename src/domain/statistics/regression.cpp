@@ -678,26 +678,27 @@ RegressionResult fit_linear_regression(
         }
         result.coefficients.push_back(coefficient);
     }
+    const bool exact_linear_fit = result.error_sum_of_squares
+        <= 1.0e-24 * std::max(1.0, result.total_sum_of_squares);
     for (auto& observation : result.observations) {
         const double residual_scale = result.residual_standard_deviation
             * std::sqrt(std::max(1.0e-15, 1.0 - observation.leverage));
-        observation.internally_standardized_residual = residual_scale > 0.0
-            ? observation.residual / residual_scale : 0.0;
+        observation.internally_standardized_residual =
+            (!exact_linear_fit && residual_scale > 0.0)
+                ? observation.residual / residual_scale : 0.0;
         observation.standardized_residual = observation.internally_standardized_residual;
-        observation.cooks_distance = result.error_mean_square > 0.0
+        observation.cooks_distance = (!exact_linear_fit && result.error_mean_square > 0.0)
             ? observation.standardized_residual * observation.standardized_residual
                 * observation.leverage / (static_cast<double>(parameter_count)
                     * std::max(1.0e-15, 1.0 - observation.leverage))
             : 0.0;
-        observation.dfits = observation.standardized_residual
-            * std::sqrt(std::max(0.0, observation.leverage
-                / std::max(1.0e-15, 1.0 - observation.leverage)));
+        // “学生化残差”按通行定义取内学生化残差 e / (s·√(1−h))，与标准化残差同值。
+        observation.studentized_residual = observation.internally_standardized_residual;
     }
     const double residual_degrees_of_freedom = error_df - 1.0;
     for (auto& observation : result.observations) {
         const double one_minus_leverage = std::max(
             1.0e-15, 1.0 - observation.leverage);
-        const double deleted_residual = observation.residual / one_minus_leverage;
         const double deleted_error_sum_of_squares =
             result.error_sum_of_squares
             - observation.residual * observation.residual / one_minus_leverage;
@@ -707,11 +708,14 @@ RegressionResult fit_linear_regression(
                     / residual_degrees_of_freedom)
                 : 0.0;
         const double deleted_scale = std::sqrt(deleted_mean_square);
-        observation.studentized_residual = deleted_scale > 0.0
+        // 删除 t 残差 t_i = e_i / (s(i)·√(1−h_i))，s(i) 为去掉第 i 个观测后重新估计的残差标准差。
+        // 注意分母是 √(1−h)，不是 (1−h)：e/(1−h) 是删除残差，它的标准差是 s(i)/√(1−h)。
+        observation.deleted_studentized_residual = (!exact_linear_fit && deleted_scale > 0.0)
             ? observation.residual / (deleted_scale * std::sqrt(one_minus_leverage))
             : 0.0;
-        observation.deleted_studentized_residual = deleted_scale > 0.0
-            ? deleted_residual / deleted_scale : 0.0;
+        // DFITS 必须用删除 t 残差，用内学生化残差算出来的是另一个量（接近 √(p·Cook)）。
+        observation.dfits = observation.deleted_studentized_residual
+            * std::sqrt(std::max(0.0, observation.leverage / one_minus_leverage));
     }
     result.press = 0.0;
     for (const auto& observation : result.observations) {

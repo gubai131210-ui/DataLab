@@ -105,7 +105,7 @@ void SpecialCauseRuleCatalogTest::evidencesCoverStatuses()
     QCOMPARE(evidences.size(), std::size_t{8});
     bool saw_triggered = false;
     bool saw_not_applicable = false;
-    bool saw_not_verified = false;
+    std::size_t not_applicable = 0;
     for (const auto& evidence : evidences) {
         if (evidence.id == "beyond_control_limit") {
             QCOMPARE(evidence.status, std::string(kSpecialCauseStatusTriggered));
@@ -115,14 +115,26 @@ void SpecialCauseRuleCatalogTest::evidencesCoverStatuses()
             QCOMPARE(evidence.status, std::string(kSpecialCauseStatusNotApplicable));
             QVERIFY(!evidence.not_applicable_reason.empty());
             saw_not_applicable = true;
-        } else if (evidence.status == kSpecialCauseStatusNotVerified) {
-            saw_not_verified = true;
+        }
+        if (evidence.status == kSpecialCauseStatusNotApplicable) {
+            ++not_applicable;
         }
         QVERIFY(evidence.name.find("Test ") == std::string::npos);
     }
     QVERIFY(saw_triggered);
     QVERIFY(saw_not_applicable);
-    QVERIFY(saw_not_verified);
+    QCOMPARE(not_applicable, std::size_t{7});
+
+    // On an individuals chart the seven other rules are applicable but disabled.
+    const auto individual = build_special_cause_rule_evidences(
+        chart, ControlChartKind::individuals, selection);
+    QCOMPARE(individual.size(), std::size_t{8});
+    for (const auto& rule : individual) {
+        if (rule.id != "beyond_control_limit") {
+            QCOMPARE(rule.status, std::string(kSpecialCauseStatusNotVerified));
+            QVERIFY(!rule.not_verified_reason.empty());
+        }
+    }
 }
 
 void SpecialCauseRuleCatalogTest::ruleEvidenceJsonRoundTrip()

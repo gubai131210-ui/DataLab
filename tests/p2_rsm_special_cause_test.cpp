@@ -91,6 +91,11 @@ void P2RsmSpecialCauseTest::rsmConstantResponseQuadraticNearZero()
 {
     std::vector<std::vector<double>> coded = {
         {-1, -1}, {-1, 1}, {1, -1}, {1, 1}, {0, 0}, {0, 0}};
+    // Corners and centers alone alias A² with B² and leave no error df.
+    const auto singular = fit_rsm_analysis(std::vector<double>(coded.size(), 10.0),
+                                            coded, {"A", "B"}, "Y");
+    QVERIFY(singular.regression.coefficients.empty());
+    coded.insert(coded.end(), {{-1, 0}, {1, 0}, {0, -1}, {0, 1}});
     std::vector<double> response(coded.size(), 10.0);
     const auto fit = fit_rsm_analysis(response, coded, {"A", "B"}, "Y");
     QVERIFY(fit.regression.coefficients.size() >= 6);

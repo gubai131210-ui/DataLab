@@ -29,19 +29,39 @@ private slots:
 
 void P3Batch3OrdinalLdaCcfCorrelogramTest::ordinalRecoversOrderedSignal()
 {
-    // # source: formula_reference — higher x → higher ordinal level.
+    using datalab::domain::statistics::fit_ordinal_logistic;
+    // logit P(Y <= j) = theta_j + beta*x. Counts below give the
+    // exact cumulative logits at both cuts, including the slope sign.
     std::vector<std::vector<double>> predictors;
     std::vector<std::size_t> response;
-    for (int i = 0; i < 60; ++i) {
-        const double x = 0.05 * i;
-        predictors.push_back({x});
-        response.push_back(x < 0.8 ? 0 : (x < 1.8 ? 1 : 2));
+    const int counts[3][3] = {{10, 8, 2}, {5, 10, 5}, {2, 8, 10}};
+    for (int i = 0; i < 3; ++i) {
+        for (std::size_t y = 0; y < 3; ++y) {
+            for (int repeat = 0; repeat < counts[i][y]; ++repeat) {
+                predictors.push_back({i - 1.0});
+                response.push_back(y);
+            }
+        }
     }
-    const auto result = datalab::domain::statistics::fit_ordinal_logistic(
-        response, predictors, {"L", "M", "H"}, {"X"}, 40, 1.0e-5);
-    QVERIFY(result.observation_count == 60);
-    QVERIFY(!result.slopes.empty());
-    QVERIFY(result.slopes.front().estimate > 0.0);
+    const auto result = fit_ordinal_logistic(response, predictors, {"L", "M", "H"}, {"X"});
+    QCOMPARE(result.observation_count, std::size_t{60});
+    QVERIFY(result.converged);
+    QCOMPARE(result.thresholds.size(), std::size_t{2});
+    QCOMPARE(result.slopes.size(), std::size_t{1});
+    QVERIFY(std::abs(result.thresholds[0].estimate + std::log(3.0)) < 1.0e-5);
+    QVERIFY(std::abs(result.thresholds[1].estimate - std::log(3.0)) < 1.0e-5);
+    QVERIFY(std::abs(result.slopes[0].estimate + std::log(3.0)) < 1.0e-5);
+    QVERIFY(result.slopes[0].standard_error > 0.0);
+
+    for (std::size_t i = 0; i < predictors.size(); ++i) {
+        const double x = 0.05 * i;
+        predictors[i][0] = x;
+        response[i] = x < 0.8 ? 0 : (x < 1.8 ? 1 : 2);
+    }
+    const auto separated = fit_ordinal_logistic(response, predictors, {"L", "M", "H"});
+    QVERIFY(!separated.converged);
+    QVERIFY(separated.slopes.empty());
+    QVERIFY(!separated.diagnostics.empty());
 }
 
 void P3Batch3OrdinalLdaCcfCorrelogramTest::ldaSeparatesTwoClasses()
@@ -220,6 +240,9 @@ void P3Batch3OrdinalLdaCcfCorrelogramTest::correlogramPageAndRoundTrip()
     auto ordinal_page =
         datalab::application::AnalysisService::ordinal_logistic(table, ordinal_config);
     QVERIFY(ordinal_page.facts.ordinal_logistic.has_value());
+    QVERIFY(!ordinal_page.facts.ordinal_logistic->converged);
+    QVERIFY(!ordinal_page.facts.ordinal_logistic->aic.has_value());
+    QVERIFY(!ordinal_page.facts.ordinal_logistic->log_likelihood.has_value());
 
     AnalysisConfiguration lda_config;
     lda_config.discriminant.response_column = 4;

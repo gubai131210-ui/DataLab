@@ -1,5 +1,9 @@
 #include "domain/statistics/logistic_regression.h"
 
+#include "domain/statistics/likelihood_newton.h"
+#include "domain/statistics/normal_distribution.h"
+#include "domain/statistics/special_functions.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -104,22 +108,6 @@ bool solve_linear_system(const Matrix& input, const std::vector<double>& rhs,
                        [](double value) { return std::isfinite(value); });
 }
 
-double normal_quantile(double probability)
-{
-    double lower = -9.0;
-    double upper = 9.0;
-    for (int iteration = 0; iteration < 80; ++iteration) {
-        const double middle = (lower + upper) / 2.0;
-        const double cdf = 0.5 * std::erfc(-middle / std::sqrt(2.0));
-        if (cdf < probability) {
-            lower = middle;
-        } else {
-            upper = middle;
-        }
-    }
-    return (lower + upper) / 2.0;
-}
-
 double two_sided_normal_p(double z)
 {
     return std::erfc(std::abs(z) / std::sqrt(2.0));
@@ -135,38 +123,7 @@ std::string term_name(std::size_t index, const std::vector<std::string>& labels)
 
 double chi_square_right_tail(double value, double degrees_of_freedom)
 {
-    if (!(value >= 0.0) || !(degrees_of_freedom > 0.0)) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
-    const double shape = degrees_of_freedom / 2.0;
-    const double x = value / 2.0;
-    if (x == 0.0) {
-        return 1.0;
-    }
-    double term = 1.0 / shape;
-    double sum = term;
-    for (int index = 1; index < 200; ++index) {
-        term *= x / (shape + index);
-        sum += term;
-        if (std::abs(term) < std::abs(sum) * 1.0e-14) {
-            break;
-        }
-    }
-    if (x < shape + 1.0) {
-        return std::clamp(1.0 - sum * std::exp(-x + shape * std::log(x)
-            - std::lgamma(shape)), 0.0, 1.0);
-    }
-    double continued = 1.0;
-    double factor = 1.0;
-    for (int index = 1; index < 200; ++index) {
-        factor *= (shape - index) / x;
-        continued += factor;
-        if (std::abs(factor) < std::abs(continued) * 1.0e-14) {
-            break;
-        }
-    }
-    return std::clamp(std::exp(-x + shape * std::log(x)
-        - std::lgamma(shape)) * continued, 0.0, 1.0);
+    return chi_square_survival(value, degrees_of_freedom);
 }
 
 std::vector<std::optional<double>> compute_vif(
@@ -252,11 +209,16 @@ void compute_hosmer_lemeshow(LogisticRegressionResult& result)
     const std::size_t count = result.observations.size();
     double statistic = 0.0;
     std::size_t used_groups = 0;
+    std::size_t start = 0;
     for (std::size_t group = 0; group < groups; ++group) {
-        const std::size_t start = group * count / groups;
-        const std::size_t end = (group + 1) * count / groups;
+        std::size_t end = (group + 1) * count / groups;
         if (end <= start) {
             continue;
+        }
+        // Never split identical fitted probabilities across risk groups.
+        while (end < count && result.observations[order[end - 1]].probability
+                               == result.observations[order[end]].probability) {
+            ++end;
         }
         double observed = 0.0;
         double expected = 0.0;
@@ -276,6 +238,7 @@ void compute_hosmer_lemeshow(LogisticRegressionResult& result)
         }
         const double residual = observed - expected;
         statistic += residual * residual / variance;
+        start = end;
         ++used_groups;
     }
     if (used_groups < 6) {
@@ -311,26 +274,29 @@ void compute_association_and_classification(LogisticRegressionResult& result)
             ++result.false_negative;
         }
     }
-    for (std::size_t i = 0; i + 1 < n; ++i) {
-        for (std::size_t j = i + 1; j < n; ++j) {
-            const int yi = result.observations[i].response;
-            const int yj = result.observations[j].response;
-            if (yi == yj) {
-                continue;
-            }
-            const double pi = result.observations[i].probability;
-            const double pj = result.observations[j].probability;
-            if (pi == pj) {
-                ++result.tied_pairs;
-                continue;
-            }
-            const bool concordant = (yi > yj && pi > pj) || (yi < yj && pi < pj);
-            if (concordant) {
-                ++result.concordant_pairs;
-            } else {
-                ++result.discordant_pairs;
-            }
-        }
+    // Count pairs by equal-probability blocks in O(n log n), preserving
+    // observation order for the source-row links and residual plots.
+    std::vector<std::size_t> order(n);
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    const auto& rows = result.observations;
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+        return rows[a].probability < rows[b].probability;
+    });
+    std::size_t lower_positive = 0, lower_negative = 0;
+    for (std::size_t first = 0; first < n;) {
+        std::size_t last = first;
+        std::size_t positive = 0;
+        do {
+            positive += rows[order[last]].response == 1 ? 1 : 0;
+            ++last;
+        } while (last < n && rows[order[last]].probability == rows[order[first]].probability);
+        const std::size_t negative = last - first - positive;
+        result.concordant_pairs += positive * lower_negative;
+        result.discordant_pairs += negative * lower_positive;
+        result.tied_pairs += positive * negative;
+        lower_positive += positive;
+        lower_negative += negative;
+        first = last;
     }
     const std::size_t usable = result.concordant_pairs + result.discordant_pairs
         + result.tied_pairs;
@@ -466,7 +432,7 @@ LogisticRegressionResult fit_logistic_regression(
 
     std::vector<double> probabilities(response.size(), 0.0);
     std::size_t boundary_count = 0;
-    bool boundary_matches_response = true;
+    bool strictly_separated = true;
     result.observations.reserve(response.size());
     result.log_likelihood = 0.0;
     result.deviance = 0.0;
@@ -494,20 +460,24 @@ LogisticRegressionResult fit_logistic_regression(
             deviance_residual});
         if (probability <= kProbabilityFloor || probability >= 1.0 - kProbabilityFloor) {
             ++boundary_count;
-            if ((probability > 0.5 ? 1 : 0) != response[row]) {
-                boundary_matches_response = false;
-            }
         }
+        strictly_separated = strictly_separated && (response[row] ? eta > 0.0 : eta < 0.0);
     }
-    if (boundary_count > 0 && boundary_matches_response) {
+    if (strictly_separated) {
         result.complete_separation = true;
+        result.converged = false;
         add_diagnostic(result.diagnostics, DiagnosticMessage::Severity::warning,
                        "complete_separation",
                        "预测变量完全分离了 0/1 响应，极大似然估计可能不存在。");
     } else if (boundary_count > 0) {
         add_diagnostic(result.diagnostics, DiagnosticMessage::Severity::warning,
-                       "quasi_separation",
-                       "预测概率达到边界，模型可能存在准分离。");
+                       "probability_boundary",
+                       "部分预测概率达到数值边界，请复核极端观测。");
+    }
+    if (!result.converged) {
+        result.observations.clear();
+        result.log_likelihood = result.deviance = std::numeric_limits<double>::quiet_NaN();
+        return result;
     }
 
     // Rebuild the information matrix at the final coefficient vector.
@@ -528,12 +498,15 @@ LogisticRegressionResult fit_logistic_regression(
     }
     Matrix covariance;
     if (!invert_matrix(information, covariance)) {
+        result.converged = false;
+        result.observations.clear();
         add_diagnostic(result.diagnostics, DiagnosticMessage::Severity::error,
                        "rank_deficient_covariance",
                        "无法计算 Logistic 系数协方差矩阵。");
         return result;
     }
-    const double critical = normal_quantile(0.5 + confidence_level / 2.0);
+    const double critical = -standard_normal_quantile((1.0 - confidence_level) / 2.0);
+    bool odds_unavailable = false;
     result.coefficients.reserve(parameter_count);
     for (std::size_t index = 0; index < parameter_count; ++index) {
         LogisticCoefficient coefficient;
@@ -543,12 +516,17 @@ LogisticRegressionResult fit_logistic_regression(
         coefficient.z_statistic = coefficient.standard_error > 0.0
             ? coefficient.coefficient / coefficient.standard_error : 0.0;
         coefficient.p_value = two_sided_normal_p(coefficient.z_statistic);
-        coefficient.odds_ratio = std::exp(std::clamp(coefficient.coefficient, -700.0, 700.0));
+        coefficient.odds_ratio = likelihood::odds_ratio(coefficient.coefficient);
+        odds_unavailable |= index > 0 && !std::isfinite(coefficient.odds_ratio);
         coefficient.confidence_lower = coefficient.coefficient
             - critical * coefficient.standard_error;
         coefficient.confidence_upper = coefficient.coefficient
             + critical * coefficient.standard_error;
         result.coefficients.push_back(coefficient);
+    }
+    if (odds_unavailable) {
+        add_diagnostic(result.diagnostics, DiagnosticMessage::Severity::warning,
+                       "logistic_or_range", "部分优势比超出数值范围，请查看对数尺度的系数和区间。");
     }
     for (std::size_t row = 0; row < result.observations.size(); ++row) {
         const double weight = std::max(
@@ -638,13 +616,13 @@ double logistic_aic(const LogisticRegressionResult& model)
         + 2.0 * static_cast<double>(model.coefficients.size());
 }
 
-double logistic_aicc(const LogisticRegressionResult& model)
+std::optional<double> logistic_aicc(const LogisticRegressionResult& model)
 {
     const double k = static_cast<double>(model.coefficients.size());
     const double n = static_cast<double>(model.observation_count);
     const double aic = logistic_aic(model);
     if (n - k - 1.0 <= 0.0) {
-        return aic;
+        return std::nullopt;
     }
     return aic + (2.0 * k * (k + 1.0)) / (n - k - 1.0);
 }
@@ -684,6 +662,9 @@ double logistic_criterion_value(
 std::optional<double> logistic_term_p_value(
     const LogisticRegressionResult& model, const std::string& term)
 {
+    if (!model.converged || model.complete_separation) {
+        return std::nullopt;
+    }
     for (const LogisticCoefficient& coefficient : model.coefficients) {
         if (coefficient.term == term) {
             return coefficient.p_value;
@@ -782,6 +763,26 @@ LogisticStepwiseResult fit_logistic_stepwise(
     }
 
     const std::size_t p = predictors.front().size();
+    const std::set<std::string> names(predictor_labels.begin(), predictor_labels.end());
+    if (names.size() != predictor_labels.size() || names.count("Intercept") || names.count("")) {
+        add_diagnostic(result.diagnostics, DiagnosticMessage::Severity::error,
+                       "logistic_stepwise_labels", "逐步选择的预测列必须有唯一名称，且不能使用 Intercept。");
+        return result;
+    }
+    for (std::size_t i = 0; i < response.size(); ++i) {
+        if (predictors[i].size() != p || (response[i] != 0 && response[i] != 1)
+            || !std::all_of(predictors[i].begin(), predictors[i].end(),
+                            [](double x) { return std::isfinite(x); })) {
+            add_diagnostic(result.diagnostics, DiagnosticMessage::Severity::error,
+                           "logistic_stepwise_invalid", "请检查二元响应和预测列的长度及数值。");
+            return result;
+        }
+    }
+    if (std::all_of(response.begin(), response.end(), [&](int y) { return y == response[0]; })) {
+        add_diagnostic(result.diagnostics, DiagnosticMessage::Severity::error,
+                       "logistic_stepwise_invalid", "逐步选择需要同时包含两类响应。");
+        return result;
+    }
     result.observation_count = response.size();
     result.candidate_count = p;
     std::set<std::size_t> in_model;
@@ -815,6 +816,10 @@ LogisticStepwiseResult fit_logistic_stepwise(
     };
 
     LogisticRegressionResult current = fit_current(in_model);
+    if (!current.converged) {
+        result.diagnostics = current.diagnostics;
+        return result;
+    }
     {
         LogisticStepwiseStep start;
         start.step = 0;
@@ -830,7 +835,8 @@ LogisticStepwiseResult fit_logistic_stepwise(
                 break;
             }
             std::size_t best = 0;
-            double best_p = std::numeric_limits<double>::infinity();
+            double best_value = std::numeric_limits<double>::infinity();
+            std::optional<double> best_p;
             bool found = false;
             for (std::size_t candidate : out_model) {
                 std::set<std::size_t> trial = in_model;
@@ -841,12 +847,16 @@ LogisticStepwiseResult fit_logistic_stepwise(
                 const auto trial_fit = fit_current(trial);
                 const std::string term = predictor_labels.empty()
                     ? ("X" + std::to_string(candidate + 1)) : predictor_labels[candidate];
-                const auto p_value = logistic_term_p_value(trial_fit, term);
-                if (!p_value.has_value()) {
+                if (!trial_fit.converged || trial_fit.complete_separation
+                    || trial_fit.coefficients.size() != trial.size() + 1) {
                     continue;
                 }
-                if (*p_value < best_p) {
-                    best_p = *p_value;
+                LogisticStepwiseStep candidate_step;
+                fill_logistic_step_criteria(candidate_step, trial_fit);
+                const double value = logistic_criterion_value(candidate_step, result.criterion);
+                if (value < best_value) {
+                    best_value = value;
+                    best_p = logistic_term_p_value(trial_fit, term);
                     best = candidate;
                     found = true;
                 }

@@ -88,6 +88,12 @@ void P2T2MewmaNelsonEmpTest::mewmaHasAsymptoticUclWarning()
     for (std::size_t i = 0; i < source.size(); ++i) {
         source[i] = i;
     }
+    const auto singular = datalab::domain::statistics::mewma_chart(rows, source);
+    QVERIFY(!singular.diagnostics.empty());
+    QVERIFY(!(singular.upper_control_limit > 0.0));
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        rows[i][1] += static_cast<double>(i % 3);
+    }
     const auto result = datalab::domain::statistics::mewma_chart(rows, source);
     QVERIFY(result.upper_control_limit > 0.0);
     QCOMPARE(result.ucl_method, std::string("asymptotic_chi_square_approx"));

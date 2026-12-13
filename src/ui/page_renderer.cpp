@@ -343,20 +343,22 @@ static QWidget* build_page_content(
         grid->horizontalHeader()->setMinimumSectionSize(64);
         grid->horizontalHeader()->setMaximumSectionSize(220);
         grid->horizontalHeader()->setStretchLastSection(false);
-        if (options.interactive_charts && options.on_rows_selected) {
+        if (options.interactive_charts && options.on_rows_selected && !table.row_ids.empty()) {
             QObject::connect(
                 grid->selectionModel(),
                 &QItemSelectionModel::selectionChanged,
                 grid,
-                [grid, model, proxy, callback = options.on_rows_selected]() {
+                [grid, callback = options.on_rows_selected]() {
+                    auto selected = grid->selectionModel()->selectedRows();
+                    std::sort(selected.begin(), selected.end(), [](const auto& a, const auto& b) {
+                        return a.row() < b.row();
+                    });
                     std::vector<std::size_t> rows;
-                    for (const QModelIndex& proxy_index :
-                         grid->selectionModel()->selectedRows()) {
-                        const QModelIndex index = proxy->mapToSource(proxy_index);
-                        const QVariant row_id =
-                            model->data(index, datalab::ui::ReportRowIdRole);
-                        if (row_id.isValid()) {
-                            rows.push_back(static_cast<std::size_t>(row_id.toULongLong()));
+                    for (const auto& index : selected) {
+                        // The proxy forwards the stable row ID after sorting and filtering.
+                        const auto id = index.data(datalab::ui::ReportRowIdRole);
+                        if (id.isValid()) {
+                            rows.push_back(static_cast<std::size_t>(id.toULongLong()));
                         }
                     }
                     callback(rows);

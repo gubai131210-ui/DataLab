@@ -82,7 +82,11 @@ void GrubbsTest::buildsServiceCompleteCaseContract()
     QCOMPARE(page.plots.front().kind, datalab::domain::PlotKind::scatter);
     QCOMPARE(page.plots.front().source_rows, (std::vector<std::size_t>{0, 2, 3, 4, 5}));
     QCOMPARE(page.plots.front().values.size(), page.plots.front().source_rows.size());
-    QCOMPARE(page.tables.front().title, std::string{"异常值检验"});
+    QVERIFY(page.tables.size() >= 2);
+    QCOMPARE(page.tables.front().title, std::string{"方法"});
+    QCOMPARE(page.tables.front().rows.at(0).at(0), std::string{"Grubbs"});
+    QCOMPARE(page.tables[1].title, std::string{"异常值检验"});
+    QCOMPARE(page.tables[1].headers.at(5), std::string{"G"});
 }
 
 void GrubbsTest::interpretationDoesNotClaimDeletion()

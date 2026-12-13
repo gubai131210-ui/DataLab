@@ -4646,7 +4646,7 @@
       "aliases": ["accelerated_life", "ALT", "Arrhenius"],
       "implemented_status": "formula_reference",
       "purpose": "用 Weibull+Arrhenius 拟合应力加速下的寿命数据。",
-      "method_overview": "log(Y)=β0+β1·x+(1/shape)·Φ⁻¹(p)；x=11604.83/(T+273.16)。",
+      "method_overview": "ln B(p)=β0+β1·x+ln(−ln(1−p))/shape，x=11604.83/(T+273.15)，0<p<1。",
       "input_description": "寿命 + 失效指示 + 摄氏应力；≥2 应力水平。",
       "missing_value_policy": "无效寿命或事件跳过。",
       "calculation_steps": ["Arrhenius 变换", "Weibull MLE", "回归表"],
@@ -4660,7 +4660,7 @@
       "formula_blocks": [
         {
           "title": "Arrhenius + Weibull",
-          "plain_text": "log(Y)=β0+β1·x+(1/shape)·Φ⁻¹(p)；x=11604.83/(T+273.16)。",
+          "plain_text": "ln B(p)=β0+β1·x+ln(−ln(1−p))/shape，x=11604.83/(T+273.15)，0<p<1。",
           "explanation": "使用应力百分位与 B10/B50/B90 at use stress。",
           "conditions": "≥2 应力水平",
           "note": "Newton 观测信息矩阵；formula_reference"
@@ -14115,7 +14115,7 @@
       ],
       "implemented_status": "formula_reference",
       "purpose": "对有序多水平响应拟合比例优势 logit 模型。",
-      "method_overview": "logit P(Y≤k)=θ_k+xβ；共享斜率；数值差分 Newton。",
+      "method_overview": "logit P(Y≤k)=θ_k+xβ。各等级共享斜率，采用解析导数迭代。负系数表示响应倾向更高等级。",
       "input_description": "有序响应（≥3 水平）+ ≥1 数值预测；complete-case。",
       "missing_value_policy": "空单元格、*、NA、N/A、NaN 视为缺失。跳过不完整行。",
       "calculation_steps": [

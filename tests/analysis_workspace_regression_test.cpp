@@ -125,7 +125,12 @@ void AnalysisWorkspaceRegressionTest::resultFilterKeepsSortCopyAndSelectionAlign
     QTest::keyClick(grid, Qt::Key_C, Qt::ControlModifier);
     QCOMPARE(outer_copy.count(), 0);
     QVERIFY(QApplication::clipboard()->text().startsWith(QStringLiteral("Station\tValue\nA\t2\nA\t10")));
-    grid->selectRow(0);
+    const auto first = grid->model()->index(0, 0);
+    QCOMPARE(first.data(datalab::ui::ReportRowIdRole).toULongLong(), qulonglong{90});
+    const auto rect = grid->visualRect(first);
+    QVERIFY(rect.isValid());
+    QTest::mouseClick(grid->viewport(), Qt::LeftButton, Qt::NoModifier, rect.center());
+    QCOMPARE(grid->selectionModel()->selectedRows().size(), 1);
     QCOMPARE(rows, std::vector<std::size_t>({90}));
     copy->trigger();
     QVERIFY(!QApplication::clipboard()->text().contains(QStringLiteral("A\t10")));

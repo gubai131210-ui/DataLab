@@ -7,6 +7,7 @@
 #include <QtTest>
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -27,20 +28,41 @@ private slots:
 
 void AlgorithmBatch2026AugTest::logisticConcordanceAndClassification()
 {
-    // # source: formula_reference — perfect rank agreement → high concordance.
-    std::vector<int> response = {0, 0, 1, 1};
-    std::vector<std::vector<double>> predictors = {{0.0}, {0.1}, {0.9}, {1.0}};
-    const auto result = datalab::domain::statistics::fit_logistic_regression(
-        response, predictors, {"X"});
+    using datalab::domain::statistics::fit_logistic_regression;
+    const auto separated = fit_logistic_regression(
+        {0, 0, 1, 1}, {{0.0}, {0.1}, {0.9}, {1.0}}, {"X"});
+    QVERIFY(!separated.converged || separated.complete_separation);
+
+    // P(1|-1) = 1/4 and P(1|+1) = 3/4, with six tied pairs.
+    const std::vector<int> response = {0, 1, 0, 1, 0, 1, 1, 0};
+    const std::vector<std::vector<double>> predictors = {
+        {-1}, {1}, {-1}, {1}, {1}, {-1}, {1}, {-1}};
+    const auto result = fit_logistic_regression(response, predictors, {"X"});
     QVERIFY(result.converged);
-    QVERIFY(result.concordant_pairs > 0);
-    QVERIFY(result.true_positive + result.true_negative > 0);
+    QCOMPARE(result.coefficients.size(), std::size_t{2});
+    QVERIFY(std::abs(result.coefficients[1].coefficient - std::log(3.0)) < 1.0e-7);
+    QCOMPARE(result.concordant_pairs, std::size_t{9});
+    QCOMPARE(result.discordant_pairs, std::size_t{1});
+    QCOMPARE(result.tied_pairs, std::size_t{6});
+    QCOMPARE(result.true_positive, std::size_t{3});
+    QCOMPARE(result.true_negative, std::size_t{3});
+    QCOMPARE(result.observations[1].response, 1);
+    const auto unfinished = fit_logistic_regression(response, predictors, {"X"}, 0.95, 1);
+    QVERIFY(!unfinished.converged);
+    QVERIFY(unfinished.coefficients.empty());
+    auto extreme_x = predictors;
+    auto extreme_y = response;
+    extreme_x.push_back({50});
+    extreme_y.push_back(1);
+    const auto extreme = fit_logistic_regression(extreme_y, extreme_x);
+    QVERIFY(extreme.converged);
+    QVERIFY(!extreme.complete_separation);
 
     DataTable table;
     table.columns = {"Y", "X"};
-    for (int i = 0; i < 40; ++i) {
-        const int y = i >= 20 ? 1 : 0;
-        table.rows.push_back({std::to_string(y), std::to_string(0.05 * i)});
+    for (std::size_t i = 0; i < 40; ++i) {
+        const std::size_t row = i % response.size();
+        table.rows.push_back({std::to_string(response[row]), std::to_string(predictors[row][0])});
     }
     AnalysisConfiguration config;
     config.inference.logistic_response_column = 0;
@@ -48,7 +70,33 @@ void AlgorithmBatch2026AugTest::logisticConcordanceAndClassification()
     config.inference.logistic_event_level = "1";
     auto page = datalab::application::AnalysisService::logistic_regression(table, config);
     QVERIFY(page.facts.logistic.has_value());
-    QVERIFY(page.facts.logistic->concordant_pairs > 0);
+    QCOMPARE(page.facts.logistic->concordant_pairs, std::size_t{225});
+    QVERIFY(!page.facts.logistic->hosmer_lemeshow_p.has_value());
+    QVERIFY(!page.computation_traces.empty());
+    QCOMPARE(page.computation_traces.front().result_symbol, std::string{"AIC"});
+    config.inference.logistic_event_level = "0";
+    table.rows.insert(table.rows.begin(), {"*", "1"});
+    const auto reversed = datalab::application::AnalysisService::logistic_regression(table, config);
+    QVERIFY(reversed.facts.logistic && reversed.facts.logistic->converged);
+    QVERIFY(!reversed.computation_traces.empty());
+    QVERIFY(reversed.computation_traces.front().plain_formula.find("P(Y=0)") != std::string::npos);
+    QCOMPARE(reversed.plots.at(0).values.size(), std::size_t{40});
+    QVERIFY(std::abs(reversed.plots[0].values[0] - 0.75) < 1.0e-7);
+    QVERIFY(std::abs(reversed.plots[0].values[1] - 0.25) < 1.0e-7);
+    QCOMPARE(reversed.tables.back().row_ids.size(), std::size_t{40});
+    QCOMPARE(reversed.tables.back().row_ids.front(), datalab::domain::RowId{1});
+    QCOMPARE(reversed.tables.back().row_ids.back(), datalab::domain::RowId{40});
+    table.rows.front()[0] = "2";
+    const auto invalid = datalab::application::AnalysisService::logistic_regression(table, config);
+    QVERIFY(!invalid.facts.logistic);
+    table.rows.front()[0] = "*";
+    config.inference.logistic_max_iterations = 1;
+    const auto unfinished_page =
+        datalab::application::AnalysisService::logistic_regression(table, config);
+    QVERIFY(unfinished_page.facts.logistic && !unfinished_page.facts.logistic->converged);
+    QVERIFY(unfinished_page.computation_traces.empty());
+    QVERIFY(unfinished_page.plots.empty());
+    QCOMPARE(unfinished_page.tables.size(), std::size_t{1});
     bool has_association_table = false;
     for (const auto& table_out : page.tables) {
         if (table_out.title.find("关联统计") != std::string::npos) {

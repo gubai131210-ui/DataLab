@@ -1,5 +1,7 @@
 #include "domain/statistics/ordinal_logistic.h"
 
+#include "domain/statistics/likelihood_newton.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -17,78 +19,68 @@ double logistic(double eta)
     return e / (1.0 + e);
 }
 
-double two_sided_normal_p(double z)
+using likelihood::Vector;
+
+double log_logistic(double eta)
 {
-    return std::erfc(std::abs(z) / std::sqrt(2.0));
+    return std::min(eta, 0.0) - std::log1p(std::exp(-std::abs(eta)));
 }
 
-bool invert_matrix(
-    std::vector<std::vector<double>> matrix,
-    std::vector<std::vector<double>>& inverse)
+// logit P(Y <= j) = theta[j] + x'beta. For an interior category,
+// F(hi)-F(lo) = F(hi) F(-lo) (1-exp(theta[lo]-theta[hi])).
+// The last factor depends only on cutpoints, even in the tails.
+double ordinal_likelihood(const std::vector<std::size_t>& response,
+    const likelihood::Matrix& rows, const Vector& params,
+    std::size_t cuts, likelihood::Derivatives* d)
 {
-    const std::size_t n = matrix.size();
-    if (n == 0) {
-        return false;
-    }
-    inverse.assign(n, std::vector<double>(n, 0.0));
-    for (std::size_t i = 0; i < n; ++i) {
-        inverse[i][i] = 1.0;
-    }
-    for (std::size_t col = 0; col < n; ++col) {
-        std::size_t pivot = col;
-        for (std::size_t row = col + 1; row < n; ++row) {
-            if (std::abs(matrix[row][col]) > std::abs(matrix[pivot][col])) {
-                pivot = row;
-            }
-        }
-        if (std::abs(matrix[pivot][col]) < 1.0e-12) {
-            return false;
-        }
-        std::swap(matrix[pivot], matrix[col]);
-        std::swap(inverse[pivot], inverse[col]);
-        const double div = matrix[col][col];
-        for (std::size_t j = 0; j < n; ++j) {
-            matrix[col][j] /= div;
-            inverse[col][j] /= div;
-        }
-        for (std::size_t row = 0; row < n; ++row) {
-            if (row == col) {
-                continue;
-            }
-            const double factor = matrix[row][col];
-            for (std::size_t j = 0; j < n; ++j) {
-                matrix[row][j] -= factor * matrix[col][j];
-                inverse[row][j] -= factor * inverse[col][j];
-            }
+    for (std::size_t j = 1; j < cuts; ++j) {
+        if (!(params[j] > params[j - 1])) {
+            return likelihood::invalid;
         }
     }
-    return true;
-}
-
-double log_likelihood(
-    const std::vector<std::size_t>& response,
-    const std::vector<std::vector<double>>& predictors,
-    const std::vector<double>& theta,
-    const std::vector<double>& beta)
-{
-    const std::size_t k_minus = theta.size();
     double ll = 0.0;
     for (std::size_t i = 0; i < response.size(); ++i) {
+        const auto& x = rows[i];
+        const double xb = std::inner_product(x.begin(), x.end(), params.begin() + cuts, 0.0);
         const std::size_t y = response[i];
-        double xb = 0.0;
-        for (std::size_t j = 0; j < beta.size(); ++j) {
-            xb += beta[j] * predictors[i][j];
+        const auto add_boundary = [&](std::size_t cut, double sign) {
+            const double eta = sign * (params[cut] + xb);
+            ll += log_logistic(eta);
+            if (!d) {
+                return;
+            }
+            const double score = sign * logistic(-eta);
+            const double w = logistic(eta) * logistic(-eta);
+            d->score[cut] += score;
+            d->information[cut][cut] += w;
+            for (std::size_t j = 0; j < x.size(); ++j) {
+                d->score[cuts + j] += x[j] * score;
+                d->information[cuts + j][cut] += w * x[j];
+                for (std::size_t l = 0; l <= j; ++l) {
+                    d->information[cuts + j][cuts + l] += w * x[j] * x[l];
+                }
+            }
+        };
+        if (y < cuts) {
+            add_boundary(y, 1.0);
         }
-        double gamma_prev = 0.0;
-        double gamma_curr = 1.0;
         if (y > 0) {
-            gamma_prev = logistic(theta[y - 1] + xb);
+            add_boundary(y - 1, -1.0);
         }
-        if (y < k_minus) {
-            gamma_curr = logistic(theta[y] + xb);
+        if (y > 0 && y < cuts) {
+            const double gap = params[y - 1] - params[y];
+            const double mass = -std::expm1(gap);
+            ll += std::log(mass);
+            if (d) {
+                const double q = std::exp(gap) / mass;
+                const double w = q * (1.0 + q);
+                d->score[y] += q;
+                d->score[y - 1] -= q;
+                d->information[y][y] += w;
+                d->information[y - 1][y - 1] += w;
+                d->information[y][y - 1] -= w;
+            }
         }
-        const double pi = std::max(gamma_curr - gamma_prev, 1.0e-15);
-        ll += std::log(pi);
     }
     return ll;
 }
@@ -107,7 +99,7 @@ OrdinalLogisticResult fit_ordinal_logistic(
     result.category_labels = category_labels;
     if (response.size() < 10 || predictors.size() != response.size()
         || predictors.empty() || predictors.front().empty()
-        || category_labels.size() < 3) {
+        || category_labels.size() < 3 || category_labels.size() > response.size()) {
         result.diagnostics.push_back({
             DiagnosticMessage::Severity::error, "ordinal_invalid",
             "有序 Logistic 需要 ≥10 观测、≥3 有序水平与 ≥1 预测变量。"});
@@ -118,6 +110,13 @@ OrdinalLogisticResult fit_ordinal_logistic(
     result.category_count = k;
     result.predictor_count = p;
     result.observation_count = response.size();
+    if (p >= likelihood::max_parameters || k - 1 > likelihood::max_parameters - p) {
+        result.diagnostics.push_back({
+            DiagnosticMessage::Severity::error, "ordinal_too_large",
+            "参数个数超过 512，请检查是否误选了流水号列，或减少类别和预测变量。"});
+        return result;
+    }
+    Vector counts(k);
     for (std::size_t y : response) {
         if (y >= k) {
             result.diagnostics.push_back({
@@ -125,197 +124,61 @@ OrdinalLogisticResult fit_ordinal_logistic(
                 "响应类别编码越界。"});
             return result;
         }
+        ++counts[y];
     }
 
-    std::vector<double> theta(k - 1, 0.0);
-    for (std::size_t cut = 0; cut < k - 1; ++cut) {
-        theta[cut] = -1.0 + 2.0 * static_cast<double>(cut) / static_cast<double>(k - 2);
+    likelihood::Design design;
+    if (*std::min_element(counts.begin(), counts.end()) == 0.0 || !design.prepare(predictors)) {
+        result.diagnostics.push_back({
+            DiagnosticMessage::Severity::error, "ordinal_design",
+            "请确认各等级均有观测，预测列等长、数值有限且有变化。"});
+        return result;
     }
-    std::vector<double> beta(p, 0.0);
-    const std::size_t dim = (k - 1) + p;
-    double previous_ll = -std::numeric_limits<double>::infinity();
+    const std::size_t cuts = k - 1;
+    const std::size_t dim = cuts + p;
+    Vector params(dim);
+    double cumulative = 0.0;
+    for (std::size_t cut = 0; cut < cuts; ++cut) {
+        cumulative += counts[cut];
+        params[cut] = std::log(cumulative / (static_cast<double>(response.size()) - cumulative));
+    }
 
-    for (std::size_t iter = 0; iter < max_iterations; ++iter) {
-        std::vector<double> score(dim, 0.0);
-        std::vector<std::vector<double>> hessian(dim, std::vector<double>(dim, 0.0));
-        // Numerical gradient + Hessian via central differences on LL.
-        const double eps = 1.0e-5;
-        auto pack = [&](std::vector<double>& th, std::vector<double>& be) {
-            std::vector<double> v = th;
-            v.insert(v.end(), be.begin(), be.end());
-            return v;
-        };
-        auto unpack = [&](const std::vector<double>& v) {
-            for (std::size_t i = 0; i < k - 1; ++i) {
-                theta[i] = v[i];
-            }
-            for (std::size_t j = 0; j < p; ++j) {
-                beta[j] = v[k - 1 + j];
-            }
-        };
-        std::vector<double> params = pack(theta, beta);
-        const double ll0 = log_likelihood(response, predictors, theta, beta);
-        for (std::size_t i = 0; i < dim; ++i) {
-            std::vector<double> plus = params;
-            std::vector<double> minus = params;
-            plus[i] += eps;
-            minus[i] -= eps;
-            unpack(plus);
-            const double llp = log_likelihood(response, predictors, theta, beta);
-            unpack(minus);
-            const double llm = log_likelihood(response, predictors, theta, beta);
-            score[i] = (llp - llm) / (2.0 * eps);
-            for (std::size_t j = i; j < dim; ++j) {
-                std::vector<double> pp = params;
-                std::vector<double> pm = params;
-                std::vector<double> mp = params;
-                std::vector<double> mm = params;
-                pp[i] += eps;
-                pp[j] += eps;
-                pm[i] += eps;
-                pm[j] -= eps;
-                mp[i] -= eps;
-                mp[j] += eps;
-                mm[i] -= eps;
-                mm[j] -= eps;
-                unpack(pp);
-                const double llpp = log_likelihood(response, predictors, theta, beta);
-                unpack(pm);
-                const double llpm = log_likelihood(response, predictors, theta, beta);
-                unpack(mp);
-                const double llmp = log_likelihood(response, predictors, theta, beta);
-                unpack(mm);
-                const double llmm = log_likelihood(response, predictors, theta, beta);
-                const double hij =
-                    (llpp - llpm - llmp + llmm) / (4.0 * eps * eps);
-                hessian[i][j] = hij;
-                hessian[j][i] = hij;
-            }
-            unpack(params);
-        }
-        // Solve Hessian * delta = -score  (Newton on LL → use -H for maximization)
-        std::vector<std::vector<double>> neg_h = hessian;
-        for (std::size_t i = 0; i < dim; ++i) {
-            for (std::size_t j = 0; j < dim; ++j) {
-                neg_h[i][j] = -hessian[i][j];
-            }
-        }
-        std::vector<std::vector<double>> inv;
-        if (!invert_matrix(neg_h, inv)) {
-            result.diagnostics.push_back({
-                DiagnosticMessage::Severity::error, "ordinal_singular",
-                "有序 Logistic 信息矩阵奇异。"});
-            unpack(params);
-            break;
-        }
-        std::vector<double> delta(dim, 0.0);
-        for (std::size_t i = 0; i < dim; ++i) {
-            for (std::size_t j = 0; j < dim; ++j) {
-                delta[i] += inv[i][j] * score[j];
-            }
-        }
-        for (std::size_t i = 0; i < dim; ++i) {
-            params[i] += delta[i];
-        }
-        // Enforce ordered thresholds.
-        for (std::size_t cut = 1; cut < k - 1; ++cut) {
-            if (params[cut] < params[cut - 1] + 1.0e-4) {
-                params[cut] = params[cut - 1] + 1.0e-4;
-            }
-        }
-        unpack(params);
-        const double ll = log_likelihood(response, predictors, theta, beta);
-        result.iteration_count = iter + 1;
-        result.log_likelihood = ll;
-        if (std::abs(ll - previous_ll) < tolerance) {
-            result.converged = true;
-            break;
-        }
-        previous_ll = ll;
-        (void)ll0;
-    }
+    likelihood::Fit fit;
+    result.converged = likelihood::maximize(params, fit, max_iterations, tolerance,
+        [&](const Vector& v, likelihood::Derivatives* d) {
+            return ordinal_likelihood(response, design.rows, v, cuts, d);
+        });
+    result.iteration_count = fit.iterations;
     if (!result.converged) {
         result.diagnostics.push_back({
-            DiagnosticMessage::Severity::warning, "ordinal_max_iter",
-            "已达最大迭代次数。"});
+            DiagnosticMessage::Severity::error, "ordinal_no_converge",
+            "有序 Logistic 未收敛，请检查等级分离、预测列共线性和迭代次数。"});
+        return result;
     }
 
-    // SE from final inverse information (-H)^{-1}
-    std::vector<double> params;
-    params.insert(params.end(), theta.begin(), theta.end());
-    params.insert(params.end(), beta.begin(), beta.end());
-    const double eps = 1.0e-5;
-    std::vector<std::vector<double>> hessian(dim, std::vector<double>(dim, 0.0));
-    auto unpack_local = [&](const std::vector<double>& v) {
-        for (std::size_t i = 0; i < k - 1; ++i) {
-            theta[i] = v[i];
-        }
-        for (std::size_t j = 0; j < p; ++j) {
-            beta[j] = v[k - 1 + j];
-        }
-    };
-    for (std::size_t i = 0; i < dim; ++i) {
-        for (std::size_t j = i; j < dim; ++j) {
-            std::vector<double> pp = params;
-            std::vector<double> pm = params;
-            std::vector<double> mp = params;
-            std::vector<double> mm = params;
-            pp[i] += eps;
-            pp[j] += eps;
-            pm[i] += eps;
-            pm[j] -= eps;
-            mp[i] -= eps;
-            mp[j] += eps;
-            mm[i] -= eps;
-            mm[j] -= eps;
-            unpack_local(pp);
-            const double llpp = log_likelihood(response, predictors, theta, beta);
-            unpack_local(pm);
-            const double llpm = log_likelihood(response, predictors, theta, beta);
-            unpack_local(mp);
-            const double llmp = log_likelihood(response, predictors, theta, beta);
-            unpack_local(mm);
-            const double llmm = log_likelihood(response, predictors, theta, beta);
-            const double hij = (llpp - llpm - llmp + llmm) / (4.0 * eps * eps);
-            hessian[i][j] = hij;
-            hessian[j][i] = hij;
-        }
-    }
-    unpack_local(params);
-    std::vector<std::vector<double>> neg_h = hessian;
-    for (std::size_t i = 0; i < dim; ++i) {
-        for (std::size_t j = 0; j < dim; ++j) {
-            neg_h[i][j] = -hessian[i][j];
-        }
-    }
-    std::vector<std::vector<double>> cov;
-    const bool have_cov = invert_matrix(neg_h, cov);
-    auto push_coef = [&](const std::string& name, double est, std::size_t index,
-                         std::vector<OrdinalCoefficient>& out) {
+    const auto coefficient = [&](const std::string& term, const Vector& g) {
         OrdinalCoefficient c;
-        c.term = name;
-        c.estimate = est;
-        c.standard_error =
-            have_cov ? std::sqrt(std::max(0.0, cov[index][index])) : 0.0;
-        c.z_statistic =
-            c.standard_error > 0.0 ? c.estimate / c.standard_error : 0.0;
-        c.p_value = two_sided_normal_p(c.z_statistic);
-        out.push_back(c);
+        c.term = term;
+        c.estimate = std::inner_product(g.begin(), g.end(), params.begin(), 0.0);
+        c.standard_error = fit.standard_error(g);
+        c.z_statistic = c.estimate / c.standard_error;
+        c.p_value = std::erfc(std::abs(c.z_statistic) / std::sqrt(2.0));
+        return c;
     };
-    for (std::size_t cut = 0; cut < k - 1; ++cut) {
-        push_coef("Const(" + std::to_string(cut + 1) + ")", theta[cut], cut,
-                  result.thresholds);
+    for (std::size_t cut = 0; cut < cuts; ++cut) {
+        result.thresholds.push_back(coefficient("Const(" + std::to_string(cut + 1) + ")",
+            design.intercept_gradient(dim, cut, cuts)));
     }
     for (std::size_t j = 0; j < p; ++j) {
         const std::string name = j < predictor_labels.size()
-            ? predictor_labels[j]
-            : ("X" + std::to_string(j + 1));
-        push_coef(name, beta[j], k - 1 + j, result.slopes);
+            ? predictor_labels[j] : "X" + std::to_string(j + 1);
+        result.slopes.push_back(coefficient(name, design.slope_gradient(dim, cuts + j, j)));
     }
-    result.aic = -2.0 * result.log_likelihood + 2.0 * static_cast<double>(dim);
+    result.log_likelihood = fit.log_likelihood;
+    result.aic = -2.0 * fit.log_likelihood + 2.0 * static_cast<double>(dim);
     result.diagnostics.push_back({
         DiagnosticMessage::Severity::info, "ordinal_link",
-        "比例优势 logit；非 Minitab golden。"});
+        "采用 logit P(Y≤j) = θⱼ + xβ。其余变量固定时，负系数表示响应倾向更高等级。"});
     return result;
 }
 

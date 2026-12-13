@@ -15,7 +15,7 @@ class EquivalenceTest final : public QObject {
 private slots:
     void oneSampleTostMatchesWorkedExample();
     void diagnosesReversedLimits();
-    void welchAndPooledDifferInSeAndDf();
+    void welchAndPooledStandardErrorsBySampleSize();
     void pairedTostMatchesWorkedExample();
     void servicePageHasIntervalPlot();
     void pairedServiceUsesCompleteCasePairs();
@@ -69,7 +69,7 @@ void EquivalenceTest::diagnosesReversedLimits()
         }));
 }
 
-void EquivalenceTest::welchAndPooledDifferInSeAndDf()
+void EquivalenceTest::welchAndPooledStandardErrorsBySampleSize()
 {
     const std::vector<double> first{1.0, 2.0, 3.0};
     const std::vector<double> second{10.0, 20.0, 40.0};
@@ -79,8 +79,18 @@ void EquivalenceTest::welchAndPooledDifferInSeAndDf()
     const auto pooled = datalab::domain::statistics::two_sample_equivalence_test(
         first, second, -5.0, 5.0, 0.95,
         datalab::domain::statistics::VarianceMethod::pooled);
-    QVERIFY(std::abs(welch.standard_error - pooled.standard_error) > 1.0e-12);
+    // Equal n implies identical SE, even under unequal sample variances.
+    const double se = std::sqrt(703.0 / 9.0);
+    QVERIFY(std::abs(welch.standard_error - se) < 1.0e-12);
+    QVERIFY(std::abs(pooled.standard_error - se) < 1.0e-12);
     QVERIFY(std::abs(welch.degrees_of_freedom - pooled.degrees_of_freedom) > 1.0e-12);
+
+    using namespace datalab::domain::statistics;
+    const std::vector<double> larger{1, 2, 3, 4};
+    const auto w = two_sample_equivalence_test(larger, second, -5, 5, 0.95, VarianceMethod::welch);
+    const auto p = two_sample_equivalence_test(larger, second, -5, 5, 0.95, VarianceMethod::pooled);
+    QVERIFY(std::abs(w.standard_error - std::sqrt(5.0 / 12.0 + 700.0 / 9.0)) < 1.0e-12);
+    QVERIFY(std::abs(p.standard_error - std::sqrt((5.0 + 1400.0 / 3.0) * 7.0 / 60.0)) < 1.0e-12);
 }
 
 void EquivalenceTest::pairedTostMatchesWorkedExample()
@@ -355,6 +365,17 @@ void EquivalenceTest::twoSampleRatioLogTostMatchesWorkedExample()
     QCOMPARE(result.kind, std::string{"two_sample_ratio"});
     QCOMPARE(result.ci_method, std::string{"tost_ratio_log_1_minus_alpha"});
     QVERIFY(std::abs(result.difference - 1.0) < 1.0e-12);
+    QVERIFY(!result.p_lower && !result.p_upper && !result.confidence_lower);
+    QVERIFY(!result.within_limits);
+    const auto shifted = datalab::domain::statistics::two_sample_equivalence_ratio_test(
+        {4, 4, 4}, {2, 2, 2}, 0.8, 1.25, 0.95,
+        datalab::domain::statistics::VarianceMethod::welch, true);
+    QVERIFY(std::abs(shifted.difference - 2.0) < 1.0e-12);
+    QVERIFY(!shifted.confidence_upper && !shifted.p_lower);
+    const auto single = datalab::domain::statistics::two_sample_equivalence_ratio_test(
+        {4}, {2}, 0.8, 1.25, 0.95, datalab::domain::statistics::VarianceMethod::welch, true);
+    QVERIFY(std::abs(single.difference - 2.0) < 1.0e-12);
+    QVERIFY(!single.p_lower && !single.confidence_upper);
     // Zero log-variance → diagnostics (cannot compute TOST SE)
     QVERIFY(!result.diagnostics.empty());
 

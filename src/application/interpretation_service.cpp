@@ -1354,14 +1354,14 @@ void InterpretationService::enrich(domain::OutputPage& page)
                 && facts.hosmer_lemeshow_p.has_value()) {
                 const bool reject = *facts.hosmer_lemeshow_p < 0.05;
                 hl_text = reject
-                    ? "，在 α = 0.05 下拒绝拟合不足（Hosmer–Lemeshow P = "
+                    ? "，在 α = 0.05 下发现失拟证据（Hosmer–Lemeshow P = "
                         + std::to_string(*facts.hosmer_lemeshow_p) + "）"
-                    : "，在 α = 0.05 下未拒绝拟合不足（Hosmer–Lemeshow P = "
+                    : "，在 α = 0.05 下未发现显著失拟证据（Hosmer–Lemeshow P = "
                         + std::to_string(*facts.hosmer_lemeshow_p) + "）";
             }
             conclusion.bullets.push_back(
                 "二元 Logistic 已收敛" + hl_text
-                + "。未拒绝拟合不足不能说明模型已充分"
+                + "。仍需检查残差和独立样本上的预测表现"
                 + (facts.high_leverage_count > 0
                        ? "；检测到 " + std::to_string(facts.high_leverage_count)
                              + " 个高杠杆观测"
@@ -1700,7 +1700,7 @@ void InterpretationService::enrich(domain::OutputPage& page)
                       + std::to_string(*facts.observed_ppm_total))
                    : "")
             + "。指标基于经验分位数，不假设正态。");
-        limitations.bullets.push_back("禁止单独作为过程合格结论；非 Minitab golden。");
+        limitations.bullets.push_back("样本尾部的少量观测会明显影响分位数。请结合样本量和控制图复核。");
     }
     if (page.facts.cox_regression.has_value()) {
         const auto& facts = *page.facts.cox_regression;
@@ -1713,7 +1713,7 @@ void InterpretationService::enrich(domain::OutputPage& page)
             + (facts.log_likelihood.has_value()
                    ? ("；Log-L = " + std::to_string(*facts.log_likelihood))
                    : "")
-            + "。HR 为相对风险证据，不是因果或寿命达标证明。");
+            + "。HR 描述相对风险，不能据此推断因果关系或承诺使用寿命。");
         limitations.bullets.push_back(
             "固定协变量 Cox（Breslow ties）；不是 Fine-Gray、不是 ALT、不是 Minitab golden。");
     }
@@ -1860,11 +1860,11 @@ void InterpretationService::enrich(domain::OutputPage& page)
         if (!facts.top_variable.empty()) {
             conclusion.bullets.push_back(
                 "变量重要性（rf_importance）以平均不纯度下降汇总；"
-                "不得写成 TreeNet/Minitab RF 对齐或过程合格。");
+                "该指标反映各变量在当前模型中的相对分裂贡献。");
         }
         limitations.bullets.push_back(
             "披露（rf_disclosure / rf_honesty）：" + facts.disclosure
-            + " 禁止 TreeNet/Minitab RF对齐 / 过程合格。");
+            + " 请用独立批次评估预测误差。");
     }
     if (page.facts.weibayes.has_value()) {
         const auto& facts = *page.facts.weibayes;
@@ -1878,8 +1878,8 @@ void InterpretationService::enrich(domain::OutputPage& page)
                    : "；η 未估计")
             + "。");
         conclusion.bullets.push_back(
-            "形状先验（shape_prior）固定；少失效/无失效走诚实边界（limits），"
-            "禁止「寿命已达标」。");
+            "形状参数由先验给定。失效样本较少时，"
+            "请结合置信限和删失情况评估寿命目标。");
         if (facts.zero_failure_bound) {
             limitations.bullets.push_back(
                 "r = 0：仅保留先验与删失摘要，不宣称特征寿命点估计。");
@@ -1916,8 +1916,8 @@ void InterpretationService::enrich(domain::OutputPage& page)
             + "，p2=" + std::to_string(facts.param2)
             + "，输入=" + std::to_string(facts.value) + "。");
         limitations.bullets.push_back(
-            "范围（distcalc_scope）：工具计算 PDF/CDF/分位；"
-            "不改 GOF 数值核；禁止「分布已正态」。");
+            "此处仅按给定分布和参数计算概率、密度或分位数。"
+            "如需判断样本是否符合该分布，请使用拟合优度检验。");
     }
     if (page.facts.taguchi_analyze.has_value()) {
         const auto& facts = *page.facts.taguchi_analyze;
@@ -2656,7 +2656,10 @@ void InterpretationService::enrich(domain::OutputPage& page)
         if (facts.upper.has_value()) {
             interval_text += "，上限 " + std::to_string(*facts.upper);
         }
-        interval_text += "。区间只描述当前样本覆盖，不是规格覆盖或过程判定。";
+        if (!facts.assumption_status.empty()) {
+            interval_text += "，假设状态 " + facts.assumption_status;
+        }
+        interval_text += "。该区间估计给定覆盖率下的总体范围，规格符合性需另行评估。";
         conclusion.bullets.push_back(interval_text);
         advice.bullets.push_back(
             "结合直方图与方法族诊断调查覆盖区间；需要对照规格时使用过程能力分析。");
@@ -2760,7 +2763,7 @@ void InterpretationService::enrich(domain::OutputPage& page)
         text << "。概率图只是诊断，不能写成数据已正态。";
         conclusion.bullets.push_back(text.str());
         limitations.bullets.push_back(
-            "变换后能力指数（若出现）不是过程合格判定（assumption_status="
+            "变换后的能力指数仅供调查（assumption_status="
             + facts.assumption_status + "）。");
         bool spec_limit_gate = false;
         for (const auto& diagnostic : page.diagnostics) {
@@ -2772,7 +2775,7 @@ void InterpretationService::enrich(domain::OutputPage& page)
         }
         if (spec_limit_gate) {
             limitations.bullets.push_back(
-                "规格限无法变换或顺序无效，已跳过变换后过程能力表（非合格判定）。");
+                "规格限无法变换或顺序无效，已跳过变换后的过程能力表。");
         }
         raise_severity(limitations.severity, Severity::warning);
     }
@@ -2826,14 +2829,16 @@ void InterpretationService::enrich(domain::OutputPage& page)
             text << "；CI(" << facts.ci_method << ") 为 ["
                  << *facts.ci_lower << ", " << *facts.ci_upper << "]";
         }
-        text << (facts.within_limits
-                     ? "，区间落在等价界限内。"
-                     : "，区间未落入等价界限内。");
+        if (facts.ci_lower && facts.ci_upper) {
+            text << (facts.within_limits ? "，区间落在等价界限内。" : "，区间未落入等价界限内。");
+        } else {
+            text << "，置信区间不可用，无法判断是否落入界限。";
+        }
         if (facts.p_lower.has_value() && facts.p_upper.has_value()) {
             text << " 双单侧 P 值分别为 " << *facts.p_lower
                  << " 与 " << *facts.p_upper << "。";
         }
-        text << "这只陈述界限关系，不能写成已证明等价。";
+        text << "结论限于预设界限和本次抽样条件。";
         conclusion.bullets.push_back(text.str());
         std::string assumption_text = "正态与独立样本";
         if (facts.kind == "paired") {
@@ -2880,7 +2885,7 @@ void InterpretationService::enrich(domain::OutputPage& page)
                     + "（Average P = "
                     + (capability.average_p.has_value()
                            ? std::to_string(*capability.average_p) : "*")
-                    + "）。这是当前样本的不合格品率估计，不是过程合格判定。");
+                    + "）。该比例估计本次样本中的缺陷品占比，不能单独用于放行。");
             }
             if (capability.process_z.has_value()) {
                 conclusion.bullets.push_back(
@@ -2890,14 +2895,14 @@ void InterpretationService::enrich(domain::OutputPage& page)
         } else if (capability.mean_dpu.has_value()) {
             conclusion.bullets.push_back(
                 "Mean DPU = " + std::to_string(*capability.mean_dpu)
-                + "。这是当前样本的单位缺陷率估计，不是过程合格判定。");
+                + "。该值估计每单位的平均缺陷数，不能单独用于放行。");
         }
         limitations.bullets.push_back(
             capability.method == "binomial"
                 ? "二项过程能力未验证独立性、恒定 p 与稳定性（assumption_status="
-                    + capability.assumption_status + "），不能写成过程合格。"
+                    + capability.assumption_status + "），请先复核抽样条件和控制图。"
                 : "泊松过程能力未验证独立性、恒定 DPU 与稳定性（assumption_status="
-                    + capability.assumption_status + "），不能写成过程合格。");
+                    + capability.assumption_status + "），请先复核抽样条件和控制图。");
         raise_severity(limitations.severity, Severity::warning);
     }
     if (page.facts.spc.has_value()

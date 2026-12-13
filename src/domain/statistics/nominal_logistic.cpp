@@ -1,182 +1,58 @@
 #include "domain/statistics/nominal_logistic.h"
 
+#include "domain/statistics/likelihood_newton.h"
+#include "domain/statistics/normal_distribution.h"
+#include "domain/statistics/special_functions.h"
+
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <numeric>
 
 namespace datalab::domain::statistics {
 namespace {
 
-using Matrix = std::vector<std::vector<double>>;
+using likelihood::Vector;
 
-constexpr double kProbFloor = 1.0e-15;
-constexpr double kPivotTol = 1.0e-12;
-
-double two_sided_normal_p(double z)
+// Last category has zero linear predictor. Subtract the maximum including
+// that baseline so large logits do not overflow or get clipped.
+double nominal_likelihood(
+    const std::vector<std::size_t>& response, const likelihood::Matrix& rows,
+    const Vector& params, std::size_t k, likelihood::Derivatives* d)
 {
-    return std::erfc(std::abs(z) / std::sqrt(2.0));
-}
-
-double normal_quantile(double p)
-{
-    double lower = -9.0;
-    double upper = 9.0;
-    for (int i = 0; i < 80; ++i) {
-        const double mid = (lower + upper) / 2.0;
-        const double cdf = 0.5 * std::erfc(-mid / std::sqrt(2.0));
-        if (cdf < p) {
-            lower = mid;
-        } else {
-            upper = mid;
-        }
-    }
-    return (lower + upper) / 2.0;
-}
-
-double chi_square_right_tail(double value, double df)
-{
-    if (!(value >= 0.0) || !(df > 0.0)) {
-        return 1.0;
-    }
-    const double shape = df / 2.0;
-    const double x = value / 2.0;
-    double term = 1.0 / shape;
-    double sum = term;
-    for (int i = 1; i < 200; ++i) {
-        term *= x / (shape + static_cast<double>(i));
-        sum += term;
-        if (std::abs(term) < std::abs(sum) * 1.0e-14) {
-            break;
-        }
-    }
-    return std::clamp(1.0 - sum * std::exp(-x + shape * std::log(x)
-        - std::lgamma(shape)), 0.0, 1.0);
-}
-
-bool invert_matrix(Matrix matrix, Matrix& inverse)
-{
-    const std::size_t n = matrix.size();
-    if (n == 0) {
-        return false;
-    }
-    inverse.assign(n, std::vector<double>(n, 0.0));
-    for (std::size_t i = 0; i < n; ++i) {
-        inverse[i][i] = 1.0;
-    }
-    double scale = 0.0;
-    for (const auto& row : matrix) {
-        for (double v : row) {
-            scale = std::max(scale, std::abs(v));
-        }
-    }
-    const double pivot_limit = std::max(1.0, scale) * kPivotTol;
-    for (std::size_t col = 0; col < n; ++col) {
-        std::size_t pivot = col;
-        for (std::size_t row = col + 1; row < n; ++row) {
-            if (std::abs(matrix[row][col]) > std::abs(matrix[pivot][col])) {
-                pivot = row;
-            }
-        }
-        if (std::abs(matrix[pivot][col]) <= pivot_limit) {
-            return false;
-        }
-        std::swap(matrix[pivot], matrix[col]);
-        std::swap(inverse[pivot], inverse[col]);
-        const double div = matrix[col][col];
-        for (std::size_t j = 0; j < n; ++j) {
-            matrix[col][j] /= div;
-            inverse[col][j] /= div;
-        }
-        for (std::size_t row = 0; row < n; ++row) {
-            if (row == col) {
-                continue;
-            }
-            const double factor = matrix[row][col];
-            for (std::size_t j = 0; j < n; ++j) {
-                matrix[row][j] -= factor * matrix[col][j];
-                inverse[row][j] -= factor * inverse[col][j];
-            }
-        }
-    }
-    return true;
-}
-
-void compute_probabilities(
-    const std::vector<double>& params,
-    std::size_t k_minus,
-    std::size_t p,
-    const std::vector<double>& x,
-    std::vector<double>& pi)
-{
-    pi.assign(k_minus + 1, 0.0);
-    double denom = 1.0;
-    for (std::size_t logit = 0; logit < k_minus; ++logit) {
-        double eta = params[logit * (p + 1)];
-        for (std::size_t j = 0; j < p; ++j) {
-            eta += params[logit * (p + 1) + 1 + j] * x[j];
-        }
-        const double e = std::exp(std::clamp(eta, -30.0, 30.0));
-        pi[logit] = e;
-        denom += e;
-    }
-    for (std::size_t logit = 0; logit < k_minus; ++logit) {
-        pi[logit] /= denom;
-    }
-    pi[k_minus] = 1.0 / denom;
-}
-
-std::size_t param_index(std::size_t logit, std::size_t term, std::size_t p)
-{
-    return logit * (p + 1) + term;
-}
-
-void build_score_hessian(
-    const std::vector<std::size_t>& response,
-    const std::vector<std::vector<double>>& predictors,
-    const std::vector<double>& params,
-    std::size_t k_minus,
-    std::size_t p,
-    std::vector<double>& score,
-    Matrix& hessian)
-{
-    const std::size_t dim = k_minus * (p + 1);
-    score.assign(dim, 0.0);
-    hessian.assign(dim, std::vector<double>(dim, 0.0));
-    std::vector<double> pi;
+    const std::size_t width = rows.front().size() + 1;
+    Vector x(width, 1.0), logits(k), weights(k);
+    double ll = 0.0;
     for (std::size_t i = 0; i < response.size(); ++i) {
-        compute_probabilities(params, k_minus, p, predictors[i], pi);
-        const std::size_t y = response[i];
-        for (std::size_t k = 0; k < k_minus; ++k) {
-            for (std::size_t t = 0; t <= p; ++t) {
-                const double x_it = t == 0 ? 1.0 : predictors[i][t - 1];
-                const std::size_t idx_k = param_index(k, t, p);
-                score[idx_k] += x_it * ((y == k ? 1.0 : 0.0) - pi[k]);
-                for (std::size_t l = 0; l < k_minus; ++l) {
-                    for (std::size_t u = 0; u <= p; ++u) {
-                        const double x_iu = u == 0 ? 1.0 : predictors[i][u - 1];
-                        const std::size_t idx_l = param_index(l, u, p);
-                        hessian[idx_k][idx_l] -= x_it * x_iu * pi[k]
-                            * ((k == l ? 1.0 : 0.0) - pi[l]);
+        std::copy(rows[i].begin(), rows[i].end(), x.begin() + 1);
+        for (std::size_t a = 0; a < k - 1; ++a) {
+            logits[a] = std::inner_product(x.begin(), x.end(), params.begin() + a * width, 0.0);
+        }
+        const double shift = *std::max_element(logits.begin(), logits.end());
+        double sum = 0.0;
+        for (std::size_t a = 0; a < k; ++a) {
+            weights[a] = std::exp(logits[a] - shift);
+            sum += weights[a];
+        }
+        ll += (logits[response[i]] - shift) - std::log(sum);
+        if (!d) {
+            continue;
+        }
+        for (double& w : weights) {
+            w /= sum;
+        }
+        for (std::size_t a = 0; a < k - 1; ++a) {
+            const double residual = (response[i] == a ? 1.0 : 0.0) - weights[a];
+            for (std::size_t j = 0; j < width; ++j) {
+                const std::size_t row = a * width + j;
+                d->score[row] += x[j] * residual;
+                for (std::size_t b = 0; b <= a; ++b) {
+                    const double w = weights[a] * ((a == b ? 1.0 : 0.0) - weights[b]);
+                    for (std::size_t l = 0; l < width; ++l) {
+                        d->information[row][b * width + l] += x[j] * w * x[l];
                     }
                 }
             }
         }
-    }
-}
-
-double log_likelihood(
-    const std::vector<std::size_t>& response,
-    const std::vector<std::vector<double>>& predictors,
-    const std::vector<double>& params,
-    std::size_t k_minus,
-    std::size_t p)
-{
-    double ll = 0.0;
-    std::vector<double> pi;
-    for (std::size_t i = 0; i < response.size(); ++i) {
-        compute_probabilities(params, k_minus, p, predictors[i], pi);
-        ll += std::log(std::max(pi[response[i]], kProbFloor));
     }
     return ll;
 }
@@ -196,7 +72,8 @@ NominalLogisticResult fit_nominal_logistic(
     result.category_labels = category_labels;
     if (response.size() < 10 || predictors.size() != response.size()
         || predictors.empty() || predictors.front().empty()
-        || category_labels.size() < 3) {
+        || category_labels.size() < 3 || category_labels.size() > response.size()
+        || !(confidence_level > 0.0 && confidence_level < 1.0)) {
         result.diagnostics.push_back({
             DiagnosticMessage::Severity::error, "nominal_invalid",
             "名义 Logistic 需要 ≥10 观测、≥3 名义水平与 ≥1 预测变量。"});
@@ -210,6 +87,13 @@ NominalLogisticResult fit_nominal_logistic(
     result.logit_count = k_minus;
     result.observation_count = response.size();
     result.reference_category = category_labels.back();
+    if (p >= likelihood::max_parameters || k_minus > likelihood::max_parameters / (p + 1)) {
+        result.diagnostics.push_back({
+            DiagnosticMessage::Severity::error, "nominal_too_large",
+            "参数个数超过 512，请检查是否误选了流水号列，或减少类别和预测变量。"});
+        return result;
+    }
+    Vector counts(k);
     for (std::size_t y : response) {
         if (y >= k) {
             result.diagnostics.push_back({
@@ -217,100 +101,68 @@ NominalLogisticResult fit_nominal_logistic(
                 "响应类别编码越界。"});
             return result;
         }
+        ++counts[y];
+    }
+    likelihood::Design design;
+    if (*std::min_element(counts.begin(), counts.end()) == 0.0 || !design.prepare(predictors)) {
+        result.diagnostics.push_back({
+            DiagnosticMessage::Severity::error, "nominal_design",
+            "请确认各类别均有观测，预测列等长、数值有限且有变化。"});
+        return result;
     }
 
-    const std::size_t dim = k_minus * (p + 1);
-    std::vector<double> params(dim, 0.0);
-    double previous_ll = -std::numeric_limits<double>::infinity();
-
-    for (std::size_t iter = 0; iter < max_iterations; ++iter) {
-        std::vector<double> score;
-        Matrix hessian;
-        build_score_hessian(response, predictors, params, k_minus, p, score, hessian);
-
-        Matrix cov;
-        if (!invert_matrix(hessian, cov)) {
-            result.diagnostics.push_back({
-                DiagnosticMessage::Severity::error, "nominal_singular",
-                "信息矩阵不可逆；检查完全分离或样本量。"});
-            return result;
-        }
-
-        std::vector<double> delta(dim, 0.0);
-        for (std::size_t a = 0; a < dim; ++a) {
-            for (std::size_t b = 0; b < dim; ++b) {
-                delta[a] += cov[a][b] * score[b];
-            }
-        }
-
-        const double ll0 = log_likelihood(response, predictors, params, k_minus, p);
-        double step = 1.0;
-        std::vector<double> trial = params;
-        for (std::size_t a = 0; a < dim; ++a) {
-            trial[a] += step * delta[a];
-        }
-        double trial_ll = log_likelihood(response, predictors, trial, k_minus, p);
-        while (trial_ll < ll0 && step > 1.0e-4) {
-            step *= 0.5;
-            for (std::size_t a = 0; a < dim; ++a) {
-                trial[a] = params[a] + step * delta[a];
-            }
-            trial_ll = log_likelihood(response, predictors, trial, k_minus, p);
-        }
-        params = trial;
-        result.iteration_count = iter + 1;
-
-        if (std::abs(trial_ll - previous_ll) < tolerance) {
-            result.converged = true;
-            result.log_likelihood = trial_ll;
-            result.aic = -2.0 * trial_ll + 2.0 * static_cast<double>(dim);
-
-            build_score_hessian(response, predictors, params, k_minus, p, score, hessian);
-            if (!invert_matrix(hessian, cov)) {
-                cov.assign(dim, std::vector<double>(dim, 0.0));
-            }
-
-            const double z_crit = normal_quantile(0.5 + confidence_level / 2.0);
-            for (std::size_t logit = 0; logit < k_minus; ++logit) {
-                const std::string logit_label =
-                    category_labels[logit] + "/" + result.reference_category;
-                for (std::size_t t = 0; t <= p; ++t) {
-                    const std::size_t idx = param_index(logit, t, p);
-                    NominalCoefficient coef;
-                    coef.logit_label = logit_label;
-                    coef.term = t == 0 ? "Constant"
-                        : (t - 1 < predictor_labels.size()
-                               ? predictor_labels[t - 1]
-                               : ("X" + std::to_string(t)));
-                    coef.estimate = params[idx];
-                    coef.standard_error = std::sqrt(std::max(cov[idx][idx], 0.0));
-                    coef.z_statistic = coef.standard_error > 0.0
-                        ? coef.estimate / coef.standard_error : 0.0;
-                    coef.p_value = two_sided_normal_p(coef.z_statistic);
-                    coef.odds_ratio = std::exp(coef.estimate);
-                    coef.confidence_lower = coef.estimate - z_crit * coef.standard_error;
-                    coef.confidence_upper = coef.estimate + z_crit * coef.standard_error;
-                    result.coefficients.push_back(coef);
-                }
-            }
-
-            std::vector<double> null_params(dim, 0.0);
-            const double ll_null =
-                log_likelihood(response, predictors, null_params, k_minus, p);
-            result.g_statistic = 2.0 * (trial_ll - ll_null);
-            result.g_df = static_cast<double>(k_minus * p);
-            if (result.g_df > 0.0 && result.g_statistic > 0.0) {
-                result.g_p_value = chi_square_right_tail(result.g_statistic, result.g_df);
-            }
-            break;
-        }
-        previous_ll = trial_ll;
+    const std::size_t width = p + 1;
+    const std::size_t dim = k_minus * width;
+    Vector params(dim);
+    // Intercept-only MLE uses the observed class frequencies.
+    for (std::size_t a = 0; a < k_minus; ++a) {
+        params[a * width] = std::log(counts[a] / counts.back());
     }
-
+    const auto evaluate = [&](const Vector& v, likelihood::Derivatives* d) {
+        return nominal_likelihood(response, design.rows, v, k, d);
+    };
+    const double ll_null = evaluate(params, nullptr);
+    likelihood::Fit fit;
+    result.converged = likelihood::maximize(params, fit, max_iterations, tolerance, evaluate);
+    result.iteration_count = fit.iterations;
     if (!result.converged) {
         result.diagnostics.push_back({
-            DiagnosticMessage::Severity::warning, "nominal_no_converge",
-            "名义 Logistic 未在最大迭代内收敛。"});
+            DiagnosticMessage::Severity::error, "nominal_no_converge",
+            "名义 Logistic 未收敛，请检查类别分离、预测列共线性和迭代次数。"});
+        return result;
+    }
+    result.log_likelihood = fit.log_likelihood;
+    result.aic = -2.0 * fit.log_likelihood + 2.0 * static_cast<double>(dim);
+    result.g_statistic = std::max(0.0, 2.0 * (fit.log_likelihood - ll_null));
+    result.g_df = static_cast<double>(k_minus * p);
+    result.g_p_value = chi_square_survival(result.g_statistic, result.g_df);
+
+    bool odds_unavailable = false;
+    const double z_crit = -standard_normal_quantile((1.0 - confidence_level) / 2.0);
+    for (std::size_t a = 0; a < k_minus; ++a) {
+        const std::size_t offset = a * width;
+        for (std::size_t t = 0; t <= p; ++t) {
+            const auto g = t == 0 ? design.intercept_gradient(dim, offset, offset + 1)
+                                  : design.slope_gradient(dim, offset + t, t - 1);
+            NominalCoefficient coef;
+            coef.logit_label = category_labels[a] + "/" + result.reference_category;
+            coef.term = t == 0 ? "Constant" : (t <= predictor_labels.size()
+                ? predictor_labels[t - 1] : "X" + std::to_string(t));
+            coef.estimate = std::inner_product(g.begin(), g.end(), params.begin(), 0.0);
+            coef.standard_error = fit.standard_error(g);
+            coef.z_statistic = coef.estimate / coef.standard_error;
+            coef.p_value = std::erfc(std::abs(coef.z_statistic) / std::sqrt(2.0));
+            coef.odds_ratio = likelihood::odds_ratio(coef.estimate);
+            odds_unavailable |= t > 0 && !std::isfinite(coef.odds_ratio);
+            coef.confidence_lower = coef.estimate - z_crit * coef.standard_error;
+            coef.confidence_upper = coef.estimate + z_crit * coef.standard_error;
+            result.coefficients.push_back(coef);
+        }
+    }
+    if (odds_unavailable) {
+        result.diagnostics.push_back({
+            DiagnosticMessage::Severity::warning, "nominal_or_range",
+            "部分优势比超出数值范围，请查看对数尺度的系数和区间。"});
     }
     result.diagnostics.push_back({
         DiagnosticMessage::Severity::info, "nominal_method",

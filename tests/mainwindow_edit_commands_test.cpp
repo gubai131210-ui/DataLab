@@ -34,12 +34,14 @@ void MainWindowEditCommandsTest::clearCellsCreatesSingleUndoEntry()
     table.name = "worksheet";
     table.columns = {"A"};
     table.rows = {{"value"}};
-    model->set_table(table);
+    model->replace_table(table);
 
     const QModelIndex index = model->index(0, 0);
     QVERIFY(index.isValid());
-    view->setCurrentIndex(index);
-    view->selectionModel()->select(index, QItemSelectionModel::ClearAndSelect);
+    const QModelIndex view_index = view->model()->index(0, 0);
+    QVERIFY(view_index.isValid());
+    view->setCurrentIndex(view_index);
+    view->selectionModel()->select(view_index, QItemSelectionModel::ClearAndSelect);
 
     QAction* clear_action = commands->get(QStringLiteral("clear_cells"));
     QVERIFY(clear_action != nullptr);

@@ -39,13 +39,15 @@ void RegressionOutputTest::buildsStructuredRegressionContract()
         datalab::application::AnalysisService::regression(table, configuration);
 
     QCOMPARE(page.method_name, std::string{"Linear Regression"});
-    QCOMPARE(page.tables.size(), std::size_t{7});
+    QCOMPARE(page.tables.size(), std::size_t{8});
     QCOMPARE(page.tables[0].title, std::string{"模型摘要"});
     QCOMPARE(page.tables[1].title, std::string{"Durbin-Watson"});
     QCOMPARE(page.tables[3].title, std::string{"回归方差分析"});
     QCOMPARE(page.tables[4].title, std::string{"假设检查"});
     QCOMPARE(page.tables[5].title, std::string{"拟合与诊断"});
-    QCOMPARE(page.tables[6].title, std::string{"规则证据"});
+    QCOMPARE(page.tables[6].title, std::string{"异常观测"});
+    QCOMPARE(page.tables[7].title, std::string{"规则证据"});
+    QVERIFY(!page.tables[7].rows.empty());
     QVERIFY(page.parameter_summary.find("响应 = Response") != std::string::npos);
     QVERIFY(page.parameter_summary.find("预测变量 = Temperature, Pressure") != std::string::npos);
     QVERIFY(page.parameter_summary.find("有效观测 = 5") != std::string::npos);
@@ -73,29 +75,30 @@ void RegressionOutputTest::buildsStructuredRegressionContract()
     QCOMPARE(page.tables[5].headers[2], std::string{"响应"});
     QCOMPARE(page.tables[5].headers[7], std::string{"学生化残差"});
     QCOMPARE(page.tables[5].rows.size(), std::size_t{5});
+    QCOMPARE(page.tables[5].row_ids, (std::vector<datalab::domain::RowId>{0, 1, 3, 4, 5}));
+    QCOMPARE(page.tables[6].row_ids.size(), page.tables[6].rows.size());
     QCOMPARE(page.tables[5].rows.front()[1], std::string{"1"});
     QCOMPARE(page.tables[5].rows.front()[2], std::string{"12.1"});
-    QVERIFY(std::none_of(
-        page.tables.cbegin(), page.tables.cend(),
-        [](const datalab::domain::StatisticTable& table) {
-            return table.title == "异常观测";
+    // The fourth source row has high influence in this small sample.
+    QVERIFY(std::any_of(page.tables[6].rows.begin(), page.tables[6].rows.end(),
+        [](const auto& row) {
+            return row.size() == 10 && row[1] == "4" && row.back().find('I') != std::string::npos;
         }));
 }
 
 void RegressionOutputTest::classifiesDurbinWatsonZones()
 {
     // # source: formula_reference — n=20, k'=1 → dL=1.20, dU=1.41
-    // Slight independent noise so SSE>0 and DW stays near 2.
+    // Five copies of (+1,-1,-1,+1) have zero intercept and slope
+    // projections. There are ten jumps of size 2, hence DW = 40/20.
     datalab::domain::DataTable table;
     table.columns = {"X", "Y"};
-    const double noise[20] = {
-        0.2, -0.1, 0.15, -0.05, 0.1, -0.2, 0.05, 0.12, -0.08, 0.03,
-        -0.15, 0.07, 0.11, -0.09, 0.04, -0.12, 0.08, -0.06, 0.09, -0.03};
+    const double noise[] = {1.0, -1.0, -1.0, 1.0};
     for (int index = 0; index < 20; ++index) {
         const double x = static_cast<double>(index + 1);
         table.rows.push_back({
             std::to_string(x),
-            std::to_string(2.0 * x + 1.0 + noise[index])});
+            std::to_string(2.0 * x + 1.0 + noise[index % 4])});
     }
     datalab::domain::AnalysisConfiguration configuration;
     configuration.variable_columns = {1, 0};
@@ -107,6 +110,7 @@ void RegressionOutputTest::classifiesDurbinWatsonZones()
     QVERIFY(std::abs(*page.facts.regression->durbin_watson_du - 1.41) < 1.0e-9);
     QCOMPARE(page.facts.regression->durbin_watson_decision, std::string{"no_evidence"});
     QVERIFY(page.facts.regression->durbin_watson.has_value());
+    QVERIFY(std::abs(*page.facts.regression->durbin_watson - 2.0) < 1.0e-9);
     QVERIFY(*page.facts.regression->durbin_watson > 1.41);
     QVERIFY(*page.facts.regression->durbin_watson < 4.0 - 1.41);
     QVERIFY(std::none_of(

@@ -39,8 +39,9 @@ void P2GvExpandedB4B5Test::generalizedVarianceSubgroupChart()
     QCOMPARE(result.subgroup_count, std::size_t{4});
     QCOMPARE(result.variable_count, std::size_t{2});
     QCOMPARE(result.subgroup_size, 4);
-    QVERIFY(result.b1 > 0.0);
-    QVERIFY(result.b2 >= 0.0);
+    // n=4, p=2: b1=6/9, b2=(6/9)*(20/9-6/9).
+    QVERIFY(std::abs(result.b1 - 2.0 / 3.0) < 1.0e-12);
+    QVERIFY(std::abs(result.b2 - 28.0 / 27.0) < 1.0e-12);
     QVERIFY(result.center_line > 0.0);
     QVERIFY(result.upper_control_limit >= result.center_line);
     QVERIFY(result.lower_control_limit >= 0.0);
@@ -145,7 +146,7 @@ void P2GvExpandedB4B5Test::forbiddenClaimsAbsent()
         for (int i = 0; i < 5; ++i) {
             table.rows.push_back({
                 std::to_string(1.0 + 0.01 * g + 0.02 * i),
-                std::to_string(2.0 + 0.01 * g - 0.01 * i),
+                std::to_string(2.0 + 0.01 * g - 0.01 * i + 0.02 * (i % 2)),
                 std::to_string(0.5 * i),
                 std::to_string(0.3 * g),
                 std::to_string(i % 2)});
@@ -159,7 +160,7 @@ void P2GvExpandedB4B5Test::forbiddenClaimsAbsent()
     auto page = AnalysisService::generalized_variance(table, config);
     QVERIFY(page.facts.multivariate_spc.has_value());
     QCOMPARE(page.facts.multivariate_spc->kind, std::string("generalized_variance"));
-    QVERIFY(page.facts.multivariate_spc->subgroup_count > 0);
+    QCOMPARE(page.facts.multivariate_spc->subgroup_count, std::size_t{6});
 
     datalab::application::InterpretationService::enrich(page);
     for (const auto& section : page.interpretation) {

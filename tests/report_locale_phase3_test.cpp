@@ -407,9 +407,9 @@ private slots:
             "单样本 t 检验，P = 0.2。P 值与置信区间只描述当前样本证据，统计显著不等于工程差异具有实际重要性，也不是过程合格判定。",
             "Anderson-Darling 正态性检验判定为 fail_to_reject，P = 0.25。在 alpha 下未拒绝正态假设，不能写成数据已正态。",
             "Ryan–Joiner 正态性检验判定为 reject，R = 0.95，P = 0.01。证据反对正态假设，这不是规格判定。",
-            "%Defective = 2.5（Average P = 0.025）。这是当前样本的不合格品率估计，不是过程合格判定。",
+            "%Defective = 2.5（Average P = 0.025）。该比例估计本次样本中的缺陷品占比，不能单独用于放行。",
             "Process Z = 1.96，由 Average P 的标准正态右尾得到。",
-            "Mean DPU = 0.12。这是当前样本的单位缺陷率估计，不是过程合格判定。"};
+            "Mean DPU = 0.12。该值估计每单位的平均缺陷数，不能单独用于放行。"};
         page.interpretation.push_back(conclusion);
         datalab::domain::InterpretationSection limitations;
         limitations.heading = "限制与数据质量";
@@ -417,8 +417,8 @@ private slots:
             "Z 检验要求已知总体标准差且正态/大样本近似成立（assumption_status=not_verified）；样本 StDev 仅展示，不参与 Z/CI。",
             "t 检验正态与独立假设未验证（assumption_status=not_verified）。",
             "正态假设状态为 not_verified。",
-            "二项过程能力未验证独立性、恒定 p 与稳定性（assumption_status=not_verified），不能写成过程合格。",
-            "泊松过程能力未验证独立性、恒定 DPU 与稳定性（assumption_status=not_verified），不能写成过程合格。"};
+            "二项过程能力未验证独立性、恒定 p 与稳定性（assumption_status=not_verified），请先复核抽样条件和控制图。",
+            "泊松过程能力未验证独立性、恒定 DPU 与稳定性（assumption_status=not_verified），请先复核抽样条件和控制图。"};
         page.interpretation.push_back(limitations);
 
         auto profile = make_report_profile(ReportTemplateKind::engineer);
@@ -491,7 +491,7 @@ private slots:
             "二项 OC 曲线描述在 n=50、c=1 计划下，不同不合格品率 p 的接收概率 Pa(p)；"
             "OC 用于评估抽样方案风险，不能替代对具体批次的接收判定。",
             "等价性检验比较差值与界限 [-0.1, 0.1]；CI(tost_1_minus_2alpha) 为 [-0.05, 0.04]，"
-            "区间落在等价界限内。 双单侧 P 值分别为 0.01 与 0.02。这只陈述界限关系，不能写成已证明等价。",
+            "区间落在等价界限内。 双单侧 P 值分别为 0.01 与 0.02。结论限于预设界限和本次抽样条件。",
             "ANOM 在 α=0.05 下比较各组均值与总体均值；超出 UDL/LDL 的组数 = 1。"
             "这标记值得进一步调查的组，不能写成组间无差异或应剔除该组。",
             "ANOVA 的总体 F 检验显著时，只能说明至少存在一组均值差异；"
@@ -604,7 +604,7 @@ private slots:
         limitations.bullets = {
             "比例假设未验证独立性与恒定 p（assumption_status=unverified）。",
             "泊松率假设未验证独立同质发生率（assumption_status=unverified）。",
-            "变换后能力指数（若出现）不是过程合格判定（assumption_status=diagnostic）。"};
+            "变换后的能力指数仅供调查（assumption_status=diagnostic）。"};
         page.interpretation.push_back(limitations);
 
         auto profile = make_report_profile(ReportTemplateKind::engineer);
@@ -1135,8 +1135,8 @@ private slots:
         datalab::domain::InterpretationSection conclusion;
         conclusion.heading = "统计结论";
         conclusion.bullets = {
-            "二元 Logistic 已收敛，在 α = 0.05 下未拒绝拟合不足（Hosmer–Lemeshow P = 0.40）。"
-            "未拒绝拟合不足不能说明模型已充分；检测到 2 个高杠杆观测；最大 VIF = 3.1。"
+            "二元 Logistic 已收敛，在 α = 0.05 下未发现显著失拟证据（Hosmer–Lemeshow P = 0.40）。"
+            "仍需检查残差和独立样本上的预测表现；检测到 2 个高杠杆观测；最大 VIF = 3.1。"
             "系数解释依赖事件编码和 complete-case 样本。",
             "PCA 模式为 correlation，保留 3 个主成分，有效观测 50，检测到 4 个 T²/Q 异常观测。"
             "异常阈值只作诊断，T²/Q 超限不是过程合格或失控判定。",
@@ -1519,7 +1519,7 @@ private slots:
         conclusion.bullets = {
             "容差区间方法为 Howe（normal），覆盖率 0.95，置信水平 0.95，"
             "achieved confidence 0.94，下限 1.2，上限 9.8。"
-            "区间只描述当前样本覆盖，不是规格覆盖或过程判定。",
+            "该区间估计给定覆盖率下的总体范围，规格符合性需另行评估。",
             "个体分布识别按 Anderson-Darling 升序比较四族二参数分布；当前表内最优为 "
             "Weibull（AD = 0.42）。排序结果不证明数据服从该分布，也不自动改写过程能力默认方法。",
             "等方差检验方法为 Bonett，P = 0.21。"

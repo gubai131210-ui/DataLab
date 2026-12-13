@@ -374,9 +374,11 @@ OneProportionResult one_proportion_test(
     }
     const double expected_events = n * hypothesized;
     const double expected_nonevents = n * (1.0 - hypothesized);
-    if (expected_events < 5.0 || expected_nonevents < 5.0) {
+    // The test uses the null proportion; the Wald interval uses the sample proportion.
+    if (expected_events < 5.0 || expected_nonevents < 5.0
+        || events < 5 || trials - events < 5) {
         add_warning(result.diagnostics, "small_count_normal_approximation",
-                    "n p0 或 n(1-p0) 小于 5，正态近似可能不准确。");
+                    "实际或原假设下的事件数或非事件数小于 5，正态近似可能不准确。");
     }
     return result;
 }

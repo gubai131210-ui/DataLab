@@ -183,6 +183,7 @@ add_library(datalab_domain STATIC
     src/domain/statistics/arima.h
     src/domain/statistics/logistic_regression.cpp
     src/domain/statistics/logistic_regression.h
+    src/domain/statistics/likelihood_newton.h
     src/domain/statistics/variance_tests.cpp
     src/domain/statistics/variance_tests.h
     src/domain/statistics/time_series_decomposition.cpp

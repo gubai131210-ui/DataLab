@@ -984,9 +984,50 @@ bool try_attach_two_factor_anova(OutputPage& page)
     return attach_generic_l3(page, "two_factor_anova", "two_factor_anova", "双因子 ANOVA", "F = MS_effect / MS_error", "F");
 }
 
+bool attach_logistic_trace(OutputPage& page, const std::string& command,
+    const std::string& formula, const std::string& ll, const std::string& aic,
+    std::size_t parameters)
+{
+    if (ll.empty() || aic.empty() || ll == "*" || aic == "*") {
+        return false;
+    }
+    ComputationTrace tr;
+    tr.command_id = command;
+    tr.formula_id = command;
+    tr.title = page.title;
+    tr.plain_formula = formula;
+    tr.evidence_type = "formula_reference";
+    tr.primary_url = "https://stat.ethz.ch/R-manual/R-devel/library/stats/html/AIC.html";
+    tr.result_symbol = "AIC";
+    const auto count = std::to_string(parameters);
+    tr.bindings.push_back(bind("k", "估计参数个数", count, "input"));
+    tr.bindings.push_back(bind("ℓ", "最大对数似然", ll, "intermediate"));
+    tr.bindings.push_back(bind("AIC", "赤池信息准则", aic, "result"));
+    push_step(tr.steps, make_step(1, "确定模型参数个数", formula, "k = " + count, count));
+    push_step(tr.steps, make_step(2, "最大化观测类别的对数似然",
+        "ℓ = Σ ln P(Yᵢ = yᵢ | xᵢ)", "ℓ = " + ll, ll));
+    tr.substituted_text = "AIC = −2 × (" + ll + ") + 2 × " + count + " ≈ " + aic;
+    push_step(tr.steps, make_step(3, "计算信息准则", "AIC = −2ℓ + 2k", tr.substituted_text, aic));
+    tr.result_value = aic;
+    return finish_l3(page, std::move(tr));
+}
+
 bool try_attach_logistic_regression(OutputPage& page)
 {
-    return attach_regression_l3(page, "logistic_regression", "logistic_regression", "Logistic 回归", "logit(π) = ln(π/(1−π)) = x'β", "Deviance");
+    if (!page.facts.logistic || !page.facts.logistic->converged) {
+        return false;
+    }
+    for (const auto& table : page.tables) {
+        if (table.title == "模型摘要" && !table.rows.empty() && table.rows.front().size() >= 6) {
+            const auto& summary = table.rows.front();
+            const auto& event = page.configuration.inference.logistic_event_level;
+            return attach_logistic_trace(page, "logistic_regression",
+                "logit P(Y=" + (event.empty() ? std::string{"1"} : event) + ") = β₀ + x'β",
+                summary[3], summary[5],
+                1 + page.configuration.inference.logistic_predictor_columns.size());
+        }
+    }
+    return false;
 }
 
 bool try_attach_variance_test(OutputPage& page)
@@ -1059,12 +1100,20 @@ bool try_attach_probit_reliability(OutputPage& page)
 
 bool try_attach_ordinal_logistic(OutputPage& page)
 {
-    return attach_regression_l3(page, "ordinal_logistic", "ordinal_logistic", "有序 Logistic", "logit P(Y≤k) = θ_k + x'β", "Deviance");
+    const auto& facts = page.facts.ordinal_logistic;
+    return facts && facts->converged && facts->category_count >= 3
+        && attach_logistic_trace(page, "ordinal_logistic", "logit P(Y≤j) = θⱼ + x'β",
+            opt_fmt(facts->log_likelihood), opt_fmt(facts->aic),
+            facts->category_count - 1 + facts->predictor_count);
 }
 
 bool try_attach_nominal_logistic(OutputPage& page)
 {
-    return attach_regression_l3(page, "nominal_logistic", "nominal_logistic", "名义 Logistic", "log(P(Y=k)/P(Y=ref)) = η_k", "Deviance");
+    const auto& facts = page.facts.nominal_logistic;
+    return facts && facts->converged
+        && attach_logistic_trace(page, "nominal_logistic", "ln(P(Y=j)/P(Y=ref)) = βⱼ₀ + x'βⱼ",
+            opt_fmt(facts->log_likelihood), opt_fmt(facts->aic),
+            facts->logit_count * (1 + facts->predictor_count));
 }
 
 bool try_attach_stepwise_regression(OutputPage& page)
@@ -1112,34 +1161,43 @@ bool try_attach_reliability(OutputPage& page)
 
 bool try_attach_accelerated_life(OutputPage& page)
 {
+    const auto& facts = page.facts.accelerated_life;
+    if (!facts || !facts->converged || !facts->use_stress_celsius
+        || !facts->shape || !facts->b10_at_use_stress) {
+        return false;
+    }
+    const auto intercept = table_value(page, "Intercept");
+    const auto slope = table_value(page, "Stress");
+    const auto shape = opt_fmt(facts->shape);
+    const auto life = opt_fmt(facts->b10_at_use_stress);
+    const auto temperature = opt_fmt(facts->use_stress_celsius);
+    if (intercept.empty() || slope.empty() || shape.empty() || life.empty() || temperature.empty()) {
+        return false;
+    }
     ComputationTrace tr;
     tr.command_id = "accelerated_life";
     tr.formula_id = "accelerated_life";
-    tr.title = "加速寿命模型";
-    tr.plain_formula = "log(Y) = β₀ + β₁·x + (1/shape)·Φ⁻¹(p)";
+    tr.title = "使用温度下的 Weibull B10 寿命";
+    tr.plain_formula = "ln B(p) = β₀ + β₁·x + ln(−ln(1−p))/k";
     tr.evidence_type = "formula_reference";
-    tr.primary_url = "https://en.wikipedia.org/wiki/Survival_analysis";
-    tr.result_symbol = "β₁";
-    std::string n = require_value(
-        page.facts.reliability.has_value() && page.facts.reliability->valid_count.has_value()
-            ? std::to_string(*page.facts.reliability->valid_count) : std::string{},
-        page.facts.warranty.has_value()
-            ? std::to_string(page.facts.warranty->valid_count) : std::string{},
-        table_value(page, "N", "Valid"));
-    std::string param = require_value(
-        page.facts.reliability.has_value()
-            ? opt_fmt(page.facts.reliability->scale) : std::string{},
-        page.facts.warranty.has_value()
-            ? fmt_num(page.facts.warranty->reliability_at_warranty) : std::string{},
-        table_value(page, "Scale", "η", "Reliability"));
-    std::string p = require_value(table_value(page, "P", "P-Value"));
-    tr.bindings.push_back(bind("N", "有效观测", n, "input"));
-    tr.bindings.push_back(bind("β₁", "关键参数", param, "result"));
-    push_step(tr.steps, make_step(1, "数据汇总", "failures/censoring", "N = " + n, n));
-    push_step(tr.steps, make_step(2, "模型拟合", "log(Y) = β₀ + β₁·x + (1/shape)·Φ⁻¹(p)", "β₁ = " + param, param));
-    push_step(tr.steps, make_step(3, "推断", "SE/CI", param, param));
-    tr.result_value = param;
-    tr.substituted_text = "log(Y) = β₀ + β₁·x + (1/shape)·Φ⁻¹(p) → " + param;
+    tr.primary_url = "https://www.itl.nist.gov/div898/handbook/apr/section4/apr422.htm";
+    tr.result_symbol = "B10";
+    const auto x = fmt_num(11604.83 / (*facts->use_stress_celsius + 273.15));
+    tr.bindings.push_back(bind("T", "使用温度（°C）", temperature, "input"));
+    tr.bindings.push_back(bind("β₀", "截距", intercept, "intermediate"));
+    tr.bindings.push_back(bind("β₁", "应力系数", slope, "intermediate"));
+    tr.bindings.push_back(bind("k", "Weibull 形状参数", shape, "intermediate"));
+    tr.bindings.push_back(bind("B10", "累计失效概率为 10% 时的寿命", life, "result"));
+    push_step(tr.steps, make_step(1, "换算使用温度", "x = 11604.83/(T + 273.15)",
+        "x = 11604.83/(" + temperature + " + 273.15)", x));
+    push_step(tr.steps, make_step(2, "拟合共同形状参数", "ln η = β₀ + β₁·x",
+        "N = " + std::to_string(facts->n) + "，失效数 = " + std::to_string(facts->failure_count)
+            + "，k ≈ " + shape, shape));
+    tr.substituted_text = "B10 ≈ exp(" + intercept + " + (" + slope + ") × " + x
+        + " + ln(−ln(0.9))/" + shape + ") ≈ " + life;
+    push_step(tr.steps, make_step(3, "代入失效概率 p = 0.10", tr.plain_formula,
+        tr.substituted_text, life));
+    tr.result_value = life;
     return finish_l3(page, std::move(tr));
 }
 

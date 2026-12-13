@@ -4,6 +4,7 @@
 #include "ui/page_renderer.h"
 #include "reporting/chart_adapter.h"
 
+#include <QAction>
 #include <QApplication>
 #include <QFrame>
 #include <QIcon>
@@ -154,6 +155,7 @@ void OutputWorkspace::add_page(const datalab::domain::OutputPage& page)
     pages_.push_back(page);
     const std::weak_ptr<char> lifetime = callback_lifetime_;
     auto* scroll = new QWidget(this);
+    scroll->setFocusPolicy(Qt::StrongFocus);
     auto* page_layout = new QVBoxLayout(scroll);
     page_layout->setContentsMargins(0, 0, 0, 0);
     auto* source_label = new QLabel(scroll);
@@ -215,7 +217,19 @@ void OutputWorkspace::add_page(const datalab::domain::OutputPage& page)
             }
         }
         if (focus == nullptr || scroll->isAncestorOf(focus) || focus == scroll) {
-            emit copy_chart_requested();
+            if (chart_for_copy() != nullptr) {
+                emit copy_chart_requested();
+            } else {
+                // A table-only page can contain several lazily created tables.
+                for (auto* table : scroll->findChildren<QTableView*>()) {
+                    if (table->isVisibleTo(scroll)) {
+                        if (auto* copy = table->findChild<QAction*>(QStringLiteral("copy_result_table"))) {
+                            copy->trigger();
+                        }
+                        break;
+                    }
+                }
+            }
         }
     });
     const int index = addTab(

@@ -8,24 +8,28 @@
 namespace datalab::domain::statistics {
 namespace {
 
-// First-row generators for classic PB N=8,12,16,20,24 (length N-1).
+// Cyclic Hadamard cores. For prime q=N-1 congruent to 3 mod 4, use
+// the Paley difference set (zero and the nonzero quadratic residues).
 std::vector<int> pb_first_row(std::size_t n)
 {
-    switch (n) {
-    case 8:
-        return {+1, +1, +1, -1, +1, -1, -1};
-    case 12:
-        return {+1, +1, -1, +1, +1, +1, -1, -1, -1, +1, -1};
-    case 16:
-        return {+1, +1, +1, +1, -1, +1, -1, +1, +1, -1, -1, +1, -1, -1, -1};
-    case 20:
-        return {+1, +1, -1, -1, +1, +1, +1, +1, -1, +1, -1, +1, -1, -1, -1, -1, +1, +1, -1};
-    case 24:
-        return {+1, +1, +1, +1, +1, -1, +1, -1, +1, +1, -1, -1, +1, -1, -1, -1,
-                -1, +1, +1, -1, +1, -1, -1};
-    default:
+    if (n == 16) {
+        // A maximal-length binary sequence with primitive polynomial
+        // x^4 + x + 1 has 15 shifts with pairwise inner product -1.
+        std::vector<int> row(15, 1);
+        for (std::size_t i = 4; i < row.size(); ++i) {
+            row[i] = row[i - 4] == row[i - 3] ? -1 : 1;
+        }
+        return row;
+    }
+    if (n != 8 && n != 12 && n != 20 && n != 24) {
         return {};
     }
+    const std::size_t q = n - 1;
+    std::vector<int> row(q, -1);
+    for (std::size_t i = 0; i < q; ++i) {
+        row[(i * i) % q] = 1;
+    }
+    return row;
 }
 
 std::size_t choose_pb_n(std::size_t factor_count)

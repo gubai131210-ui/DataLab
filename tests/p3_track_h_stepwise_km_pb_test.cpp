@@ -21,7 +21,7 @@ class P3TrackHStepwiseKmPbTest final : public QObject {
 private slots:
     void stepwiseSelectsStrongPredictor();
     void kmIntervalExactMedian();
-    void pbTwelveRunSevenFactors();
+    void pbUsesSmallestSupportedBalancedOrthogonalDesign();
     void servicePagesAndForbiddenPhrases();
 };
 
@@ -57,17 +57,33 @@ void P3TrackHStepwiseKmPbTest::kmIntervalExactMedian()
     QVERIFY(std::abs(*result.median_life - 5.0) < 1.5);
 }
 
-void P3TrackHStepwiseKmPbTest::pbTwelveRunSevenFactors()
+void P3TrackHStepwiseKmPbTest::pbUsesSmallestSupportedBalancedOrthogonalDesign()
 {
-    // # source: formula_reference — 7 factors → N=12 PB runs.
-    std::vector<datalab::domain::statistics::DoeFactor> factors;
-    for (int i = 0; i < 7; ++i) {
-        factors.push_back({std::string(1, static_cast<char>('A' + i)), "-1", "+1"});
+    using namespace datalab::domain::statistics;
+    std::vector<DoeFactor> factors;
+    for (std::size_t k = 1; k <= 23; ++k) {
+        factors.push_back({std::string(1, static_cast<char>('A' + k - 1)), "-1", "+1"});
+        const auto design = generate_plackett_burman({factors, 0, k % 2 == 0, 1});
+        const std::size_t n = k <= 7 ? 8 : k <= 11 ? 12 : k <= 15 ? 16 : k <= 19 ? 20 : 24;
+        QCOMPARE(design.runs.size(), n);
+        QCOMPARE(design.factor_count, k);
+        for (std::size_t i = 0; i < k; ++i) {
+            int sum = 0;
+            for (const auto& run : design.runs) {
+                QCOMPARE(run.coded_levels.size(), k);
+                QCOMPARE(std::abs(run.coded_levels[i]), 1);
+                sum += run.coded_levels[i];
+            }
+            QCOMPARE(sum, 0);
+            for (std::size_t j = 0; j < i; ++j) {
+                int dot = 0;
+                for (const auto& run : design.runs) {
+                    dot += run.coded_levels[i] * run.coded_levels[j];
+                }
+                QCOMPARE(dot, 0);
+            }
+        }
     }
-    const auto design = datalab::domain::statistics::generate_plackett_burman(
-        {factors, 0, false, 1});
-    QCOMPARE(design.runs.size(), std::size_t{12});
-    QCOMPARE(design.factor_count, std::size_t{7});
 }
 
 void P3TrackHStepwiseKmPbTest::servicePagesAndForbiddenPhrases()

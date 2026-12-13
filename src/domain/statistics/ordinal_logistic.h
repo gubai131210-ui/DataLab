@@ -31,6 +31,7 @@ struct OrdinalLogisticResult {
 };
 
 // response: category indices 0..K-1 in increasing ordinal order.
+// logit P(Y <= j) = theta[j] + x beta. Negative slopes favor higher levels.
 OrdinalLogisticResult fit_ordinal_logistic(
     const std::vector<std::size_t>& response,
     const std::vector<std::vector<double>>& predictors,

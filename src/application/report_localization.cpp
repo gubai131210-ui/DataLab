@@ -4246,22 +4246,22 @@ void localize_visibility_limitation_bullets(
                         .text,
                     {{"%1", q}, {"%2", df}, {"%3", p_part}});
             } else if (starts_with(bullet, "二元 Logistic 已收敛")
-                       && bullet.find("。未拒绝拟合不足不能说明模型已充分")
+                       && bullet.find("。仍需检查残差和独立样本上的预测表现")
                            != std::string::npos
                        && ends_with(
                            bullet, "。系数解释依赖事件编码和 complete-case 样本。")) {
                 const bool en = language != "zh-CN" && language != "zh";
                 const auto mid_mark =
-                    bullet.find("。未拒绝拟合不足不能说明模型已充分");
+                    bullet.find("。仍需检查残差和独立样本上的预测表现");
                 const std::string hl = bullet.substr(
                     std::string("二元 Logistic 已收敛").size(),
                     mid_mark - std::string("二元 Logistic 已收敛").size());
                 std::string rest = bullet.substr(
                     mid_mark
-                        + std::string("。未拒绝拟合不足不能说明模型已充分").size(),
+                        + std::string("。仍需检查残差和独立样本上的预测表现").size(),
                     bullet.size()
                         - (mid_mark
-                           + std::string("。未拒绝拟合不足不能说明模型已充分").size())
+                           + std::string("。仍需检查残差和独立样本上的预测表现").size())
                         - std::string(
                               "。系数解释依赖事件编码和 complete-case 样本。")
                               .size());
@@ -4271,40 +4271,48 @@ void localize_visibility_limitation_bullets(
                         hl_en = ", Hosmer–Lemeshow not computed";
                     } else if (starts_with(
                                    hl,
-                                   "，在 α = 0.05 下拒绝拟合不足（Hosmer–Lemeshow P = ")
+                                   "，在 α = 0.05 下发现失拟证据（Hosmer–Lemeshow P = ")
                                && ends_with(hl, "）")) {
                         const std::string p = hl.substr(
                             std::string(
-                                "，在 α = 0.05 下拒绝拟合不足（Hosmer–Lemeshow P = ")
+                                "，在 α = 0.05 下发现失拟证据（Hosmer–Lemeshow P = ")
                                 .size(),
                             hl.size()
                                 - std::string(
-                                      "，在 α = 0.05 下拒绝拟合不足（Hosmer–Lemeshow P = ")
+                                      "，在 α = 0.05 下发现失拟证据（Hosmer–Lemeshow P = ")
                                       .size()
                                 - std::string("）").size());
                         hl_en =
-                            ", rejects lack of fit at α = 0.05 (Hosmer–Lemeshow P = "
+                            ", shows evidence of lack of fit at α = 0.05 (Hosmer–Lemeshow P = "
                             + p + ")";
                     } else if (starts_with(
                                    hl,
-                                   "，在 α = 0.05 下未拒绝拟合不足（Hosmer–Lemeshow P = ")
+                                   "，在 α = 0.05 下未发现显著失拟证据（Hosmer–Lemeshow P = ")
                                && ends_with(hl, "）")) {
                         const std::string p = hl.substr(
                             std::string(
-                                "，在 α = 0.05 下未拒绝拟合不足（Hosmer–Lemeshow P = ")
+                                "，在 α = 0.05 下未发现显著失拟证据（Hosmer–Lemeshow P = ")
                                 .size(),
                             hl.size()
                                 - std::string(
-                                      "，在 α = 0.05 下未拒绝拟合不足（Hosmer–Lemeshow P = ")
+                                      "，在 α = 0.05 下未发现显著失拟证据（Hosmer–Lemeshow P = ")
                                       .size()
                                 - std::string("）").size());
                         hl_en =
-                            ", does not reject lack of fit at α = 0.05 (Hosmer–Lemeshow P = "
+                            ", shows no significant evidence of lack of fit at α = 0.05 (Hosmer–Lemeshow P = "
                             + p + ")";
                     }
                 }
                 std::string lev_part;
                 std::string vif_part;
+                std::string pairs_part;
+                const std::string pairs_mark = "；配对一致率 ≈ ";
+                const auto pairs_pos = rest.find(pairs_mark);
+                if (pairs_pos != std::string::npos) {
+                    pairs_part = (en ? ", concordance ≈ " : pairs_mark)
+                        + rest.substr(pairs_pos + pairs_mark.size());
+                    rest.resize(pairs_pos);
+                }
                 const auto lev_mark = rest.find("；检测到 ");
                 const auto vif_mark = rest.find("；最大 VIF = ");
                 if (lev_mark != std::string::npos) {
@@ -4338,7 +4346,7 @@ void localize_visibility_limitation_bullets(
                         .text,
                     {{"%1", en ? hl_en : hl},
                      {"%2", lev_part},
-                     {"%3", vif_part}});
+                     {"%3", vif_part + pairs_part}});
             } else if (starts_with(bullet, "PCA 模式为 ")
                        && bullet.find("，保留 ") != std::string::npos
                        && bullet.find(" 个主成分") != std::string::npos
@@ -5904,14 +5912,22 @@ void localize_visibility_limitation_bullets(
             } else if (starts_with(bullet, "容差区间方法为 ")
                        && ends_with(
                            bullet,
-                           "。区间只描述当前样本覆盖，不是规格覆盖或过程判定。")) {
+                           "。该区间估计给定覆盖率下的总体范围，规格符合性需另行评估。")) {
                 const bool en = language != "zh-CN" && language != "zh";
                 std::string body = bullet.substr(
                     std::string("容差区间方法为 ").size(),
                     bullet.size() - std::string("容差区间方法为 ").size()
                         - std::string(
-                              "。区间只描述当前样本覆盖，不是规格覆盖或过程判定。")
+                              "。该区间估计给定覆盖率下的总体范围，规格符合性需另行评估。")
                               .size());
+                std::string status_part;
+                const std::string marker = "，假设状态 ";
+                const auto status = body.find(marker);
+                if (status != std::string::npos) {
+                    status_part = (en ? ", assumption status " : marker)
+                        + body.substr(status + marker.size());
+                    body.resize(status);
+                }
                 std::string method;
                 std::string family_part;
                 std::string coverage_part;
@@ -5995,7 +6011,7 @@ void localize_visibility_limitation_bullets(
                      {"%4", conf_part},
                      {"%5", achieved_part},
                      {"%6", lower_part},
-                     {"%7", upper_part}});
+                     {"%7", upper_part + status_part}});
             } else if (starts_with(
                            bullet,
                            "本方法假设测量近似正态且未在本页验证（assumption_status=")
@@ -6896,7 +6912,7 @@ void localize_visibility_limitation_bullets(
                        && bullet.find("（Average P = ") != std::string::npos
                        && ends_with(
                            bullet,
-                           "）。这是当前样本的不合格品率估计，不是过程合格判定。")) {
+                           "）。该比例估计本次样本中的缺陷品占比，不能单独用于放行。")) {
                 const auto mid = bullet.find("（Average P = ");
                 const std::string defective = bullet.substr(
                     std::string("%Defective = ").size(),
@@ -6906,7 +6922,7 @@ void localize_visibility_limitation_bullets(
                     bullet.size()
                         - (mid + std::string("（Average P = ").size())
                         - std::string(
-                              "）。这是当前样本的不合格品率估计，不是过程合格判定。")
+                              "）。该比例估计本次样本中的缺陷品占比，不能单独用于放行。")
                               .size());
                 bullet = replace_all_tokens(
                     domain::resolve_report_text(
@@ -6928,12 +6944,12 @@ void localize_visibility_limitation_bullets(
             } else if (starts_with(bullet, "Mean DPU = ")
                        && ends_with(
                            bullet,
-                           "。这是当前样本的单位缺陷率估计，不是过程合格判定。")) {
+                           "。该值估计每单位的平均缺陷数，不能单独用于放行。")) {
                 const std::string value = bullet.substr(
                     std::string("Mean DPU = ").size(),
                     bullet.size() - std::string("Mean DPU = ").size()
                         - std::string(
-                              "。这是当前样本的单位缺陷率估计，不是过程合格判定。")
+                              "。该值估计每单位的平均缺陷数，不能单独用于放行。")
                               .size());
                 bullet = replace_token(
                     domain::resolve_report_text(
@@ -6944,13 +6960,13 @@ void localize_visibility_limitation_bullets(
             } else if (starts_with(
                            bullet,
                            "二项过程能力未验证独立性、恒定 p 与稳定性（assumption_status=")
-                       && ends_with(bullet, "），不能写成过程合格。")) {
+                       && ends_with(bullet, "），请先复核抽样条件和控制图。")) {
                 const std::string prefix =
                     "二项过程能力未验证独立性、恒定 p 与稳定性（assumption_status=";
                 const std::string status = bullet.substr(
                     prefix.size(),
                     bullet.size() - prefix.size()
-                        - std::string("），不能写成过程合格。").size());
+                        - std::string("），请先复核抽样条件和控制图。").size());
                 bullet = replace_token(
                     domain::resolve_report_text(
                         "interp.attr_binomial_assumption", language, missing_out)
@@ -6960,13 +6976,13 @@ void localize_visibility_limitation_bullets(
             } else if (starts_with(
                            bullet,
                            "泊松过程能力未验证独立性、恒定 DPU 与稳定性（assumption_status=")
-                       && ends_with(bullet, "），不能写成过程合格。")) {
+                       && ends_with(bullet, "），请先复核抽样条件和控制图。")) {
                 const std::string prefix =
                     "泊松过程能力未验证独立性、恒定 DPU 与稳定性（assumption_status=";
                 const std::string status = bullet.substr(
                     prefix.size(),
                     bullet.size() - prefix.size()
-                        - std::string("），不能写成过程合格。").size());
+                        - std::string("），请先复核抽样条件和控制图。").size());
                 bullet = replace_token(
                     domain::resolve_report_text(
                         "interp.attr_poisson_assumption", language, missing_out)
@@ -7269,10 +7285,10 @@ void localize_visibility_limitation_bullets(
                 }
             } else if (starts_with(
                            bullet,
-                           "变换后能力指数（若出现）不是过程合格判定（assumption_status=")
+                           "变换后的能力指数仅供调查（assumption_status=")
                        && ends_with(bullet, "）。")) {
                 const std::string prefix =
-                    "变换后能力指数（若出现）不是过程合格判定（assumption_status=";
+                    "变换后的能力指数仅供调查（assumption_status=";
                 const std::string status = bullet.substr(
                     prefix.size(),
                     bullet.size() - prefix.size() - std::string("）。").size());
@@ -7285,7 +7301,7 @@ void localize_visibility_limitation_bullets(
 
             } else if (
                 bullet
-                == "规格限无法变换或顺序无效，已跳过变换后过程能力表（非合格判定）。") {
+                == "规格限无法变换或顺序无效，已跳过变换后的过程能力表。") {
                 bullet = domain::resolve_report_text(
                     "interp.box_cox_spec_limit_gate", language, missing_out)
                              .text;
@@ -7729,10 +7745,12 @@ void localize_visibility_limitation_bullets(
                         .text,
                     {{"%1", assumption_en}, {"%2", status}});
             } else if (starts_with(bullet, "等价性检验比较")
-                       && ends_with(bullet, "这只陈述界限关系，不能写成已证明等价。")) {
+                       && ends_with(bullet, "结论限于预设界限和本次抽样条件。")) {
+                const bool unavailable = bullet.find("，置信区间不可用") != std::string::npos;
                 const bool within = bullet.find("，区间落在等价界限内。") != std::string::npos;
                 const std::string id =
-                    within ? "interp.equiv_within" : "interp.equiv_outside";
+                    unavailable ? "interp.equiv_unavailable"
+                                : (within ? "interp.equiv_within" : "interp.equiv_outside");
                 const std::string after = bullet.substr(std::string("等价性检验比较").size());
                 std::string quantity = "差值";
                 std::string rest = after;
@@ -7796,8 +7814,8 @@ void localize_visibility_limitation_bullets(
                     }
                     const auto p_mark = tail.find(" 双单侧 P 值分别为 ");
                     if (p_mark != std::string::npos) {
-                        const auto with_mark = tail.find(" 与 ");
-                        const auto end_mark = tail.find("。");
+                        const auto with_mark = tail.find(" 与 ", p_mark);
+                        const auto end_mark = tail.find("。", p_mark);
                         if (with_mark != std::string::npos && end_mark != std::string::npos) {
                             const std::string p1 = tail.substr(
                                 p_mark + std::string(" 双单侧 P 值分别为 ").size(),

@@ -550,15 +550,13 @@ GeneralizedVarianceResult generalized_variance_chart(
         }
     }
 
+    // Wishart determinant moments. Both products have denominator (n-1)^p.
+    // Form their ratios term by term to avoid large intermediate powers.
     double b1 = 1.0;
-    for (std::size_t i = 1; i <= p; ++i) {
-        b1 *= static_cast<double>(n - i);
-    }
-    b1 /= std::pow(static_cast<double>(n - 1), static_cast<double>(p));
     double product = 1.0;
     for (std::size_t i = 1; i <= p; ++i) {
-        product *= static_cast<double>(n - i + 2)
-            / (static_cast<double>(n - 1) * static_cast<double>(n - 1));
+        b1 *= static_cast<double>(n - i) / static_cast<double>(n - 1);
+        product *= static_cast<double>(n - i + 2) / static_cast<double>(n - 1);
     }
     const double b2 = b1 * (product - b1);
     result.b1 = b1;

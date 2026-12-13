@@ -8,6 +8,7 @@
 
 #include <QtTest>
 
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,8 @@ class AlgorithmWave2HardeningTest final : public QObject {
 
 private slots:
     void nominalLogisticUsesIrls();
+    void nominalLogisticMatchesGroupedOdds();
+    void censoredWeibullMatchesProfileScore();
     void nominalLogisticSerializationRoundTrip();
     void nominalLogisticInterpretationNoForbiddenPhrases();
     void nonparametricCapabilitySerializationRoundTrip();
@@ -46,6 +49,87 @@ void AlgorithmWave2HardeningTest::nominalLogisticUsesIrls()
     }
     QVERIFY(has_irls);
     QVERIFY(result.converged);
+}
+
+void AlgorithmWave2HardeningTest::nominalLogisticMatchesGroupedOdds()
+{
+    using datalab::domain::statistics::fit_nominal_logistic;
+    // At -1 and +1 the A:B:C counts are 6:2:2 and 2:6:2.
+    std::vector<std::size_t> y{0,0,0,0,0,0,1,1,2,2, 0,0,1,1,1,1,1,1,2,2};
+    std::vector<std::vector<double>> x(10, {-1.0});
+    x.resize(20, {1.0});
+    const auto fit = fit_nominal_logistic(y, x, {"A", "B", "C"}, {"X"}, 50, 1.0e-9);
+    QVERIFY(fit.converged);
+    QCOMPARE(fit.coefficients.size(), std::size_t{4});
+    const double half_log3 = std::log(3.0) / 2.0;
+    QVERIFY(std::abs(fit.coefficients[0].estimate - half_log3) < 1.0e-7);
+    QVERIFY(std::abs(fit.coefficients[1].estimate + half_log3) < 1.0e-7);
+    QVERIFY(std::abs(fit.coefficients[3].estimate - half_log3) < 1.0e-7);
+    QVERIFY(std::abs(fit.coefficients[1].standard_error - std::sqrt(5.0 / 12.0)) < 1.0e-7);
+    const double g = 2.0 * (12.0 * std::log(1.5) + 4.0 * std::log(0.5));
+    QVERIFY(std::abs(fit.g_statistic - g) < 1.0e-8);
+    QVERIFY(std::abs(fit.g_p_value - std::exp(-g / 2.0)) < 1.0e-8);
+
+    for (auto& row : x) {
+        row[0] = 1.0e6 + 0.25 * row[0];
+    }
+    const auto scaled = fit_nominal_logistic(y, x, {"A", "B", "C"});
+    QVERIFY(scaled.converged);
+    QVERIFY(std::isfinite(scaled.coefficients[0].estimate));
+    QVERIFY(std::isnan(scaled.coefficients[0].odds_ratio));
+    QVERIFY(std::isnan(scaled.coefficients[2].odds_ratio));
+    QVERIFY(std::abs(scaled.coefficients[1].estimate + 4.0 * half_log3) < 1.0e-5);
+    QVERIFY(std::abs(scaled.coefficients[1].standard_error - 4.0 * std::sqrt(5.0 / 12.0)) < 1.0e-5);
+    x[0].clear();
+    QVERIFY(!fit_nominal_logistic(y, x, {"A", "B", "C"}).converged);
+    x[0] = x[1];
+    x.back().clear();
+    QVERIFY(!fit_nominal_logistic(y, x, {"A", "B", "C"}).converged);
+}
+
+void AlgorithmWave2HardeningTest::censoredWeibullMatchesProfileScore()
+{
+    using namespace datalab::domain::statistics;
+    // Each cell has two failures at t and one censoring at 4t.
+    // Profiling out scale gives 1/k = ln(4) 4^k / (2 + 4^k).
+    const std::vector<double> times{2, 2, 8, 1, 1, 4};
+    const std::vector<bool> events{true, true, false, true, true, false};
+    const std::vector<double> stress{40, 40, 40, 80, 80, 80};
+    const auto fit = fit_accelerated_life_weibull_arrhenius(times, events, stress, {}, 0.95, 80);
+    QVERIFY(fit.converged);
+    QCOMPARE(fit.censored_count, std::size_t{2});
+    const double k = fit.shape;
+    const double r = std::pow(4.0, k);
+    QVERIFY(std::abs(1.0 / k - std::log(4.0) * r / (2.0 + r)) < 1.0e-6);
+    const double dx = 11604.83 / 313.15 - 11604.83 / 353.15;
+    QVERIFY(std::abs(fit.slope * dx - std::log(2.0)) < 1.0e-6);
+    QVERIFY(fit.shape_se > 0.0);
+    QVERIFY(fit.b10_at_use_stress.has_value());
+    const double b10 = std::pow(-std::log(0.9) * (2.0 + r) / 2.0, 1.0 / k);
+    QVERIFY(std::abs(*fit.b10_at_use_stress - b10) < 1.0e-6);
+    const auto invalid = fit_accelerated_life_weibull_arrhenius(
+        times, events, stress, {}, 0.95, -273.15);
+    QVERIFY(!invalid.converged);
+    QVERIFY(!invalid.b10_at_use_stress.has_value());
+
+    DataTable table;
+    table.columns = {"Life", "Event", "Temperature"};
+    for (std::size_t i = 0; i < times.size(); ++i) {
+        table.rows.push_back({std::to_string(times[i]), events[i] ? "1" : "0",
+                              std::to_string(stress[i])});
+    }
+    AnalysisConfiguration config;
+    config.accelerated_life.time_column = 0;
+    config.accelerated_life.event_column = 1;
+    config.accelerated_life.stress_column = 2;
+    config.accelerated_life.use_stress_celsius = 80;
+    const auto page = datalab::application::AnalysisService::accelerated_life(table, config);
+    QVERIFY(page.facts.accelerated_life && page.facts.accelerated_life->converged);
+    QVERIFY(!page.computation_traces.empty());
+    const auto& trace = page.computation_traces.front();
+    QCOMPARE(trace.result_symbol, std::string{"B10"});
+    QVERIFY(trace.plain_formula.find("ln(−ln(1−p))") != std::string::npos);
+    QVERIFY(trace.substituted_text.find("0.9") != std::string::npos);
 }
 
 void AlgorithmWave2HardeningTest::nominalLogisticSerializationRoundTrip()

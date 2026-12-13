@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 
 namespace datalab::domain::statistics {
 namespace {
@@ -51,7 +52,7 @@ void fill_tost(
     }
     result.t_lower = (difference - lower) / standard_error;
     result.t_upper = (difference - upper) / standard_error;
-    result.p_lower = 1.0 - student_t_cdf(result.t_lower, degrees_of_freedom);
+    result.p_lower = student_t_upper_tail(result.t_lower, degrees_of_freedom);
     result.p_upper = student_t_cdf(result.t_upper, degrees_of_freedom);
     const double critical = student_t_quantile(1.0 - result.alpha, degrees_of_freedom);
     result.confidence_lower = difference - critical * standard_error;
@@ -96,7 +97,7 @@ void fill_z_tost(
     }
     result.t_lower = (difference - lower) / standard_error;
     result.t_upper = (difference - upper) / standard_error;
-    result.p_lower = 1.0 - standard_normal_cdf(result.t_lower);
+    result.p_lower = standard_normal_upper_tail(result.t_lower);
     result.p_upper = standard_normal_cdf(result.t_upper);
     const double critical = standard_normal_quantile(1.0 - result.alpha);
     result.confidence_lower = difference - critical * standard_error;
@@ -328,6 +329,19 @@ EquivalenceTestResult two_sample_equivalence_ratio_test(
         EquivalenceTestResult log_result = two_sample_equivalence_test(
             log_test, log_reference, std::log(lower), std::log(upper),
             confidence_level, variance_method);
+        // The geometric ratio is defined even when zero variance prevents
+        // estimation of the TOST standard error or confidence limits.
+        const auto mean_log = [](const std::vector<double>& values) {
+            return std::accumulate(values.begin(), values.end(), 0.0)
+                / static_cast<double>(values.size());
+        };
+        result.difference = std::exp(mean_log(log_test) - mean_log(log_reference));
+        if (test_sample.size() == 1) {
+            result.first_mean = test_sample.front();
+        }
+        if (reference_sample.size() == 1) {
+            result.second_mean = reference_sample.front();
+        }
         result.diagnostics = log_result.diagnostics;
         if (!result.diagnostics.empty()) {
             return result;
@@ -340,7 +354,6 @@ EquivalenceTestResult two_sample_equivalence_ratio_test(
         result.p_upper = log_result.p_upper;
         result.both_pvalues_below_alpha = log_result.both_pvalues_below_alpha;
         result.within_limits = log_result.within_limits;
-        result.difference = std::exp(log_result.difference);
         if (log_result.confidence_lower.has_value()) {
             result.confidence_lower = std::exp(*log_result.confidence_lower);
         }
@@ -415,7 +428,7 @@ EquivalenceTestResult two_sample_equivalence_ratio_test(
 
     result.t_lower = (y1 - lower * y2) / se_lower;
     result.t_upper = (y1 - upper * y2) / se_upper;
-    result.p_lower = 1.0 - student_t_cdf(result.t_lower, degrees);
+    result.p_lower = student_t_upper_tail(result.t_lower, degrees);
     result.p_upper = student_t_cdf(result.t_upper, degrees);
     result.both_pvalues_below_alpha = result.p_lower.has_value()
         && result.p_upper.has_value()

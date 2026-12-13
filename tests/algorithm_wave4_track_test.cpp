@@ -144,14 +144,28 @@ void AlgorithmWave4TrackTest::grayTestCifDomain()
 
 void AlgorithmWave4TrackTest::logisticStepwiseDomain()
 {
-    std::vector<int> response = {0, 0, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1};
-    std::vector<std::vector<double>> predictors = {
-        {1, 0}, {1, 1}, {0, 1}, {1, 1}, {2, 0}, {2, 1},
-        {0, 0}, {2, 1}, {1, 0}, {2, 1}, {0, 1}, {1, 1}};
+    std::vector<int> response;
+    std::vector<std::vector<double>> predictors;
+    // Conditional event rates 1/8 and 7/8, independent of the second column.
+    for (int i = 0; i < 32; ++i) {
+        predictors.push_back({i < 16 ? -1.0 : 1.0, static_cast<double>(i % 2)});
+        response.push_back(i < 16 ? (i < 2) : (i >= 18));
+    }
     const auto stepwise = datalab::domain::statistics::fit_logistic_stepwise(
         response, predictors, {"x1", "x2"}, "forward_aicc");
     QVERIFY(stepwise.steps.size() >= 2);
-    QVERIFY(!stepwise.selected_terms.empty());
+    QCOMPARE(stepwise.selected_terms.size(), std::size_t{1});
+    QCOMPARE(stepwise.selected_terms.front(), std::string{"x1"});
+    QVERIFY(stepwise.final_model.converged);
+    const auto ambiguous = datalab::domain::statistics::fit_logistic_stepwise(
+        response, predictors, {"x", "x"}, "forward_aicc");
+    QVERIFY(ambiguous.steps.empty());
+    QVERIFY(!ambiguous.diagnostics.empty());
+    predictors.back().clear();
+    const auto ragged = datalab::domain::statistics::fit_logistic_stepwise(
+        response, predictors, {"x1", "x2"}, "forward_aicc");
+    QVERIFY(ragged.steps.empty());
+    QVERIFY(!ragged.diagnostics.empty());
 }
 
 void AlgorithmWave4TrackTest::wave4InterpretationNoForbiddenPhrases()

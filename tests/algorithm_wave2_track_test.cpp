@@ -50,6 +50,7 @@ void AlgorithmWave2TrackTest::nominalLogisticCompleteCaseAndSourceRow()
     table.columns = {"Y", "X"};
     table.rows.push_back({"A", "0.1"});
     table.rows.push_back({"*", "0.2"});
+    table.rows.push_back({"D", "*"});
     table.rows.push_back({"B", "0.3"});
     table.rows.push_back({"C", "0.4"});
     for (int i = 0; i < 12; ++i) {
@@ -61,7 +62,12 @@ void AlgorithmWave2TrackTest::nominalLogisticCompleteCaseAndSourceRow()
     config.nominal_logistic.predictor_columns = {1};
     auto page = datalab::application::AnalysisService::nominal_logistic(table, config);
     QVERIFY(page.facts.nominal_logistic.has_value());
-    QCOMPARE(page.facts.nominal_logistic->n, std::size_t{14});
+    QCOMPARE(page.facts.nominal_logistic->n, std::size_t{15});
+    QCOMPARE(page.facts.nominal_logistic->category_count, std::size_t{3});
+    QCOMPARE(page.facts.nominal_logistic->reference_category, std::string{"C"});
+    QVERIFY(page.facts.nominal_logistic->converged);
+    QVERIFY(!page.computation_traces.empty());
+    QCOMPARE(page.computation_traces.front().result_symbol, std::string{"AIC"});
 }
 
 void AlgorithmWave2TrackTest::nonparametricCapabilityIndices()
@@ -105,10 +111,15 @@ void AlgorithmWave2TrackTest::nonparametricCapabilityCompleteCaseInvalidatesOnIm
         table_b.rows.push_back({std::to_string(10.5 + 0.02 * i)});
     }
     config.excluded_rows.clear();  // B must not inherit A exclusions
+    const auto too_small = datalab::application::AnalysisService::nonparametric_capability(
+        table_b, config);
+    QVERIFY(!too_small.facts.nonparametric_capability.has_value());
+    table_b.rows.push_back({"10.66"});
+    table_b.rows.push_back({"10.68"});
     auto page_b = datalab::application::AnalysisService::nonparametric_capability(
         table_b, config);
     QVERIFY(page_b.facts.nonparametric_capability.has_value());
-    QCOMPARE(page_b.facts.nonparametric_capability->n, std::size_t{8});
+    QCOMPARE(page_b.facts.nonparametric_capability->n, std::size_t{10});
     QVERIFY(page_b.facts.nonparametric_capability->n != n_a);
     QVERIFY(page_a.id != page_b.id);
 }

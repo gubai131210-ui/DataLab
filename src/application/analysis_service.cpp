@@ -1375,56 +1375,73 @@ PlotSpec last_points_plot(
 }
 
 // Logistic 回归 complete-case 导入（事件解析 + 预测变量行），logistic_regression 使用。
-struct LogisticImport {
-    std::vector<int> response;
+struct CategoricalLogisticImport {
+    std::vector<std::string> category_labels;
+    std::vector<std::size_t> response;
     std::vector<std::vector<double>> predictors;
     std::vector<std::size_t> source_rows;
+    bool numeric_order = false;
 };
 
-LogisticImport logistic_import_rows(
-    const DataTable& table,
-    const AnalysisConfiguration& configuration)
+CategoricalLogisticImport categorical_logistic_rows(
+    const DataTable& table, const AnalysisConfiguration& configuration,
+    std::size_t response_column, const std::vector<std::size_t>& columns, bool ordinal,
+    bool binary = false)
 {
-    LogisticImport result;
-    for (std::size_t row_index = 0; row_index < table.rows.size(); ++row_index) {
-        if (std::find(configuration.excluded_rows.cbegin(),
-                      configuration.excluded_rows.cend(), row_index)
-            != configuration.excluded_rows.cend()) {
+    CategoricalLogisticImport data;
+    std::map<std::string, std::size_t> index;
+    const std::set<std::size_t> excluded(configuration.excluded_rows.begin(),
+                                         configuration.excluded_rows.end());
+    for (std::size_t i = 0; i < table.rows.size(); ++i) {
+        const auto& row = table.rows[i];
+        if (excluded.count(i) || response_column >= row.size() || is_missing_cell(row[response_column])) {
             continue;
         }
-        const auto& row = table.rows[row_index];
-        const std::size_t response_column = *configuration.inference.logistic_response_column;
-        if (response_column >= row.size()) {
-            continue;
-        }
-        int event = -1;
-        if (const auto numeric = parse_numeric_cell(row[response_column]);
-            numeric.has_value() && (*numeric == 0.0 || *numeric == 1.0)) {
-            event = static_cast<int>(*numeric);
-        } else if (!configuration.inference.logistic_event_level.empty()) {
-            event = row[response_column] == configuration.inference.logistic_event_level ? 1 : 0;
-        }
-        std::vector<double> predictor_row;
-        bool complete = event >= 0;
-        for (const std::size_t column : configuration.inference.logistic_predictor_columns) {
+        std::vector<double> values;
+        for (const auto column : columns) {
             if (column >= row.size()) {
-                complete = false;
                 break;
             }
             const auto value = parse_numeric_cell(row[column]);
-            if (!value.has_value()) {
-                complete = false;
+            if (!value || !std::isfinite(*value)) {
                 break;
             }
-            predictor_row.push_back(*value);
+            values.push_back(*value);
         }
-        if (complete) {
-            result.response.push_back(event);
-            result.predictors.push_back(std::move(predictor_row));
-            result.source_rows.push_back(row_index);
+        if (values.size() != columns.size()) {
+            continue;
+        }
+        auto label = row[response_column];
+        if (binary) {
+            const auto value = parse_numeric_cell(label);
+            if (value && (*value == 0.0 || *value == 1.0)) {
+                label = *value == 0.0 ? "0" : "1";
+            }
+        }
+        const auto entry = index.emplace(label, data.category_labels.size());
+        if (entry.second) {
+            data.category_labels.push_back(label);
+        }
+        data.response.push_back(entry.first->second);
+        data.source_rows.push_back(i);
+        data.predictors.push_back(std::move(values));
+    }
+    data.numeric_order = ordinal && std::all_of(data.category_labels.begin(), data.category_labels.end(),
+        [](const std::string& label) { return parse_numeric_cell(label).has_value(); });
+    if (data.numeric_order) {
+        const auto original = data.category_labels;
+        std::stable_sort(data.category_labels.begin(), data.category_labels.end(),
+            [](const std::string& a, const std::string& b) {
+                return *parse_numeric_cell(a) < *parse_numeric_cell(b);
+            });
+        for (std::size_t i = 0; i < data.category_labels.size(); ++i) {
+            index[data.category_labels[i]] = i;
+        }
+        for (auto& y : data.response) {
+            y = index.at(original[y]);
         }
     }
-    return result;
+    return data;
 }
 
 PlotSpec interval_plot_spec(
@@ -2658,15 +2675,16 @@ OutputPage make_equivalence_page(
         : "*";
     test.rows.push_back({
         format_number(result.difference),
-        format_number(result.t_lower),
+        result.p_lower ? format_number(result.t_lower) : "*",
         format_optional(result.p_lower),
-        format_number(result.t_upper),
+        result.p_upper ? format_number(result.t_upper) : "*",
         format_optional(result.p_upper),
         format_number(result.alpha),
         interval,
         result.ci_method,
         "[" + format_number(result.lower) + ", " + format_number(result.upper) + "]",
-        result.within_limits ? "within_limits" : "not_within_limits"});
+        result.confidence_lower && result.confidence_upper
+            ? (result.within_limits ? "within_limits" : "not_within_limits") : "*"});
     page.tables.push_back(std::move(test));
     if (result.confidence_lower.has_value() && result.confidence_upper.has_value()) {
         PlotSpec interval_plot;
@@ -3532,6 +3550,7 @@ OutputPage AnalysisService::regression(
                            "杠杆值", "Cook 距离", "DFITS", "诊断标记"};
     for (std::size_t index = 0; index < result.observations.size(); ++index) {
         const auto& observation = result.observations[index];
+        diagnostics.row_ids.push_back(observation.source_row);
         diagnostics.rows.push_back({
             std::to_string(index + 1),
             std::to_string(observation.source_row + 1),
@@ -3577,6 +3596,7 @@ OutputPage AnalysisService::regression(
         if (observation.is_influential) {
             marks += "I";
         }
+        unusual.row_ids.push_back(observation.source_row);
         unusual.rows.push_back({
             std::to_string(index + 1),
             std::to_string(observation.source_row + 1),
@@ -7920,10 +7940,31 @@ OutputPage AnalysisService::logistic_regression(
         return error_page("二元 Logistic 回归", "Binary Logistic Regression",
                           "请选择二元响应列和至少一个预测变量。");
     }
-    const LogisticImport imported = logistic_import_rows(table, configuration);
-    const std::vector<int>& response = imported.response;
-    const std::vector<std::vector<double>>& predictors = imported.predictors;
-    const std::vector<std::size_t>& source_rows = imported.source_rows;
+    const auto imported = categorical_logistic_rows(table, configuration,
+        *configuration.inference.logistic_response_column,
+        configuration.inference.logistic_predictor_columns, false, true);
+    std::string event_level = configuration.inference.logistic_event_level;
+    if (event_level.empty()) {
+        event_level = "1";
+    }
+    if (const auto value = parse_numeric_cell(event_level);
+        value && (*value == 0.0 || *value == 1.0)) {
+        event_level = *value == 0.0 ? "0" : "1";
+    }
+    const auto& levels = imported.category_labels;
+    const auto event = std::find(levels.begin(), levels.end(), event_level);
+    if (levels.size() != 2 || event == levels.end()) {
+        return error_page("二元 Logistic 回归", "Binary Logistic Regression",
+                          "完整观测中须恰好包含两个响应水平，并且包含指定的事件水平。");
+    }
+    const auto event_index = static_cast<std::size_t>(event - levels.begin());
+    std::vector<int> response;
+    response.reserve(imported.response.size());
+    for (const auto code : imported.response) {
+        response.push_back(code == event_index ? 1 : 0);
+    }
+    const auto& predictors = imported.predictors;
+    const auto& source_rows = imported.source_rows;
     std::vector<std::string> labels;
     for (const std::size_t column : configuration.inference.logistic_predictor_columns) {
         labels.push_back(column_label(table, column));
@@ -7939,7 +7980,7 @@ OutputPage AnalysisService::logistic_regression(
     page.configuration = configuration;
     page.parameter_summary = "响应 = "
         + column_label(table, *configuration.inference.logistic_response_column)
-        + "    事件水平 = " + configuration.inference.logistic_event_level
+        + "    事件水平 = " + event_level
         + "    预测变量数 = " + std::to_string(labels.size());
     page.diagnostics = result.diagnostics;
     if (source_rows.size() < table.rows.size()) {
@@ -7954,98 +7995,109 @@ OutputPage AnalysisService::logistic_regression(
         std::to_string(result.observation_count),
         std::to_string(result.iteration_count),
         result.converged ? "是" : "否",
-        format_number(result.log_likelihood), format_number(result.deviance),
-        format_number(result.aic), format_number(result.bic)});
+        result.converged ? format_number(result.log_likelihood) : "*",
+        result.converged ? format_number(result.deviance) : "*",
+        result.converged ? format_number(result.aic) : "*",
+        result.converged ? format_number(result.bic) : "*"});
     page.tables.push_back(summary);
-    StatisticTable goodness;
-    goodness.title = "拟合优度";
-    goodness.headers = {"检验", "卡方", "DF", "组数", "P-Value", "状态"};
-    goodness.rows.push_back({
-        "Hosmer-Lemeshow",
-        format_optional(result.hosmer_lemeshow_statistic),
-        result.hosmer_lemeshow_df.has_value()
-            ? std::to_string(*result.hosmer_lemeshow_df) : "*",
-        result.hosmer_lemeshow_groups > 0
-            ? std::to_string(result.hosmer_lemeshow_groups) : "*",
-        format_optional(result.hosmer_lemeshow_p),
-        result.hosmer_lemeshow_status});
-    page.tables.push_back(goodness);
-    StatisticTable association;
-    association.title = "关联统计（配对）";
-    association.headers = {"Concordant", "Discordant", "Tied", "Pairs Concordance (%)"};
-    association.rows.push_back({
-        std::to_string(result.concordant_pairs),
-        std::to_string(result.discordant_pairs),
-        std::to_string(result.tied_pairs),
-        format_optional(result.pairs_concordance_percent)});
-    page.tables.push_back(association);
-    StatisticTable classification;
-    classification.title = "分类表（阈值 0.5）";
-    classification.headers = {"", "预测 0", "预测 1"};
-    classification.rows.push_back({
-        "实际 0",
-        std::to_string(result.true_negative),
-        std::to_string(result.false_positive)});
-    classification.rows.push_back({
-        "实际 1",
-        std::to_string(result.false_negative),
-        std::to_string(result.true_positive)});
-    page.tables.push_back(classification);
-    StatisticTable coefficients;
-    coefficients.title = "系数与 Odds Ratio";
-    coefficients.headers = {"项", "Coef", "SE Coef", "Z", "P-Value",
-                            "Odds Ratio", "95% CI", "VIF"};
-    for (const auto& coefficient : result.coefficients) {
-        coefficients.rows.push_back({
-            coefficient.term, format_number(coefficient.coefficient),
-            format_number(coefficient.standard_error),
-            format_number(coefficient.z_statistic),
-            format_p_value(coefficient.p_value),
-            format_number(coefficient.odds_ratio),
-            "[" + format_number(coefficient.confidence_lower) + ", "
-                + format_number(coefficient.confidence_upper) + "]",
-            format_optional(coefficient.vif)});
-    }
-    page.tables.push_back(coefficients);
-    StatisticTable fitted;
-    fitted.title = "拟合与残差";
-    fitted.headers = {"原始行", "响应", "预测概率", "Pearson 残差", "Deviance 残差", "杠杆值",
-                      "影响点"};
-    std::size_t high_leverage_count = 0;
-    for (std::size_t index = 0; index < result.observations.size(); ++index) {
-        const auto& observation = result.observations[index];
-        if (observation.high_leverage) {
-            ++high_leverage_count;
+    if (!result.converged) {
+        domain::LogisticFacts facts;
+        facts.converged = false;
+        facts.complete_separation = result.complete_separation;
+        page.facts.logistic = facts;
+    } else {
+        StatisticTable goodness;
+        goodness.title = "拟合优度";
+        goodness.headers = {"检验", "卡方", "DF", "组数", "P-Value", "状态"};
+        goodness.rows.push_back({
+            "Hosmer-Lemeshow",
+            format_optional(result.hosmer_lemeshow_statistic),
+            result.hosmer_lemeshow_df.has_value()
+                ? std::to_string(*result.hosmer_lemeshow_df) : "*",
+            result.hosmer_lemeshow_groups > 0
+                ? std::to_string(result.hosmer_lemeshow_groups) : "*",
+            format_optional(result.hosmer_lemeshow_p),
+            result.hosmer_lemeshow_status});
+        page.tables.push_back(goodness);
+        StatisticTable association;
+        association.title = "关联统计（配对）";
+        association.headers = {"Concordant", "Discordant", "Tied", "Pairs Concordance (%)"};
+        association.rows.push_back({
+            std::to_string(result.concordant_pairs),
+            std::to_string(result.discordant_pairs),
+            std::to_string(result.tied_pairs),
+            format_optional(result.pairs_concordance_percent)});
+        page.tables.push_back(association);
+        StatisticTable classification;
+        classification.title = "分类表（阈值 0.5）";
+        classification.headers = {"", "预测 " + levels[1 - event_index], "预测 " + event_level};
+        classification.rows.push_back({
+            "实际 " + levels[1 - event_index],
+            std::to_string(result.true_negative),
+            std::to_string(result.false_positive)});
+        classification.rows.push_back({
+            "实际 " + event_level,
+            std::to_string(result.false_negative),
+            std::to_string(result.true_positive)});
+        page.tables.push_back(classification);
+        StatisticTable coefficients;
+        coefficients.title = "系数与 Odds Ratio";
+        coefficients.headers = {"项", "Coef", "SE Coef", "Z", "P-Value",
+                                "Odds Ratio", format_number(100.0 * configuration.inference.confidence_level)
+                                    + "% Coef CI", "VIF"};
+        for (const auto& coefficient : result.coefficients) {
+            coefficients.rows.push_back({
+                coefficient.term, format_number(coefficient.coefficient),
+                format_number(coefficient.standard_error),
+                format_number(coefficient.z_statistic),
+                format_p_value(coefficient.p_value),
+                coefficients.rows.empty() ? "*" : format_number(coefficient.odds_ratio),
+                "[" + format_number(coefficient.confidence_lower) + ", "
+                    + format_number(coefficient.confidence_upper) + "]",
+                format_optional(coefficient.vif)});
         }
-        fitted.rows.push_back({
-            index < source_rows.size() ? std::to_string(source_rows[index] + 1) : "*",
-            std::to_string(observation.response), format_number(observation.probability),
-            format_number(observation.pearson_residual),
-            format_number(observation.deviance_residual),
-            format_number(observation.leverage),
-            observation.high_leverage ? "是" : "否"});
+        page.tables.push_back(coefficients);
+        StatisticTable fitted;
+        fitted.title = "拟合与残差";
+        fitted.headers = {"原始行", "事件指示", "预测概率", "Pearson 残差", "Deviance 残差", "杠杆值",
+                          "影响点"};
+        std::size_t high_leverage_count = 0;
+        for (std::size_t index = 0; index < result.observations.size(); ++index) {
+            const auto& observation = result.observations[index];
+            if (observation.high_leverage) {
+                ++high_leverage_count;
+            }
+            fitted.row_ids.push_back(source_rows[index]);
+            fitted.rows.push_back({
+                std::to_string(source_rows[index] + 1),
+                std::to_string(observation.response), format_number(observation.probability),
+                format_number(observation.pearson_residual),
+                format_number(observation.deviance_residual),
+                format_number(observation.leverage),
+                observation.high_leverage ? "是" : "否"});
+        }
+        page.tables.push_back(fitted);
+        page.facts.logistic = domain::LogisticFacts{
+            result.converged,
+            result.complete_separation,
+            result.hosmer_lemeshow_statistic,
+            result.hosmer_lemeshow_p,
+            result.hosmer_lemeshow_df,
+            result.hosmer_lemeshow_groups,
+            result.hosmer_lemeshow_status,
+            high_leverage_count,
+            result.leverage_threshold,
+            result.maximum_leverage,
+            result.maximum_vif,
+            result.concordant_pairs,
+            result.discordant_pairs,
+            result.tied_pairs,
+            result.pairs_concordance_percent,
+            result.true_positive,
+            result.true_negative,
+            result.false_positive,
+            result.false_negative};
     }
-    page.tables.push_back(fitted);
-    page.facts.logistic = domain::LogisticFacts{
-        result.converged,
-        result.complete_separation,
-        result.hosmer_lemeshow_statistic,
-        result.hosmer_lemeshow_p,
-        result.hosmer_lemeshow_df,
-        result.hosmer_lemeshow_groups,
-        result.hosmer_lemeshow_status,
-        high_leverage_count,
-        result.leverage_threshold,
-        result.maximum_leverage,
-        result.maximum_vif,
-        result.concordant_pairs,
-        result.discordant_pairs,
-        result.tied_pairs,
-        result.pairs_concordance_percent,
-        result.true_positive,
-        result.true_negative,
-        result.false_positive,
-        result.false_negative};
     if (configuration.inference.logistic_stepwise_enabled
         && configuration.inference.logistic_predictor_columns.size() >= 2) {
         const auto stepwise = datalab::domain::statistics::fit_logistic_stepwise(
@@ -8105,6 +8157,9 @@ OutputPage AnalysisService::logistic_regression(
                 page.facts.logistic->stepwise_steps.push_back(std::move(facts));
             }
         }
+    }
+    if (!result.converged) {
+        return finalize_page(std::move(page));
     }
     PlotSpec probability;
     probability.kind = PlotKind::scatter;
@@ -14418,90 +14473,20 @@ OutputPage AnalysisService::ordinal_logistic(
         return error_page("有序 Logistic", "Ordinal Logistic",
                           "请选择有序响应列与至少一个数值预测列。");
     }
-    const std::size_t response_column = *configuration.ordinal_logistic.response_column;
-    std::vector<std::string> category_labels;
-    std::map<std::string, std::size_t> category_index;
-    for (std::size_t row = 0; row < table.rows.size(); ++row) {
-        if (std::find(configuration.excluded_rows.cbegin(),
-                      configuration.excluded_rows.cend(), row)
-            != configuration.excluded_rows.cend()) {
-            continue;
-        }
-        if (response_column >= table.rows[row].size()) {
-            continue;
-        }
-        const std::string& cell = table.rows[row][response_column];
-        if (is_missing_cell(cell)) {
-            continue;
-        }
-        if (category_index.find(cell) == category_index.end()) {
-            category_index[cell] = category_labels.size();
-            category_labels.push_back(cell);
-        }
-    }
-    // Prefer numeric order when all labels parse as numbers.
-    bool all_numeric = !category_labels.empty();
-    for (const std::string& label : category_labels) {
-        if (!parse_numeric_cell(label).has_value()) {
-            all_numeric = false;
-            break;
-        }
-    }
-    if (all_numeric) {
-        std::sort(category_labels.begin(), category_labels.end(),
-                  [](const std::string& left, const std::string& right) {
-                      return *parse_numeric_cell(left) < *parse_numeric_cell(right);
-                  });
-        category_index.clear();
-        for (std::size_t index = 0; index < category_labels.size(); ++index) {
-            category_index[category_labels[index]] = index;
-        }
-    }
+    const auto data = categorical_logistic_rows(table, configuration,
+        *configuration.ordinal_logistic.response_column,
+        configuration.ordinal_logistic.predictor_columns, true);
+    const auto& category_labels = data.category_labels;
     if (category_labels.size() < 3) {
         return error_page("有序 Logistic", "Ordinal Logistic",
-                          "有序响应至少需要 3 个水平。");
-    }
-    std::vector<std::size_t> response;
-    std::vector<std::vector<double>> predictors;
-    for (std::size_t row = 0; row < table.rows.size(); ++row) {
-        if (std::find(configuration.excluded_rows.cbegin(),
-                      configuration.excluded_rows.cend(), row)
-            != configuration.excluded_rows.cend()) {
-            continue;
-        }
-        if (response_column >= table.rows[row].size()) {
-            continue;
-        }
-        const std::string& cell = table.rows[row][response_column];
-        if (is_missing_cell(cell) || category_index.find(cell) == category_index.end()) {
-            continue;
-        }
-        std::vector<double> values;
-        bool valid = true;
-        for (const std::size_t column : configuration.ordinal_logistic.predictor_columns) {
-            if (column >= table.rows[row].size()) {
-                valid = false;
-                break;
-            }
-            const auto parsed = parse_numeric_cell(table.rows[row][column]);
-            if (!parsed.has_value()) {
-                valid = false;
-                break;
-            }
-            values.push_back(*parsed);
-        }
-        if (!valid) {
-            continue;
-        }
-        response.push_back(category_index[cell]);
-        predictors.push_back(std::move(values));
+                          "排除缺失或无效观测后，有序响应至少需要 3 个水平。");
     }
     std::vector<std::string> labels;
     for (const std::size_t column : configuration.ordinal_logistic.predictor_columns) {
         labels.push_back(column_label(table, column));
     }
     const auto result = datalab::domain::statistics::fit_ordinal_logistic(
-        response, predictors, category_labels, labels,
+        data.response, data.predictors, category_labels, labels,
         configuration.ordinal_logistic.max_iterations);
     OutputPage page;
     page.id = new_id("ordinal_logistic");
@@ -14511,7 +14496,19 @@ OutputPage AnalysisService::ordinal_logistic(
     page.parameter_summary = "N = " + std::to_string(result.observation_count)
         + "    水平 = " + std::to_string(result.category_count)
         + "    链 = logit";
+    if (result.converged) {
+        page.parameter_summary += data.numeric_order
+            ? "    等级顺序（数值升序）" : "    等级顺序（按首次出现，请核对）";
+        for (std::size_t i = 0; i < category_labels.size(); ++i) {
+            page.parameter_summary += (i == 0 ? " " : " < ") + category_labels[i];
+        }
+    }
     page.diagnostics = result.diagnostics;
+    if (data.response.size() < table.rows.size()) {
+        page.diagnostics.push_back({DiagnosticMessage::Severity::info, "logistic_excluded",
+            "已跳过 " + std::to_string(table.rows.size() - data.response.size())
+                + " 行排除、缺失或无效记录。"});
+    }
     StatisticTable summary;
     summary.title = "模型摘要";
     summary.headers = {"N", "水平", "迭代", "收敛", "LogLik", "AIC"};
@@ -14520,8 +14517,8 @@ OutputPage AnalysisService::ordinal_logistic(
         std::to_string(result.category_count),
         std::to_string(result.iteration_count),
         result.converged ? "是" : "否",
-        format_number(result.log_likelihood),
-        format_number(result.aic)});
+        result.converged ? format_number(result.log_likelihood) : "*",
+        result.converged ? format_number(result.aic) : "*"});
     page.tables.push_back(std::move(summary));
     StatisticTable coefficients;
     coefficients.title = "系数（阈值与斜率）";
@@ -14540,15 +14537,19 @@ OutputPage AnalysisService::ordinal_logistic(
             format_number(coefficient.z_statistic),
             format_p_value(coefficient.p_value)});
     }
-    page.tables.push_back(std::move(coefficients));
+    if (result.converged) {
+        page.tables.push_back(std::move(coefficients));
+    }
     domain::OrdinalLogisticFacts facts;
     facts.n = result.observation_count;
     facts.category_count = result.category_count;
     facts.predictor_count = result.predictor_count;
     facts.iteration_count = result.iteration_count;
     facts.converged = result.converged;
-    facts.log_likelihood = result.log_likelihood;
-    facts.aic = result.aic;
+    if (result.converged) {
+        facts.log_likelihood = result.log_likelihood;
+        facts.aic = result.aic;
+    }
     page.facts.ordinal_logistic = facts;
     return finalize_page(std::move(page));
 }
@@ -14562,72 +14563,20 @@ OutputPage AnalysisService::nominal_logistic(
         return error_page("名义 Logistic", "Nominal Logistic",
                           "请选择名义响应列与至少一个数值预测列。");
     }
-    const std::size_t response_column = *configuration.nominal_logistic.response_column;
-    std::vector<std::string> category_labels;
-    std::map<std::string, std::size_t> category_index;
-    for (std::size_t row = 0; row < table.rows.size(); ++row) {
-        if (std::find(configuration.excluded_rows.cbegin(),
-                      configuration.excluded_rows.cend(), row)
-            != configuration.excluded_rows.cend()) {
-            continue;
-        }
-        if (response_column >= table.rows[row].size()) {
-            continue;
-        }
-        const std::string& cell = table.rows[row][response_column];
-        if (is_missing_cell(cell)) {
-            continue;
-        }
-        if (category_index.find(cell) == category_index.end()) {
-            category_index[cell] = category_labels.size();
-            category_labels.push_back(cell);
-        }
-    }
+    const auto data = categorical_logistic_rows(table, configuration,
+        *configuration.nominal_logistic.response_column,
+        configuration.nominal_logistic.predictor_columns, false);
+    const auto& category_labels = data.category_labels;
     if (category_labels.size() < 3) {
         return error_page("名义 Logistic", "Nominal Logistic",
-                          "名义响应至少需要 3 个水平。");
-    }
-    std::vector<std::size_t> response;
-    std::vector<std::vector<double>> predictors;
-    for (std::size_t row = 0; row < table.rows.size(); ++row) {
-        if (std::find(configuration.excluded_rows.cbegin(),
-                      configuration.excluded_rows.cend(), row)
-            != configuration.excluded_rows.cend()) {
-            continue;
-        }
-        if (response_column >= table.rows[row].size()) {
-            continue;
-        }
-        const std::string& cell = table.rows[row][response_column];
-        if (is_missing_cell(cell) || category_index.find(cell) == category_index.end()) {
-            continue;
-        }
-        std::vector<double> values;
-        bool valid = true;
-        for (const std::size_t column : configuration.nominal_logistic.predictor_columns) {
-            if (column >= table.rows[row].size()) {
-                valid = false;
-                break;
-            }
-            const auto parsed = parse_numeric_cell(table.rows[row][column]);
-            if (!parsed.has_value()) {
-                valid = false;
-                break;
-            }
-            values.push_back(*parsed);
-        }
-        if (!valid) {
-            continue;
-        }
-        response.push_back(category_index[cell]);
-        predictors.push_back(std::move(values));
+                          "排除缺失或无效观测后，名义响应至少需要 3 个水平。");
     }
     std::vector<std::string> labels;
     for (const std::size_t column : configuration.nominal_logistic.predictor_columns) {
         labels.push_back(column_label(table, column));
     }
     const auto result = datalab::domain::statistics::fit_nominal_logistic(
-        response, predictors, category_labels, labels,
+        data.response, data.predictors, category_labels, labels,
         configuration.nominal_logistic.max_iterations,
         1.0e-6,
         configuration.inference.confidence_level > 0.0
@@ -14641,6 +14590,11 @@ OutputPage AnalysisService::nominal_logistic(
         + "    水平 = " + std::to_string(result.category_count)
         + "    参考 = " + result.reference_category;
     page.diagnostics = result.diagnostics;
+    if (data.response.size() < table.rows.size()) {
+        page.diagnostics.push_back({DiagnosticMessage::Severity::info, "logistic_excluded",
+            "已跳过 " + std::to_string(table.rows.size() - data.response.size())
+                + " 行排除、缺失或无效记录。"});
+    }
     StatisticTable summary;
     summary.title = "模型摘要";
     summary.headers = {"N", "水平", "Logit", "迭代", "收敛", "LogLik", "AIC", "G", "G P"};
@@ -14650,14 +14604,18 @@ OutputPage AnalysisService::nominal_logistic(
         std::to_string(result.logit_count),
         std::to_string(result.iteration_count),
         result.converged ? "是" : "否",
-        format_number(result.log_likelihood),
-        format_number(result.aic),
-        format_number(result.g_statistic),
-        format_p_value(result.g_p_value)});
+        result.converged ? format_number(result.log_likelihood) : "*",
+        result.converged ? format_number(result.aic) : "*",
+        result.converged ? format_number(result.g_statistic) : "*",
+        result.converged ? format_p_value(result.g_p_value) : "*"});
     page.tables.push_back(std::move(summary));
     StatisticTable coefficients;
     coefficients.title = "Logistic 回归表";
-    coefficients.headers = {"Logit", "Predictor", "Coef", "SE", "Z", "P", "OR", "Lower", "Upper"};
+    const double confidence = configuration.inference.confidence_level > 0.0
+        ? configuration.inference.confidence_level : 0.95;
+    const std::string ci = format_number(100.0 * confidence) + "% Coef CI";
+    coefficients.headers = {"Logit", "Predictor", "Coef", "SE", "Z", "P", "OR",
+                            ci + " Lower", ci + " Upper"};
     for (const auto& coefficient : result.coefficients) {
         coefficients.rows.push_back({
             coefficient.logit_label, coefficient.term,
@@ -14665,11 +14623,14 @@ OutputPage AnalysisService::nominal_logistic(
             format_number(coefficient.standard_error),
             format_number(coefficient.z_statistic),
             format_p_value(coefficient.p_value),
-            format_number(coefficient.odds_ratio),
+            coefficients.rows.size() % (result.predictor_count + 1) == 0
+                ? "*" : format_number(coefficient.odds_ratio),
             format_number(coefficient.confidence_lower),
             format_number(coefficient.confidence_upper)});
     }
-    page.tables.push_back(std::move(coefficients));
+    if (result.converged) {
+        page.tables.push_back(std::move(coefficients));
+    }
     domain::NominalLogisticFacts facts;
     facts.n = result.observation_count;
     facts.category_count = result.category_count;
@@ -14677,9 +14638,11 @@ OutputPage AnalysisService::nominal_logistic(
     facts.predictor_count = result.predictor_count;
     facts.iteration_count = result.iteration_count;
     facts.converged = result.converged;
-    facts.log_likelihood = result.log_likelihood;
-    facts.aic = result.aic;
-    facts.g_p_value = result.g_p_value;
+    if (result.converged) {
+        facts.log_likelihood = result.log_likelihood;
+        facts.aic = result.aic;
+        facts.g_p_value = result.g_p_value;
+    }
     facts.reference_category = result.reference_category;
     page.facts.nominal_logistic = facts;
     return finalize_page(std::move(page));
@@ -20362,14 +20325,17 @@ OutputPage AnalysisService::accelerated_life(
     std::vector<bool> events;
     std::vector<double> aligned_stress;
     std::vector<std::size_t> source_rows;
+    // Both extracted columns follow worksheet order. Align them in one pass.
+    std::size_t stress_index = 0;
     for (std::size_t i = 0; i < times.source_rows.size(); ++i) {
         const std::size_t row = times.source_rows[i];
         if (row >= event_text.size()) {
             continue;
         }
-        const std::size_t stress_index = std::find(stress.source_rows.begin(),
-            stress.source_rows.end(), row) - stress.source_rows.begin();
-        if (stress_index >= stress.source_rows.size()) {
+        while (stress_index < stress.source_rows.size() && stress.source_rows[stress_index] < row) {
+            ++stress_index;
+        }
+        if (stress_index >= stress.source_rows.size() || stress.source_rows[stress_index] != row) {
             continue;
         }
         const auto parsed_event =
@@ -20398,6 +20364,23 @@ OutputPage AnalysisService::accelerated_life(
         + "    使用应力 = " + format_number(result.use_stress_celsius) + " °C"
         + "    变换 = Arrhenius";
     page.diagnostics = result.diagnostics;
+    if (source_rows.size() < table.rows.size()) {
+        page.diagnostics.push_back({DiagnosticMessage::Severity::info, "alt_excluded",
+            "对齐寿命、事件和温度时，已跳过 " + std::to_string(table.rows.size() - source_rows.size())
+                + " 行排除、缺失或无效记录。"});
+    }
+    domain::AcceleratedLifeFacts facts;
+    facts.n = result.observation_count;
+    facts.failure_count = result.failure_count;
+    facts.censored_count = result.censored_count;
+    facts.stress_level_count = result.stress_level_count;
+    facts.converged = result.converged;
+    facts.transform = result.transform;
+    facts.use_stress_celsius = result.use_stress_celsius;
+    if (!result.converged) {
+        page.facts.accelerated_life = facts;
+        return finalize_page(std::move(page));
+    }
     StatisticTable regression;
     regression.title = "Regression Table";
     regression.headers = {"Predictor", "Coef", "SE Coef", "Z", "P", "Lower", "Upper"};
@@ -20462,16 +20445,8 @@ OutputPage AnalysisService::accelerated_life(
         }
         page.plots.push_back(std::move(life_stress_plot));
     }
-    domain::AcceleratedLifeFacts facts;
-    facts.n = result.observation_count;
-    facts.failure_count = result.failure_count;
-    facts.censored_count = result.censored_count;
-    facts.stress_level_count = result.stress_level_count;
-    facts.converged = result.converged;
-    facts.transform = result.transform;
     facts.shape = result.shape;
     facts.log_likelihood = result.log_likelihood;
-    facts.use_stress_celsius = result.use_stress_celsius;
     facts.b10_at_use_stress = result.b10_at_use_stress;
     facts.b50_at_use_stress = result.b50_at_use_stress;
     facts.b90_at_use_stress = result.b90_at_use_stress;

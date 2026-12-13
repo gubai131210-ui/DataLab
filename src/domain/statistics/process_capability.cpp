@@ -932,9 +932,7 @@ ProcessCapabilityResult ProcessCapability::calculate_between_within(
     result.evidence.valid_count = valid.size();
     result.evidence.missing_count = missing;
     result.capability_method = "between_within";
-    if (result.specification_mode.empty()) {
-        return result;
-    }
+    // Variation components do not depend on specification limits.
     result.subgroup_within_standard_deviation = within_sigma;
     result.between_standard_deviation = between_sigma;
     result.between_within_standard_deviation = between_within_sigma;
@@ -942,6 +940,9 @@ ProcessCapabilityResult ProcessCapability::calculate_between_within(
     result.between_sigma_method = "MR̄(子组均值) / d2(2)";
     result.between_within_sigma_method = "sqrt(σ²_B + σ²_within)";
     result.overall_sigma_method = "sample_standard_deviation";
+    if (result.specification_mode.empty()) {
+        return result;
+    }
     if (truncated) {
         add_warning(result.diagnostics, "between_variance_truncated",
                     "估计的组间方差为负，已截断为 0；σ_B 可能低估。");

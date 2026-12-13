@@ -99,7 +99,8 @@ void ReliabilityMsaPowerTest::kaplanMeierAndLifetimeModels()
     QVERIFY(std::abs(log_rank_k.df - 2.0) < 1.0e-9);
     QVERIFY(log_rank_k.p_value >= 0.0 && log_rank_k.p_value <= 1.0);
     QCOMPARE(log_rank_k.group_summaries[0].n, std::size_t{2});
-    QCOMPARE(log_rank_k.group_summaries[2].failures, std::size_t{1});
+    QCOMPARE(log_rank_k.group_summaries[2].n, std::size_t{3});
+    QCOMPARE(log_rank_k.group_summaries[2].failures, std::size_t{2});
 
     const std::vector<double> lognormal_times = {
         std::exp(0.0), std::exp(0.2), std::exp(-0.1), std::exp(0.4),
@@ -453,7 +454,9 @@ void ReliabilityMsaPowerTest::biasLinearityPlotUsesCompleteCaseAndMeanBand()
     configuration.inference.confidence_level = 0.95;
     const auto page = datalab::application::AnalysisService::msa_type1(table, configuration);
     QCOMPARE(page.plots.size(), std::size_t{1});
-    QCOMPARE(page.tables.size(), std::size_t{3});
+    QCOMPARE(page.tables.size(), std::size_t{4});
+    QCOMPARE(page.tables.back().title, std::string("规则证据"));
+    QVERIFY(!page.tables.back().rows.empty());
     QCOMPARE(page.tables[0].title, std::string("Coef"));
     QCOMPARE(page.tables[1].title, std::string("S and R-Sq"));
     QCOMPARE(page.tables[2].title, std::string("Gage Bias"));
@@ -510,7 +513,9 @@ void ReliabilityMsaPowerTest::biasLinearityProcessVariationTables()
     configuration.msa.process_variation = process_variation;
     configuration.inference.confidence_level = 0.95;
     const auto page = datalab::application::AnalysisService::msa_type1(table, configuration);
-    QCOMPARE(page.tables.size(), std::size_t{4});
+    QCOMPARE(page.tables.size(), std::size_t{5});
+    QCOMPARE(page.tables.back().title, std::string("规则证据"));
+    QVERIFY(!page.tables.back().rows.empty());
     QCOMPARE(page.tables[0].title, std::string("Coef"));
     QCOMPARE(page.tables[1].title, std::string("S and R-Sq"));
     QCOMPARE(page.tables[2].title, std::string("Gage Linearity"));
