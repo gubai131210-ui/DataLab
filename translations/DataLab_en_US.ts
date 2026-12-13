@@ -2791,6 +2791,26 @@
         <source>设计生成失败。</source>
         <translation>Design generation failed.</translation>
     </message>
+    <message id="interp.arima_missing_aicc">
+        <source>有效样本不足以计算 AICc，该项以 * 显示。</source>
+        <translation>Too few effective observations to calculate AICc. The table displays an asterisk.</translation>
+    </message>
+    <message id="interp.arima_common_window">
+        <source>各候选使用相同时间段的条件残差近似计算信息准则。请结合留出数据检查预测误差。</source>
+        <translation>Information criteria use conditional residuals over the same time span for every candidate. Check forecast errors on held-out observations.</translation>
+    </message>
+    <message id="interp.arima_no_aicc">
+        <source>有效样本不足以计算 AICc，请增加观测值或选择 AIC、BIC。</source>
+        <translation>Too few observations to calculate AICc. Add observations or select AIC or BIC.</translation>
+    </message>
+    <message id="interp.arima_time_missing">
+        <source>时间列与数值列的有效行不一致，请检查缺失值。</source>
+        <translation>The time and value columns have different valid rows. Check for missing values.</translation>
+    </message>
+    <message id="interp.arima_time_equal">
+        <source>时间列与数值列须分别选择。</source>
+        <translation>Select different time and value columns.</translation>
+    </message>
     <message id="interp.arima_warn_aicc_unavailable">
         <source>有效样本不足以进行 AICc 小样本修正，已返回未修正的 AIC。</source>
         <translation>Effective sample size is too small for AICc small-sample correction; uncorrected AIC is returned.</translation>
@@ -8771,6 +8791,18 @@
         <source>实际值</source>
         <translation>Actual</translation>
     </message>
+    <message id="header.arima_fit_n">
+        <source>拟合 N</source>
+        <translation>Fit N</translation>
+    </message>
+    <message id="header.arima_score_n">
+        <source>评分 N</source>
+        <translation>Scoring N</translation>
+    </message>
+    <message id="header.arima_score_sse">
+        <source>评分 SSE</source>
+        <translation>Scoring SSE</translation>
+    </message>
     <message id="header.sequence_index">
         <source>序号</source>
         <translation>Index</translation>
@@ -12765,6 +12797,46 @@
     <message id="dlg.time">
         <source>时间</source>
         <translation>Time</translation>
+    </message>
+    <message id="dlg.arima_time_input">
+        <source>时间列</source>
+        <translation>Time column</translation>
+    </message>
+    <message id="dlg.arima_differencing">
+        <source>差分阶数 d</source>
+        <translation>Differencing order d</translation>
+    </message>
+    <message id="dlg.arima_d0">
+        <source>0 · 原序列</source>
+        <translation>0 · Original series</translation>
+    </message>
+    <message id="dlg.arima_d1">
+        <source>1 · 一阶差分</source>
+        <translation>1 · First differences</translation>
+    </message>
+    <message id="dlg.arima_d2">
+        <source>2 · 二阶差分</source>
+        <translation>2 · Second differences</translation>
+    </message>
+    <message id="dlg.doe_response_column">
+        <source>响应列</source>
+        <translation>Response column</translation>
+    </message>
+    <message id="dlg.doe_factor_columns">
+        <source>已导入因子列</source>
+        <translation>Imported factor columns</translation>
+    </message>
+    <message id="dlg.doe_response_switch">
+        <source>响应列（选择后进行响应分析）</source>
+        <translation>Response column (select to analyze)</translation>
+    </message>
+    <message id="dlg.doe_response_low">
+        <source>低水平（按因子列顺序）</source>
+        <translation>Low levels in factor order</translation>
+    </message>
+    <message id="dlg.doe_response_high">
+        <source>高水平（按因子列顺序）</source>
+        <translation>High levels in factor order</translation>
     </message>
     <message id="dlg.time_column_optional">
         <source>时间列（可选）</source>

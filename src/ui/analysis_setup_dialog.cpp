@@ -37,6 +37,8 @@
 #include <QScrollArea>
 #include <QSet>
 #include <QStringList>
+#include <QAbstractSpinBox>
+#include <QScreen>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QTimer>
@@ -128,6 +130,7 @@ QWidget* make_field_label(
     layout->addWidget(caption_label, 1);
     container->setToolTip(caption);
     container->setMinimumWidth(108);
+    container->setMaximumWidth(208);
     return container;
 }
 
@@ -480,8 +483,8 @@ AnalysisSetupDialog::AnalysisSetupDialog(
         : icon_resource;
     setWindowIcon(QIcon(effective_icon));
     setModal(true);
-    resize(820, 560);
-    setMinimumSize(700, 480);
+    setMinimumSize(440, 380);
+    resize(580, 560);
     setStyleSheet(QStringLiteral(
         "QDialog { background: #eef3f5; color: #29434e; }"
         "QLabel { color: #49636d; }"
@@ -520,8 +523,8 @@ AnalysisSetupDialog::AnalysisSetupDialog(
     auto* header_text = new QLabel(title, this);
     header_text->setStyleSheet(QStringLiteral(
         "font-size: 19px; font-weight: 700; color: #29434e;"));
-    header->addWidget(header_text);
-    header->addStretch();
+    header_text->setWordWrap(true);
+    header->addWidget(header_text, 1);
     root->addLayout(header);
     error_banner_ = new QLabel(this);
     error_banner_->setObjectName(QStringLiteral("error_banner"));
@@ -539,6 +542,7 @@ AnalysisSetupDialog::AnalysisSetupDialog(
     content->setStyleSheet(QStringLiteral(
         "QSplitter::handle:horizontal:hover { background:#b9d2d7; }"));
     auto* left_panel = new QFrame(this);
+    column_panel_ = left_panel;
     left_panel->setObjectName(QStringLiteral("dialog_card"));
     auto* left = new QVBoxLayout(left_panel);
     left_panel->setMinimumWidth(240);
@@ -564,6 +568,9 @@ AnalysisSetupDialog::AnalysisSetupDialog(
     auto* find = new QShortcut(QKeySequence(QKeySequence::Find), this);
     find->setContext(Qt::WidgetWithChildrenShortcut);
     connect(find, &QShortcut::activated, search, [search] {
+        if (!search->isVisible()) {
+            return;
+        }
         search->setFocus();
         search->selectAll();
     });
@@ -671,6 +678,7 @@ AnalysisSetupDialog::AnalysisSetupDialog(
     content->addWidget(left_panel);
     content->addWidget(right_panel);
     content->setSizes({270, 510});
+    left_panel->hide();
     root->addWidget(content, 1);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -726,8 +734,33 @@ AnalysisSetupDialog::AnalysisSetupDialog(
     });
 }
 
+void AnalysisSetupDialog::enable_column_panel()
+{
+    if (!column_panel_->isHidden()) {
+        return;
+    }
+    column_panel_->show();
+    setMinimumWidth(640);
+    resize(820, height());
+}
+
+void AnalysisSetupDialog::showEvent(QShowEvent* event)
+{
+    if (const auto* display = screen()) {
+        const auto available = display->availableGeometry().size() - QSize(24, 64);
+        resize(size().boundedTo(available));
+    }
+    QDialog::showEvent(event);
+}
+
 bool AnalysisSetupDialog::eventFilter(QObject* watched, QEvent* event)
 {
+    if (event->type() == QEvent::Wheel && watched != column_search_ && watched != available_) {
+        if (const auto* field = qobject_cast<QWidget*>(watched); field && !field->hasFocus()) {
+            event->ignore();
+            return true;
+        }
+    }
     if (event->type() != QEvent::KeyPress || (watched != column_search_ && watched != available_)) {
         return QDialog::eventFilter(watched, event);
     }
@@ -819,6 +852,7 @@ void AnalysisSetupDialog::add_role(
 
 void AnalysisSetupDialog::add_role(const analysis_commands::RoleSpec& spec)
 {
+    enable_column_panel();
     auto* list = new RoleListWidget(this);
     list->setMinimumHeight(spec.multi ? 96 : 48);
     list->setMaximumHeight(spec.multi ? 180 : 56);
@@ -990,6 +1024,10 @@ QWidget* AnalysisSetupDialog::add_input(const analysis_commands::InputSpec& spec
                            : spec.help);
     editor->setAccessibleName(display_label);
     editor->setMinimumHeight(34);
+    if (qobject_cast<QAbstractSpinBox*>(editor) || qobject_cast<QComboBox*>(editor)) {
+        editor->setFocusPolicy(Qt::StrongFocus);
+        editor->installEventFilter(this);
+    }
     if (spec.advanced) {
         advanced_toggle_->show();
     }
@@ -1075,6 +1113,7 @@ void AnalysisSetupDialog::set_description(const QString& text)
 void AnalysisSetupDialog::set_column_insert_target(
     const QString& input_id, std::function<QString(int)> text_for_column)
 {
+    enable_column_panel();
     insert_target_id_ = input_id;
     insert_text_for_column_ = std::move(text_for_column);
     select_button_->setText(datalab::ui::ui_tr("插入 >"));
@@ -1468,8 +1507,12 @@ void AnalysisSetupDialog::open_help()
 void AnalysisSetupDialog::reset_defaults()
 {
     clear_errors();
+    column_search_->clear();
+    // Leave the line edits owned by spin boxes and custom editors alone.
     for (QLineEdit* edit : findChildren<QLineEdit*>()) {
-        edit->setText(edit->property("defaultText").toString());
+        if (edit->property("defaultText").isValid()) {
+            edit->setText(edit->property("defaultText").toString());
+        }
     }
     for (QSpinBox* spin : findChildren<QSpinBox*>()) {
         spin->setValue(spin->property("defaultValue").toInt());

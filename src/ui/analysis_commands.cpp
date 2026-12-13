@@ -2,6 +2,7 @@
 
 #include "application/analysis_service.h"
 #include "application/graph_service.h"
+#include "domain/statistics/arima.h"
 #include "domain/statistics/control_charts.h"
 #include "ui/input_option_catalog.h"
 
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <cmath>
 #include <functional>
 #include <optional>
 #include <sstream>
@@ -348,12 +350,10 @@ const ApplyFn doe_apply = [](AnalysisConfiguration& c,
                              const datalab::application::AnalysisIntent& d) -> AnalysisApplyResult {
     auto split = [](const std::string& text) {
         std::vector<std::string> values;
-        std::stringstream stream(text);
-        std::string value;
-        while (std::getline(stream, value, ',')) {
-            const std::string normalized = normalize(value);
-            if (!normalized.empty()) {
-                values.push_back(normalized);
+        const QString input = QString::fromStdString(text).trimmed();
+        if (!input.isEmpty()) {
+            for (const auto& item : input.split(QLatin1Char(','), Qt::KeepEmptyParts)) {
+                values.push_back(item.trimmed().toStdString());
             }
         }
         return values;
@@ -363,8 +363,16 @@ const ApplyFn doe_apply = [](AnalysisConfiguration& c,
     c.doe.factor_names = split(d.line_text("factors"));
     c.doe.low_levels = split(d.line_text("low"));
     c.doe.high_levels = split(d.line_text("high"));
-    c.doe.center_point_count = static_cast<std::size_t>(
-        d.line_int("centers").value_or(0));
+    for (const auto* levels : {&c.doe.factor_names, &c.doe.low_levels, &c.doe.high_levels}) {
+        if (std::find(levels->begin(), levels->end(), std::string{}) != levels->end()) {
+            return apply_error(QStringLiteral("因子设置无效"),
+                               QStringLiteral("因子名和高低水平之间不能留空项，请检查逗号。"));
+        }
+    }
+    c.doe.center_point_count = 0;
+    if (!read_optional_count(d, "centers", c.doe.center_point_count)) {
+        return invalid_count_error(QStringLiteral("中心点数"), QStringLiteral("centers"));
+    }
     c.doe.block_count = static_cast<std::size_t>(
         std::max(1, d.line_int("blocks").value_or(1)));
     c.doe.fraction_p = static_cast<std::size_t>(
@@ -373,37 +381,88 @@ const ApplyFn doe_apply = [](AnalysisConfiguration& c,
     c.doe.randomize = true;
     c.doe.random_seed = static_cast<std::uint64_t>(
         std::max(0, d.line_int("seed").value_or(0)));
-    c.doe.contour_x_factor = normalize(d.line_text("x_factor"));
-    c.doe.contour_y_factor = normalize(d.line_text("y_factor"));
+    c.doe.contour_x_factor = QString::fromStdString(d.line_text("x_factor")).trimmed().toStdString();
+    c.doe.contour_y_factor = QString::fromStdString(d.line_text("y_factor")).trimmed().toStdString();
     c.doe.contour_hold_actual.clear();
     const QString hold_text = QString::fromStdString(d.line_text("hold")).trimmed();
     if (!hold_text.isEmpty()) {
         const QStringList parts = hold_text.split(QChar(';'), Qt::SkipEmptyParts);
         for (const QString& part : parts) {
             const int eq = part.indexOf(QChar('='));
-            if (eq <= 0) {
-                continue;
+            if (eq <= 0 || part.left(eq).trimmed().isEmpty() || part.mid(eq + 1).trimmed().isEmpty()) {
+                return apply_error(QStringLiteral("固定因子无效"),
+                                   QStringLiteral("请按 因子名=值 填写，用分号分隔。"),
+                                   QStringLiteral("hold"));
             }
-            const std::string name = normalize(part.left(eq).toStdString());
+            const std::string name = part.left(eq).trimmed().toStdString();
             const std::string value = part.mid(eq + 1).trimmed().toStdString();
             if (!name.empty()) {
                 c.doe.contour_hold_actual[name] = value;
             }
         }
     }
-    const int response_column = d.first_role_index("response");
-    if (response_column >= 0) {
-        c.doe.response_column = static_cast<std::size_t>(response_column);
-        const std::vector<int> factor_columns =
-            d.role_indices("factor_columns");
-        for (const int column : factor_columns) {
+    c.doe.response_column.reset();
+    c.doe.factor_columns.clear();
+    const auto responses = d.role_indices("response");
+    const auto factors = d.role_indices("factor_columns");
+    if (responses.empty() && !factors.empty()) {
+        return apply_error(QStringLiteral("参数不足"), QStringLiteral("请选择响应列。"),
+                           QStringLiteral("response"));
+    }
+    if (!responses.empty()) {
+        if (factors.empty()) {
+            return apply_error(QStringLiteral("因子列不足"),
+                               QStringLiteral("响应分析至少需要选择一个已导入因子列。"),
+                               QStringLiteral("factor_columns"));
+        }
+        c.doe.response_column = static_cast<std::size_t>(responses.front());
+        for (const int column : factors) {
+            if (std::find(responses.begin(), responses.end(), column) != responses.end()) {
+                return apply_error(QStringLiteral("因子列无效"),
+                                   QStringLiteral("响应列不能同时用作因子列。"),
+                                   QStringLiteral("factor_columns"));
+            }
             c.doe.factor_columns.push_back(static_cast<std::size_t>(column));
         }
-        if (c.doe.factor_columns.empty()) {
-            return apply_error(QStringLiteral("因子列不足"),
-                               QStringLiteral("响应分析至少需要选择一个已导入因子列。"));
+    }
+    return {};
+};
+
+const ApplyFn doe_response_apply = [](
+    AnalysisConfiguration& c, const datalab::application::AnalysisIntent& d) -> AnalysisApplyResult {
+    if (d.first_role_index("response") < 0) {
+        return apply_error(QStringLiteral("参数不足"), QStringLiteral("请选择响应列。"),
+                           QStringLiteral("response"));
+    }
+    const auto result = doe_apply(c, d);
+    if (!result.valid) {
+        return result;
+    }
+    if (c.doe.low_levels.empty() && c.doe.high_levels.empty()) {
+        c.doe.low_levels.assign(c.doe.factor_columns.size(), "-1");
+        c.doe.high_levels.assign(c.doe.factor_columns.size(), "+1");
+    }
+    if (c.doe.low_levels.size() != c.doe.factor_columns.size()
+        || c.doe.high_levels.size() != c.doe.factor_columns.size()) {
+        return apply_error(QStringLiteral("水平数量不一致"),
+                           QStringLiteral("请按已导入因子列的顺序，为每列各填写一个低水平和高水平。"),
+                           c.doe.low_levels.size() != c.doe.factor_columns.size()
+                               ? QStringLiteral("low") : QStringLiteral("high"));
+    }
+    for (std::size_t i = 0; i < c.doe.factor_columns.size(); ++i) {
+        const auto& low = c.doe.low_levels[i];
+        const auto& high = c.doe.high_levels[i];
+        bool numeric_low = false;
+        bool numeric_high = false;
+        const auto lo = QString::fromStdString(low).toDouble(&numeric_low);
+        const auto hi = QString::fromStdString(high).toDouble(&numeric_high);
+        if (low == high || (numeric_low && numeric_high && lo == hi)) {
+            return apply_error(QStringLiteral("水平设置无效"),
+                               QStringLiteral("第 %1 个因子的低水平和高水平相同。").arg(i + 1),
+                               QStringLiteral("high"));
         }
     }
+    c.analysis_name = "DOE 响应分析";
     return {};
 };
 
@@ -618,14 +677,15 @@ InputSpec::InputSpec(QString input_id, QString input_label, QString input_placeh
                || normalized == QStringLiteral("bins")
                || normalized == QStringLiteral("groups")
                || normalized == QStringLiteral("blocks")
-               || normalized == QStringLiteral("centers")
                || normalized == QStringLiteral("iterations")
                || normalized == QStringLiteral("subgroup_size")
                || normalized == QStringLiteral("mr_length")
                || normalized == QStringLiteral("units")) {
         kind = InputKind::integer;
         minimum = 1.0;
-    } else if (normalized == QStringLiteral("seed")) {
+    } else if (normalized == QStringLiteral("seed")
+               || normalized == QStringLiteral("centers")
+               || normalized == QStringLiteral("centers_n")) {
         kind = InputKind::integer;
         minimum = 0.0;
     } else if (normalized == QStringLiteral("ordinal")) {
@@ -668,6 +728,90 @@ InputSpec::InputSpec(QString input_id, QString input_label, QString input_placeh
             help = QStringLiteral("子组大小：每个连续子组包含的观测数量，必须为正整数。");
         }
     }
+}
+
+// These fields contain lists, even when their IDs also name scalar counts.
+static InputSpec list_input(QString id, QString label, QString placeholder)
+{
+    InputSpec spec;
+    spec.id = std::move(id);
+    spec.label = std::move(label);
+    spec.placeholder = std::move(placeholder);
+    return spec;
+}
+
+static AnalysisApplyResult read_surface_factors(
+    const datalab::application::AnalysisIntent& intent,
+    datalab::domain::ResponseSurfaceDesignConfiguration& cfg)
+{
+    const auto list = [&](const char* key) {
+        const auto text = QString::fromStdString(intent.line_text(key)).trimmed();
+        return text.isEmpty() ? QStringList{} : text.split(QLatin1Char(','), Qt::KeepEmptyParts);
+    };
+    const auto ids = list("factor_ids");
+    const auto names = list("factor_names");
+    const auto units = list("units");
+    const auto lows = list("low");
+    const auto highs = list("high");
+    const auto centers = list("centers");
+    const auto count = ids.size();
+    const int minimum = cfg.design_kind == "bbd" ? 3 : 2;
+    if (count < minimum) {
+        return apply_error(QStringLiteral("因素不足"),
+                           QStringLiteral("请提供至少 %1 个因素 ID。").arg(minimum),
+                           QStringLiteral("factor_ids"));
+    }
+    if (lows.size() != count || highs.size() != count || names.size() > count
+        || units.size() > count || centers.size() > count) {
+        return apply_error(QStringLiteral("因素设置无效"),
+                           QStringLiteral("请按因素 ID 顺序填写各列，每个因素须有一对低、高水平。"));
+    }
+    for (qsizetype i = 0; i < count; ++i) {
+        const auto id = ids[i].trimmed();
+        if (id.isEmpty() || std::find(cfg.factor_ids.begin(), cfg.factor_ids.end(),
+                                     id.toStdString()) != cfg.factor_ids.end()) {
+            return apply_error(QStringLiteral("因素设置无效"),
+                               QStringLiteral("因素 ID 不能为空或重复。"), QStringLiteral("factor_ids"));
+        }
+        bool low_ok = false;
+        bool high_ok = false;
+        const double low = lows[i].trimmed().toDouble(&low_ok);
+        const double high = highs[i].trimmed().toDouble(&high_ok);
+        if (!low_ok || !high_ok || !std::isfinite(low) || !std::isfinite(high) || low >= high) {
+            return apply_error(QStringLiteral("水平无效"),
+                               QStringLiteral("因素 %1 需要两个数值，且低水平应小于高水平。").arg(id),
+                               !low_ok ? QStringLiteral("low") : QStringLiteral("high"));
+        }
+        const auto name = names.value(i).trimmed();
+        cfg.factor_ids.push_back(id.toStdString());
+        cfg.factor_names.push_back((name.isEmpty() ? id : name).toStdString());
+        cfg.factor_units.push_back(units.value(i).trimmed().toStdString());
+        cfg.low_levels.push_back(low);
+        cfg.high_levels.push_back(high);
+        if (!centers.isEmpty()) {
+            const auto text = centers.value(i).trimmed();
+            bool ok = true;
+            const double center = text.isEmpty() ? 0.5 * low + 0.5 * high : text.toDouble(&ok);
+            if (!ok || !std::isfinite(center) || center <= low || center >= high) {
+                return apply_error(QStringLiteral("中心无效"),
+                                   QStringLiteral("因素 %1 的中心须介于低、高水平之间。").arg(id),
+                                   QStringLiteral("centers"));
+            }
+            cfg.centers.push_back(center);
+        }
+    }
+    if (!read_optional_count(intent, "centers_n", cfg.center_point_count)) {
+        return invalid_count_error(QStringLiteral("中心点数"), QStringLiteral("centers_n"));
+    }
+    return {};
+}
+
+static InputSpec arima_periods_input()
+{
+    InputSpec spec{QStringLiteral("periods"), QStringLiteral("预测期数"), QStringLiteral("3")};
+    spec.maximum = datalab::domain::statistics::kMaxArimaReportPeriods;
+    spec.help = QStringLiteral("单次预测 1 到 %1 期。").arg(*spec.maximum);
+    return spec;
 }
 
 static InputSpec local_choice_input(
@@ -2115,11 +2259,17 @@ const std::vector<AnalysisCommand>& all()
             QStringLiteral("统计"),
             QStringLiteral("arima"),
             false, true,
-            {{QStringLiteral("time"), QStringLiteral("时间列（可选）"), false, false},
-             {QStringLiteral("value"), QStringLiteral("时间序列值"), false, false}},
-            {catalog_input(QStringLiteral("criterion"), QStringLiteral("选模准则"),
-                            QStringLiteral("arima_selection_criterion")),
-             {QStringLiteral("periods"), QStringLiteral("预测期数"), QStringLiteral("3")}},
+            {{QStringLiteral("value"), QStringLiteral("时间序列值"), false, false},
+             {QStringLiteral("time"), QStringLiteral("时间列"), false, true,
+              {datalab::domain::ColumnType::numeric}}},
+            {local_choice_input(QStringLiteral("arima_differencing"), QStringLiteral("差分阶数 d"),
+                                QStringLiteral("1"),
+                                {{QStringLiteral("0"), QStringLiteral("0 · 原序列")},
+                                 {QStringLiteral("1"), QStringLiteral("1 · 一阶差分")},
+                                 {QStringLiteral("2"), QStringLiteral("2 · 二阶差分")}}),
+             catalog_input(QStringLiteral("criterion"), QStringLiteral("选模准则"),
+                           QStringLiteral("arima_selection_criterion")),
+             arima_periods_input()},
             [](AnalysisConfiguration& c, const datalab::application::AnalysisIntent& d) -> AnalysisApplyResult {
                 const int value = d.first_role_index("value");
                 if (value < 0) {
@@ -2129,9 +2279,23 @@ const std::vector<AnalysisCommand>& all()
                 c.analysis_name = "ARIMA 基础预测";
                 c.chart_type = "arima";
                 const int time = d.first_role_index("time");
+                if (time == value) {
+                    return apply_error(QStringLiteral("时间列无效"),
+                                       QStringLiteral("时间列与数值列须分别选择。"),
+                                       QStringLiteral("time"));
+                }
+                c.time_series.arima_time_column.reset();
                 if (time >= 0) {
                     c.time_series.arima_time_column = static_cast<std::size_t>(time);
                 }
+                const int difference = d.line_text("arima_differencing").empty()
+                    ? 1 : d.line_int("arima_differencing").value_or(-1);
+                if (difference < 0 || difference > 2) {
+                    return apply_error(QStringLiteral("差分阶数无效"),
+                                       QStringLiteral("请选择 0、1 或 2。"),
+                                       QStringLiteral("arima_differencing"));
+                }
+                c.time_series.arima_differencing = difference;
                 c.time_series.arima_value_column = static_cast<std::size_t>(value);
                 if (auto err = assign_catalog_enum(
                         c.time_series.arima_selection_criterion,
@@ -2141,7 +2305,12 @@ const std::vector<AnalysisCommand>& all()
                         QStringLiteral("选模准则"))) {
                     return *err;
                 }
-                c.time_series.forecast_periods = d.line_int("periods").value_or(3);
+                const int periods = d.line_text("periods").empty() ? 3 : d.line_int("periods").value_or(0);
+                if (periods < 1 || periods > datalab::domain::statistics::kMaxArimaReportPeriods) {
+                    return apply_error(QStringLiteral("预测期数无效"),
+                                       arima_periods_input().help, QStringLiteral("periods"));
+                }
+                c.time_series.forecast_periods = periods;
                 return {};
             },
             AnalysisService::arima,
@@ -2313,8 +2482,9 @@ const std::vector<AnalysisCommand>& all()
             QStringLiteral("统计"),
             QStringLiteral("time_series_decomposition"),
             false, true,
-            {{QStringLiteral("time"), QStringLiteral("时间列（可选）"), false, false},
-             {QStringLiteral("value"), QStringLiteral("时间序列值"), false, false}},
+            {{QStringLiteral("value"), QStringLiteral("时间序列值"), false, false},
+             {QStringLiteral("time"), QStringLiteral("时间列"), false, true,
+              {datalab::domain::ColumnType::numeric}}},
             {{QStringLiteral("period"), QStringLiteral("季节周期"), QStringLiteral("例如 4 或 12")},
              catalog_input(QStringLiteral("model"), QStringLiteral("模型"),
                             QStringLiteral("decomposition_model")),
@@ -2328,6 +2498,12 @@ const std::vector<AnalysisCommand>& all()
                 c.analysis_name = "时间序列分解";
                 c.chart_type = "time_series_decomposition";
                 const int time = d.first_role_index("time");
+                if (time == value) {
+                    return apply_error(QStringLiteral("时间列无效"),
+                                       QStringLiteral("时间列与数值列须分别选择。"),
+                                       QStringLiteral("time"));
+                }
+                c.time_series.decomposition_time_column.reset();
                 if (time >= 0) {
                     c.time_series.decomposition_time_column = static_cast<std::size_t>(time);
                 }
@@ -2353,8 +2529,9 @@ const std::vector<AnalysisCommand>& all()
             QStringLiteral("统计"),
             QStringLiteral("trend_analysis"),
             false, true,
-            {{QStringLiteral("time"), QStringLiteral("时间列（可选）"), false, false},
-             {QStringLiteral("value"), QStringLiteral("数值列"), false, false}},
+            {{QStringLiteral("value"), QStringLiteral("数值列"), false, false},
+             {QStringLiteral("time"), QStringLiteral("时间列"), false, true,
+              {datalab::domain::ColumnType::numeric}}},
             {catalog_input(QStringLiteral("mann_kendall"), QStringLiteral("Mann-Kendall"),
                            QStringLiteral("zero_one_flag"))},
             [](AnalysisConfiguration& c, const datalab::application::AnalysisIntent& d) -> AnalysisApplyResult {
@@ -2366,6 +2543,12 @@ const std::vector<AnalysisCommand>& all()
                 c.analysis_name = "趋势分析";
                 c.chart_type = "trend_analysis";
                 const int time = d.first_role_index("time");
+                if (time == value) {
+                    return apply_error(QStringLiteral("时间列无效"),
+                                       QStringLiteral("时间列与数值列须分别选择。"),
+                                       QStringLiteral("time"));
+                }
+                c.trend_analysis.time_column.reset();
                 if (time >= 0) {
                     c.trend_analysis.time_column = static_cast<std::size_t>(time);
                 }
@@ -4444,10 +4627,10 @@ const std::vector<AnalysisCommand>& all()
             {},
             {{QStringLiteral("factor_ids"), QStringLiteral("因素 ID（逗号）"), QStringLiteral("A,B")},
              {QStringLiteral("factor_names"), QStringLiteral("因素名（逗号，可空）"), QStringLiteral("Temperature,Pressure")},
-             {QStringLiteral("units"), QStringLiteral("单位（逗号，可空）"), QStringLiteral("C,kPa")},
+             list_input(QStringLiteral("units"), QStringLiteral("单位（逗号，可空）"), QStringLiteral("C,kPa")),
              {QStringLiteral("low"), QStringLiteral("低水平（逗号数值）"), QStringLiteral("60,100")},
              {QStringLiteral("high"), QStringLiteral("高水平（逗号数值）"), QStringLiteral("80,140")},
-             {QStringLiteral("centers"), QStringLiteral("中心（逗号，可空=中点）"), QStringLiteral("")},
+             list_input(QStringLiteral("centers"), QStringLiteral("中心（逗号，可空=中点）"), QStringLiteral("")),
              catalog_input(QStringLiteral("variant"), QStringLiteral("变体"),
                            QStringLiteral("ccd_variant")),
              {QStringLiteral("centers_n"), QStringLiteral("中心点数"), QStringLiteral("1")},
@@ -4468,65 +4651,9 @@ const std::vector<AnalysisCommand>& all()
                         QStringLiteral("变体"))) {
                     return *err;
                 }
-                const QStringList ids =
-                    QString::fromStdString(normalize(d.line_text("factor_ids")))
-                        .split(QLatin1Char(','), Qt::SkipEmptyParts);
-                const QStringList names =
-                    QString::fromStdString(normalize(d.line_text("factor_names")))
-                        .split(QLatin1Char(','), Qt::KeepEmptyParts);
-                const QStringList units =
-                    QString::fromStdString(normalize(d.line_text("units")))
-                        .split(QLatin1Char(','), Qt::KeepEmptyParts);
-                const QStringList lows =
-                    QString::fromStdString(normalize(d.line_text("low")))
-                        .split(QLatin1Char(','), Qt::SkipEmptyParts);
-                const QStringList highs =
-                    QString::fromStdString(normalize(d.line_text("high")))
-                        .split(QLatin1Char(','), Qt::SkipEmptyParts);
-                const QString centers_text =
-                    QString::fromStdString(normalize(d.line_text("centers"))).trimmed();
-                const QStringList centers = centers_text.isEmpty()
-                    ? QStringList{}
-                    : centers_text.split(QLatin1Char(','), Qt::KeepEmptyParts);
-                if (ids.isEmpty()) {
-                    return apply_error(QStringLiteral("因素不足"),
-                                       QStringLiteral("请提供至少两个因素 ID。"));
+                if (const auto result = read_surface_factors(d, cfg); !result.valid) {
+                    return result;
                 }
-                for (int i = 0; i < ids.size(); ++i) {
-                    cfg.factor_ids.push_back(ids[i].trimmed().toStdString());
-                    cfg.factor_names.push_back(
-                        i < names.size() && !names[i].trimmed().isEmpty()
-                            ? names[i].trimmed().toStdString()
-                            : ids[i].trimmed().toStdString());
-                    cfg.factor_units.push_back(
-                        i < units.size() ? units[i].trimmed().toStdString() : std::string{});
-                    bool ok_low = false;
-                    bool ok_high = false;
-                    const double low = i < lows.size() ? lows[i].trimmed().toDouble(&ok_low) : -1.0;
-                    const double high =
-                        i < highs.size() ? highs[i].trimmed().toDouble(&ok_high) : 1.0;
-                    if (!ok_low || !ok_high) {
-                        return apply_error(QStringLiteral("水平无效"),
-                                           QStringLiteral("低/高水平必须为数值。"));
-                    }
-                    cfg.low_levels.push_back(low);
-                    cfg.high_levels.push_back(high);
-                    if (!centers_text.isEmpty()) {
-                        if (i < centers.size() && !centers[i].trimmed().isEmpty()) {
-                            bool ok_c = false;
-                            const double center = centers[i].trimmed().toDouble(&ok_c);
-                            if (!ok_c) {
-                                return apply_error(QStringLiteral("中心无效"),
-                                                   QStringLiteral("中心值必须为数值。"));
-                            }
-                            cfg.centers.push_back(center);
-                        } else {
-                            cfg.centers.push_back(0.5 * (low + high));
-                        }
-                    }
-                }
-                cfg.center_point_count = static_cast<std::size_t>(
-                    std::max(0, d.line_int("centers_n").value_or(1)));
                 const std::string allow = normalize(d.line_text("allow_beyond"));
                 cfg.allow_beyond_range =
                     allow == "true" || allow == "1" || allow == "yes";
@@ -4550,10 +4677,10 @@ const std::vector<AnalysisCommand>& all()
             {},
             {{QStringLiteral("factor_ids"), QStringLiteral("因素 ID（逗号，≥3）"), QStringLiteral("X1,X2,X3")},
              {QStringLiteral("factor_names"), QStringLiteral("因素名（逗号，可空）"), QStringLiteral("Factor1,Factor2,Factor3")},
-             {QStringLiteral("units"), QStringLiteral("单位（逗号，可空）"), QStringLiteral("1,1,1")},
+             list_input(QStringLiteral("units"), QStringLiteral("单位（逗号，可空）"), QStringLiteral("1,1,1")),
              {QStringLiteral("low"), QStringLiteral("低水平（逗号数值）"), QStringLiteral("-1,-1,-1")},
              {QStringLiteral("high"), QStringLiteral("高水平（逗号数值）"), QStringLiteral("1,1,1")},
-             {QStringLiteral("centers"), QStringLiteral("中心（逗号，可空=中点）"), QStringLiteral("")},
+             list_input(QStringLiteral("centers"), QStringLiteral("中心（逗号，可空=中点）"), QStringLiteral("")),
              {QStringLiteral("centers_n"), QStringLiteral("中心点数"), QStringLiteral("1")},
              {QStringLiteral("randomize"), QStringLiteral("随机化"), QStringLiteral("true")},
              {QStringLiteral("seed"), QStringLiteral("随机种子"), QStringLiteral("7")}},
@@ -4564,65 +4691,9 @@ const std::vector<AnalysisCommand>& all()
                 cfg = {};
                 cfg.design_kind = "bbd";
                 cfg.ccd_variant.clear();
-                const QStringList ids =
-                    QString::fromStdString(normalize(d.line_text("factor_ids")))
-                        .split(QLatin1Char(','), Qt::SkipEmptyParts);
-                const QStringList names =
-                    QString::fromStdString(normalize(d.line_text("factor_names")))
-                        .split(QLatin1Char(','), Qt::KeepEmptyParts);
-                const QStringList units =
-                    QString::fromStdString(normalize(d.line_text("units")))
-                        .split(QLatin1Char(','), Qt::KeepEmptyParts);
-                const QStringList lows =
-                    QString::fromStdString(normalize(d.line_text("low")))
-                        .split(QLatin1Char(','), Qt::SkipEmptyParts);
-                const QStringList highs =
-                    QString::fromStdString(normalize(d.line_text("high")))
-                        .split(QLatin1Char(','), Qt::SkipEmptyParts);
-                const QString centers_text =
-                    QString::fromStdString(normalize(d.line_text("centers"))).trimmed();
-                const QStringList centers = centers_text.isEmpty()
-                    ? QStringList{}
-                    : centers_text.split(QLatin1Char(','), Qt::KeepEmptyParts);
-                if (ids.size() < 3) {
-                    return apply_error(QStringLiteral("因素不足"),
-                                       QStringLiteral("BBD 需要至少 3 个连续因素。"));
+                if (const auto result = read_surface_factors(d, cfg); !result.valid) {
+                    return result;
                 }
-                for (int i = 0; i < ids.size(); ++i) {
-                    cfg.factor_ids.push_back(ids[i].trimmed().toStdString());
-                    cfg.factor_names.push_back(
-                        i < names.size() && !names[i].trimmed().isEmpty()
-                            ? names[i].trimmed().toStdString()
-                            : ids[i].trimmed().toStdString());
-                    cfg.factor_units.push_back(
-                        i < units.size() ? units[i].trimmed().toStdString() : std::string{});
-                    bool ok_low = false;
-                    bool ok_high = false;
-                    const double low = i < lows.size() ? lows[i].trimmed().toDouble(&ok_low) : -1.0;
-                    const double high =
-                        i < highs.size() ? highs[i].trimmed().toDouble(&ok_high) : 1.0;
-                    if (!ok_low || !ok_high) {
-                        return apply_error(QStringLiteral("水平无效"),
-                                           QStringLiteral("低/高水平必须为数值。"));
-                    }
-                    cfg.low_levels.push_back(low);
-                    cfg.high_levels.push_back(high);
-                    if (!centers_text.isEmpty()) {
-                        if (i < centers.size() && !centers[i].trimmed().isEmpty()) {
-                            bool ok_c = false;
-                            const double center = centers[i].trimmed().toDouble(&ok_c);
-                            if (!ok_c) {
-                                return apply_error(QStringLiteral("中心无效"),
-                                                   QStringLiteral("中心值必须为数值。"));
-                            }
-                            cfg.centers.push_back(center);
-                        } else {
-                            cfg.centers.push_back(0.5 * (low + high));
-                        }
-                    }
-                }
-                cfg.center_point_count = static_cast<std::size_t>(
-                    std::max(0, d.line_int("centers_n").value_or(1)));
                 const std::string randomize = normalize(d.line_text("randomize"));
                 cfg.randomize =
                     randomize.empty() || randomize == "true" || randomize == "1"
@@ -8033,9 +8104,9 @@ const std::vector<AnalysisCommand>& all()
             QStringLiteral("统计"),
             QStringLiteral("doe_factorial"),
             false, false,
-            {{QStringLiteral("response"), QStringLiteral("响应列（可选，选择后进行响应分析）"),
+            {{QStringLiteral("response"), QStringLiteral("响应列（选择后进行响应分析）"),
               false, true},
-             {QStringLiteral("factor_columns"), QStringLiteral("已导入因子列（可选，多选）"),
+             {QStringLiteral("factor_columns"), QStringLiteral("已导入因子列（多选）"),
               true, true}},
             {{QStringLiteral("factors"), QStringLiteral("因子名（逗号分隔）"),
               QStringLiteral("A,B,C,D")},
@@ -8064,28 +8135,17 @@ const std::vector<AnalysisCommand>& all()
             QStringLiteral("统计"),
             QStringLiteral("doe_factorial"),
             false, true,
-            {{QStringLiteral("response"), QStringLiteral("响应列（可选，选择后进行响应分析）"),
-              false, true},
-             {QStringLiteral("factor_columns"), QStringLiteral("已导入因子列（可选，多选）"),
-              true, true}},
-            {{QStringLiteral("factors"), QStringLiteral("因子名（逗号分隔）"),
-              QStringLiteral("Temperature,Pressure")},
-             {QStringLiteral("low"), QStringLiteral("低水平（逗号分隔）"), QStringLiteral("-1,-1")},
-             {QStringLiteral("high"), QStringLiteral("高水平（逗号分隔）"), QStringLiteral("1,1")},
-             {QStringLiteral("fraction_p"), QStringLiteral("部分析因 p（设计生成用）"),
-              QStringLiteral("0")},
-             {QStringLiteral("generators"), QStringLiteral("生成器（设计生成用）"),
-              QStringLiteral("")},
-             {QStringLiteral("centers"), QStringLiteral("中心点数"), QStringLiteral("0")},
-             {QStringLiteral("blocks"), QStringLiteral("区组数"), QStringLiteral("1")},
-             {QStringLiteral("seed"), QStringLiteral("随机种子"), QStringLiteral("0")},
+            {{QStringLiteral("response"), QStringLiteral("响应列"), false, false},
+             {QStringLiteral("factor_columns"), QStringLiteral("已导入因子列"), true, false}},
+            {{QStringLiteral("low"), QStringLiteral("低水平（按因子列顺序）"), QStringLiteral("两栏留空用 −1 和 +1，示例 180,20")},
+             {QStringLiteral("high"), QStringLiteral("高水平（按因子列顺序）"), QStringLiteral("两栏留空用 −1 和 +1，示例 220,40")},
              {QStringLiteral("x_factor"), QStringLiteral("等值线 X 因子（可空=第1个）"),
               QStringLiteral("")},
              {QStringLiteral("y_factor"), QStringLiteral("等值线 Y 因子（可空=第2个）"),
               QStringLiteral("")},
              {QStringLiteral("hold"), QStringLiteral("非轴因子实际 hold（名=值;…，可空=编码0）"),
               QStringLiteral("")}},
-            doe_apply,
+            doe_response_apply,
             doe_run,
             QStringLiteral("DOE")},
         {

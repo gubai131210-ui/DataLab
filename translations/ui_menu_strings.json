@@ -2100,6 +2100,56 @@
       "en_us": "Time"
     },
     {
+      "id": "dlg.arima_time_input",
+      "zh_cn": "时间列",
+      "en_us": "Time column"
+    },
+    {
+      "id": "dlg.arima_differencing",
+      "zh_cn": "差分阶数 d",
+      "en_us": "Differencing order d"
+    },
+    {
+      "id": "dlg.arima_d0",
+      "zh_cn": "0 · 原序列",
+      "en_us": "0 · Original series"
+    },
+    {
+      "id": "dlg.arima_d1",
+      "zh_cn": "1 · 一阶差分",
+      "en_us": "1 · First differences"
+    },
+    {
+      "id": "dlg.arima_d2",
+      "zh_cn": "2 · 二阶差分",
+      "en_us": "2 · Second differences"
+    },
+    {
+      "id": "dlg.doe_response_column",
+      "zh_cn": "响应列",
+      "en_us": "Response column"
+    },
+    {
+      "id": "dlg.doe_factor_columns",
+      "zh_cn": "已导入因子列",
+      "en_us": "Imported factor columns"
+    },
+    {
+      "id": "dlg.doe_response_switch",
+      "zh_cn": "响应列（选择后进行响应分析）",
+      "en_us": "Response column (select to analyze)"
+    },
+    {
+      "id": "dlg.doe_response_low",
+      "zh_cn": "低水平（按因子列顺序）",
+      "en_us": "Low levels in factor order"
+    },
+    {
+      "id": "dlg.doe_response_high",
+      "zh_cn": "高水平（按因子列顺序）",
+      "en_us": "High levels in factor order"
+    },
+    {
       "id": "dlg.time_column_optional",
       "zh_cn": "时间列（可选）",
       "en_us": "Time column (optional)"

@@ -3,15 +3,26 @@
 #include "application/analysis_intent.h"
 #include "domain/quality_types.h"
 #include "ui/analysis_commands.h"
+#include "ui/analysis_setup_dialog.h"
+#include "ui/trend_analysis_dialog.h"
 
+#include <QApplication>
 #include <QComboBox>
+#include <QLineEdit>
 #include <QSet>
+#include <QSpinBox>
+#include <QSplitter>
+#include <QWheelEvent>
 #include <QtTest>
 
 class G7InputPresetTrackTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void timeSeriesValueCanBeSelectedWithoutTime();
+    void doeResponseRequiresMatchingFactorsAndLevels();
+    void doeCenterCountAndSurfaceListsUseDifferentEditors();
+    void parameterPanelProtectsDefaultsAndSupportsColumnInsertion();
     void catalogLoadsWithoutDuplicateIds();
     void catalogEveryOptionHasBilingualLabel();
     void catalogRejectUnknownOptionSetId();
@@ -477,6 +488,144 @@ void G7InputPresetTrackTest::trendAnalysisApplyRejectsInvalidMannKendall()
     const analysis_commands::AnalysisApplyResult result =
         command->apply(configuration, intent);
     QVERIFY(!result.valid);
+}
+
+void G7InputPresetTrackTest::timeSeriesValueCanBeSelectedWithoutTime()
+{
+    for (const auto& id : {QStringLiteral("arima"), QStringLiteral("time_series_decomposition"),
+                           QStringLiteral("trend_analysis")}) {
+        const auto* command = analysis_commands::find(id);
+        QVERIFY(command && command->roles.size() == 2);
+        AnalysisSetupDialog dialog(id, {QStringLiteral("C1 Response")});
+        for (const auto& role : command->roles) {
+            dialog.add_role(role);
+        }
+        dialog.preselect_columns({0});
+        QCOMPARE(dialog.first_role_index(QStringLiteral("value")), 0);
+        QCOMPARE(dialog.first_role_index(QStringLiteral("time")), -1);
+        QVERIFY(dialog.try_accept());
+    }
+    TrendAnalysisDialog trend({QStringLiteral("C1 Period"), QStringLiteral("C2 Value")});
+    auto* time = trend.findChild<QComboBox*>(QStringLiteral("time"));
+    auto* value = trend.findChild<QComboBox*>(QStringLiteral("value"));
+    QVERIFY(time && value && time->findData(0) >= 0);
+    QVERIFY(!trend.configuration().time_column);
+    time->setCurrentIndex(time->findData(0));
+    QVERIFY(QMetaObject::invokeMethod(&trend, "on_next"));
+    QCOMPARE(value->currentData().toInt(), 1);
+    QVERIFY(trend.configuration().time_column == std::size_t{0});
+    const auto* arima = analysis_commands::find(QStringLiteral("arima"));
+    datalab::domain::AnalysisConfiguration config;
+    datalab::application::AnalysisIntent intent;
+    intent.roles["value"] = {0};
+    intent.inputs = {{"criterion", "aicc"}, {"arima_differencing", "2"}};
+    QVERIFY(arima->apply(config, intent).valid);
+    QCOMPARE(config.time_series.arima_differencing, 2);
+    intent.inputs["arima_differencing"] = "3";
+    QVERIFY(!arima->apply(config, intent).valid);
+    intent.inputs["arima_differencing"] = "0";
+    intent.inputs["periods"] = "1000000000";
+    QCOMPARE(arima->apply(config, intent).field_id, QStringLiteral("periods"));
+    intent.inputs["periods"] = "1";
+    intent.roles["time"] = {0};
+    QCOMPARE(arima->apply(config, intent).field_id, QStringLiteral("time"));
+}
+
+void G7InputPresetTrackTest::doeResponseRequiresMatchingFactorsAndLevels()
+{
+    const auto* command = analysis_commands::find(QStringLiteral("doe_response"));
+    QVERIFY(command);
+    for (const auto& role : command->roles) {
+        QVERIFY(!role.optional);
+    }
+    for (const auto& input : command->inputs) {
+        QVERIFY(input.id != QStringLiteral("centers") && input.id != QStringLiteral("seed"));
+    }
+    datalab::domain::AnalysisConfiguration config;
+    datalab::application::AnalysisIntent intent;
+    QVERIFY(!command->apply(config, intent).valid);
+    intent.roles = {{"response", {2}}, {"factor_columns", {0, 1}}};
+    QVERIFY(command->apply(config, intent).valid);
+    QVERIFY(config.doe.low_levels == std::vector<std::string>({"-1", "-1"}));
+    QVERIFY(config.doe.high_levels == std::vector<std::string>({"+1", "+1"}));
+    intent.inputs = {{"low", "1,20"}, {"high", "1.0,40"}};
+    QVERIFY(!command->apply(config, intent).valid);
+    intent.inputs = {{"low", " A1,20"}, {"high", "B1, 40"}, {"x_factor", "Temperature"},
+                     {"y_factor", "Pressure"}, {"hold", "Mode=Auto"}};
+    QVERIFY(command->apply(config, intent).valid);
+    QCOMPARE(config.doe.low_levels.front(), std::string("A1"));
+    QCOMPARE(config.doe.contour_x_factor, std::string("Temperature"));
+    QCOMPARE(config.doe.contour_hold_actual.at("Mode"), std::string("Auto"));
+    intent.inputs["low"] = "A1,,20";
+    QVERIFY(!command->apply(config, intent).valid);
+    intent.inputs["low"] = "A1";
+    QVERIFY(!command->apply(config, intent).valid);
+    intent.inputs["low"] = "A1,20";
+    intent.roles["factor_columns"] = {2};
+    QCOMPARE(command->apply(config, intent).field_id, QStringLiteral("factor_columns"));
+}
+
+void G7InputPresetTrackTest::doeCenterCountAndSurfaceListsUseDifferentEditors()
+{
+    for (const auto& id : {QStringLiteral("doe_factorial"), QStringLiteral("doe_ccd"),
+                           QStringLiteral("doe_bbd")}) {
+        const auto* command = analysis_commands::find(id);
+        QVERIFY(command);
+        AnalysisSetupDialog dialog(id, {});
+        for (const auto& input : command->inputs) {
+            dialog.add_input(input);
+        }
+        if (id == QStringLiteral("doe_factorial")) {
+            auto* count = dialog.findChild<QSpinBox*>(QStringLiteral("centers"));
+            QVERIFY(count);
+            QCOMPARE(count->minimum(), 0);
+            QCOMPARE(count->value(), 0);
+            count->setValue(2);
+            dialog.reset_defaults();
+            QCOMPARE(count->value(), 0);
+            QVERIFY(!count->text().isEmpty());
+            datalab::domain::AnalysisConfiguration config;
+            datalab::application::AnalysisIntent intent;
+            intent.inputs["centers"] = "-1";
+            QVERIFY(!command->apply(config, intent).valid);
+        } else {
+            QVERIFY(dialog.findChild<QLineEdit*>(QStringLiteral("units")));
+            QVERIFY(dialog.findChild<QLineEdit*>(QStringLiteral("centers")));
+            QVERIFY(dialog.findChild<QSpinBox*>(QStringLiteral("centers_n")));
+        }
+    }
+    datalab::domain::AnalysisConfiguration config;
+    datalab::application::AnalysisIntent intent;
+    intent.inputs = {{"factor_ids", "A,B"}, {"factor_names", "Temp,Pressure"},
+                     {"units", "C,kPa"}, {"low", "60,100"}, {"high", "80,140"},
+                     {"centers", ",120"}, {"variant", "ccf"}, {"centers_n", "0"}};
+    const auto* ccd = analysis_commands::find(QStringLiteral("doe_ccd"));
+    QVERIFY(ccd->apply(config, intent).valid);
+    QCOMPARE(config.response_surface_design.factor_units[1], std::string("kPa"));
+    QCOMPARE(config.response_surface_design.centers[0], 70.0);
+    intent.inputs["low"] = "60,,100";
+    QVERIFY(!ccd->apply(config, intent).valid);
+}
+
+void G7InputPresetTrackTest::parameterPanelProtectsDefaultsAndSupportsColumnInsertion()
+{
+    AnalysisSetupDialog dialog(QStringLiteral("设置"), {QStringLiteral("C1")});
+    auto* splitter = dialog.findChild<QSplitter*>(QStringLiteral("analysis_setup_splitter"));
+    QVERIFY(splitter && splitter->widget(0)->isHidden());
+    dialog.add_input({QStringLiteral("periods"), QStringLiteral("预测期数"), QStringLiteral("3")});
+    dialog.add_line_edit(QStringLiteral("expression"), QStringLiteral("表达式"));
+    auto* spin = dialog.findChild<QSpinBox*>(QStringLiteral("periods"));
+    QVERIFY(spin && !spin->hasFocus());
+    QWheelEvent wheel(QPointF(1, 1), QPointF(1, 1), QPoint(), QPoint(0, 120),
+                      Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(spin, &wheel);
+    QCOMPARE(spin->value(), 3);
+    dialog.reset_defaults();
+    QCOMPARE(spin->text(), QStringLiteral("3"));
+    dialog.set_column_insert_target(QStringLiteral("expression"), [](int) {
+        return QStringLiteral("C1");
+    });
+    QVERIFY(!splitter->widget(0)->isHidden());
 }
 
 QTEST_MAIN(G7InputPresetTrackTest)

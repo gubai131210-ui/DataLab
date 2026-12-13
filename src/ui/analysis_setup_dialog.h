@@ -68,6 +68,8 @@ public:
 private:
     void add_column_to_role(QListWidget* target, int column);
     void set_input_text(const QString& id, const QString& text);
+    void enable_column_panel();
+    void showEvent(QShowEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
     void update_role_status();
     void select_into_role();
@@ -80,6 +82,7 @@ private:
 
     QStringList column_labels_;
     std::vector<datalab::domain::ColumnType> column_types_;
+    QWidget* column_panel_ = nullptr;
     QLineEdit* column_search_ = nullptr;
     QLabel* role_status_ = nullptr;
     QListWidget* available_ = nullptr;

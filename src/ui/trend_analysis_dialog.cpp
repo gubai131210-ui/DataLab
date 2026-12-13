@@ -26,8 +26,8 @@ TrendAnalysisDialog::TrendAnalysisDialog(const QStringList& column_labels, QWidg
     , column_labels_(column_labels)
 {
     setWindowTitle(QStringLiteral("趋势分析"));
-    setMinimumSize(720, 520);
-    resize(860, 600);
+    setMinimumSize(420, 250);
+    resize(540, 320);
 
     auto* root = new QVBoxLayout(this);
     stack_ = new QStackedWidget(this);
@@ -35,6 +35,7 @@ TrendAnalysisDialog::TrendAnalysisDialog(const QStringList& column_labels, QWidg
     auto* p1_body = new QWidget(stack_);
     auto* p1_form = new QFormLayout(p1_body);
     time_column_combo_ = new QComboBox(p1_body);
+    time_column_combo_->setObjectName(QStringLiteral("time"));
     time_column_combo_->addItem(QStringLiteral("（使用序号 1..N）"), -1);
     populate_column_combo(time_column_combo_, -1);
     p1_form->addRow(QStringLiteral("时间列（可选）"), time_column_combo_);
@@ -43,6 +44,7 @@ TrendAnalysisDialog::TrendAnalysisDialog(const QStringList& column_labels, QWidg
     auto* p2_body = new QWidget(stack_);
     auto* p2_form = new QFormLayout(p2_body);
     value_column_combo_ = new QComboBox(p2_body);
+    value_column_combo_->setObjectName(QStringLiteral("value"));
     populate_column_combo(value_column_combo_, 0);
     p2_form->addRow(QStringLiteral("数值列"), value_column_combo_);
     stack_->addWidget(make_page(QStringLiteral("数值列"), p2_body, stack_));
@@ -52,11 +54,11 @@ TrendAnalysisDialog::TrendAnalysisDialog(const QStringList& column_labels, QWidg
     mann_kendall_check_ = new QCheckBox(QStringLiteral("计算 Mann-Kendall 趋势检验"), p3_body);
     mann_kendall_check_->setChecked(false);
     p3_form->addRow(QStringLiteral("趋势方法"), mann_kendall_check_);
-    p3_form->addRow(
-        QString(),
-        new QLabel(
-            QStringLiteral("默认输出线性 OLS 趋势；可选附加 Mann-Kendall S 与正态近似 P。"),
-            p3_body));
+    auto* explanation = new QLabel(
+        QStringLiteral("默认输出线性 OLS 趋势。勾选后还会给出 Mann-Kendall S 与正态近似 P。"),
+        p3_body);
+    explanation->setWordWrap(true);
+    p3_form->addRow(explanation);
     stack_->addWidget(make_page(QStringLiteral("方法"), p3_body, stack_));
 
     preview_ = new QPlainTextEdit(stack_);
@@ -85,16 +87,10 @@ TrendAnalysisDialog::TrendAnalysisDialog(const QStringList& column_labels, QWidg
 
 void TrendAnalysisDialog::populate_column_combo(QComboBox* combo, int select)
 {
-    const int base_count = combo == time_column_combo_ ? 1 : 0;
-    for (int index = base_count; index < column_labels_.size(); ++index) {
+    for (int index = 0; index < column_labels_.size(); ++index) {
         combo->addItem(column_labels_[index], index);
     }
-    if (select >= 0 && select < column_labels_.size()) {
-        const int combo_index = combo == time_column_combo_ ? select + 1 : select;
-        if (combo_index >= 0 && combo_index < combo->count()) {
-            combo->setCurrentIndex(combo_index);
-        }
-    }
+    combo->setCurrentIndex(combo->findData(select));
 }
 
 datalab::domain::TrendAnalysisConfiguration TrendAnalysisDialog::configuration() const
@@ -104,7 +100,9 @@ datalab::domain::TrendAnalysisConfiguration TrendAnalysisDialog::configuration()
     if (time_index >= 0) {
         config.time_column = static_cast<std::size_t>(time_index);
     }
-    config.value_column = static_cast<std::size_t>(value_column_combo_->currentData().toInt());
+    if (value_column_combo_->currentIndex() >= 0) {
+        config.value_column = static_cast<std::size_t>(value_column_combo_->currentData().toInt());
+    }
     config.include_mann_kendall = mann_kendall_check_->isChecked();
     return config;
 }
@@ -119,8 +117,13 @@ void TrendAnalysisDialog::on_back()
 
 void TrendAnalysisDialog::on_next()
 {
-    if (stack_->currentIndex() == 1 && value_column_combo_->currentIndex() < 0) {
-        QMessageBox::warning(this, QStringLiteral("参数不足"), QStringLiteral("请选择数值列。"));
+    if (stack_->currentIndex() == 0 && value_column_combo_->count() > 1
+        && time_column_combo_->currentData() == value_column_combo_->currentData()) {
+        value_column_combo_->setCurrentIndex(value_column_combo_->currentIndex() == 0 ? 1 : 0);
+    }
+    QString error;
+    if (stack_->currentIndex() == 1 && !validate_options(&error)) {
+        QMessageBox::warning(this, QStringLiteral("参数不足"), error);
         return;
     }
     if (stack_->currentIndex() == 2) {

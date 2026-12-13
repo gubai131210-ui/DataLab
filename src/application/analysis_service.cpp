@@ -7586,32 +7586,64 @@ OutputPage AnalysisService::arima(
     if (values.values.empty()) {
         return error_page("ARIMA", "ARIMA", "时间序列没有有效数值观测。");
     }
-    if (configuration.time_series.arima_time_column.has_value()) {
-        const auto time = extract_numeric_column(
-            table, *configuration.time_series.arima_time_column, configuration.excluded_rows);
-        if (time.values.size() != values.values.size()) {
-            return error_page("ARIMA", "ARIMA", "时间列与数值列的有效行不一致。");
+    const auto& settings = configuration.time_series;
+    const int d = settings.arima_differencing;
+    if (d < 0 || d > 2) {
+        return error_page("ARIMA", "ARIMA", "差分阶数应为 0、1 或 2。");
+    }
+    if (settings.forecast_periods < 1
+        || settings.forecast_periods > domain::statistics::kMaxArimaReportPeriods) {
+        return error_page("ARIMA", "ARIMA", "单次预测期数应在 1 到 "
+                          + std::to_string(domain::statistics::kMaxArimaReportPeriods) + " 之间。");
+    }
+    const auto& criterion = settings.arima_selection_criterion;
+    if (criterion != "aic" && criterion != "aicc" && criterion != "bic") {
+        return error_page("ARIMA", "ARIMA", "请选择 AIC、AICc 或 BIC 作为选模准则。");
+    }
+    const auto forecast_periods = static_cast<std::size_t>(settings.forecast_periods);
+    std::vector<double> times(values.values.size());
+    double step = 1.0;
+    if (settings.arima_time_column) {
+        if (settings.arima_time_column == settings.arima_value_column) {
+            return error_page("ARIMA", "ARIMA", "时间列与数值列须分别选择。");
         }
-        for (std::size_t index = 1; index < time.values.size(); ++index) {
-            if (!(time.values[index] > time.values[index - 1])) {
-                return error_page("ARIMA", "ARIMA",
-                                  "时间列必须严格递增，且不能包含重复时间点。");
+        auto time = extract_numeric_column(
+            table, *settings.arima_time_column, configuration.excluded_rows);
+        if (time.source_rows != values.source_rows) {
+            return error_page("ARIMA", "ARIMA", "时间列与数值列的有效行不一致，请检查缺失值。");
+        }
+        times = std::move(time.values);
+        for (std::size_t index = 1; index < times.size(); ++index) {
+            const double delta = times[index] - times[index - 1];
+            if (!std::isfinite(delta) || delta <= 0.0) {
+                return error_page("ARIMA", "ARIMA", "时间列必须严格递增，请检查原始行 "
+                                  + std::to_string(values.source_rows[index] + 1) + "。");
+            }
+            if (index == 1) {
+                step = delta;
+            }
+            const double scale = std::max(std::abs(times[index]), std::abs(times[index - 1]));
+            const double tolerance = std::min(step * 0.01, step * 1.0e-8
+                + 4.0 * std::numeric_limits<double>::epsilon() * scale);
+            if (std::abs(delta - step) > tolerance) {
+                return error_page("ARIMA", "ARIMA", "时间列须等间隔，请检查原始行 "
+                                  + std::to_string(values.source_rows[index] + 1) + " 附近的时间点。");
             }
         }
+    } else {
+        std::iota(times.begin(), times.end(), 1.0);
     }
-    const std::size_t forecast_periods = configuration.time_series.forecast_periods > 0
-        ? static_cast<std::size_t>(configuration.time_series.forecast_periods) : 1;
+    // Compare only models fitted at the requested differencing order.
     const auto candidates = datalab::domain::statistics::fit_arima_candidates(
-        values.values, forecast_periods, 3, 3,
-        std::clamp(configuration.time_series.arima_differencing, 0, 2));
+        values.values, forecast_periods, 3, 1, d, d, criterion == "aicc");
     if (candidates.empty()) {
         return error_page("ARIMA", "ARIMA", "没有可拟合的候选模型。");
     }
     auto criterion_value = [&](const datalab::domain::statistics::ArimaResult& result) {
-        if (configuration.time_series.arima_selection_criterion == "aic") {
+        if (criterion == "aic") {
             return result.aic;
         }
-        if (configuration.time_series.arima_selection_criterion == "bic") {
+        if (criterion == "bic") {
             return result.bic;
         }
         return result.aicc;
@@ -7621,6 +7653,19 @@ OutputPage AnalysisService::arima(
         [&](const auto& first, const auto& second) {
             return criterion_value(first) < criterion_value(second);
         });
+    if (!std::isfinite(criterion_value(*best))) {
+        return error_page("ARIMA", "ARIMA", "有效样本不足以计算 AICc，请增加观测值或选择 AIC、BIC。");
+    }
+    const std::size_t first_fit = values.values.size() - best->effective_n;
+    std::vector<double> future_times;
+    future_times.reserve(forecast_periods);
+    for (std::size_t i = 0; i < forecast_periods; ++i) {
+        const double time = std::fma(static_cast<double>(i + 1), step, times.back());
+        if (!std::isfinite(time) || time <= (i == 0 ? times.back() : future_times.back())) {
+            return error_page("ARIMA", "ARIMA", "预测时间超出有效精度，请调整时间列的起点或单位。");
+        }
+        future_times.push_back(time);
+    }
     auto model_name = [](const datalab::domain::statistics::ArimaResult& result) {
         return datalab::domain::statistics::arima_order_label(result.order);
     };
@@ -7631,22 +7676,35 @@ OutputPage AnalysisService::arima(
     page.configuration = configuration;
     page.parameter_summary = "响应列 = "
         + column_label(table, *configuration.time_series.arima_value_column)
-        + "    选择准则 = " + configuration.time_series.arima_selection_criterion;
-    for (const auto& candidate : candidates) {
-        page.diagnostics.insert(page.diagnostics.end(),
-                                candidate.diagnostics.cbegin(),
-                                candidate.diagnostics.cend());
-    }
+        + "    d = " + std::to_string(d)
+        + "    选择准则 = " + settings.arima_selection_criterion;
+    page.diagnostics = best->diagnostics;
+    page.diagnostics.push_back({
+        domain::DiagnosticMessage::Severity::info, "arima_css_approximation",
+        "各候选使用相同时间段的条件残差近似计算信息准则。请结合留出数据检查预测误差。"});
     StatisticTable comparison;
     comparison.title = "候选模型比较";
-    comparison.headers = {"模型", "SSE", "AIC", "AICc", "BIC"};
+    comparison.headers = {"模型", "SSE", "AIC", "AICc", "BIC", "拟合 N", "评分 N", "评分 SSE"};
     for (const auto& candidate : candidates) {
         comparison.rows.push_back({
             model_name(candidate), format_number(candidate.sse),
-            format_number(candidate.aic), format_number(candidate.aicc),
-            format_number(candidate.bic)});
+            format_number(candidate.aic), candidate.aicc_available ? format_number(candidate.aicc) : "*",
+            format_number(candidate.bic), std::to_string(candidate.effective_n),
+            std::to_string(candidate.score_n), format_number(candidate.score_sse)});
     }
     page.tables.push_back(comparison);
+    std::string coefficients;
+    for (const double coefficient : best->ar_coefficients) {
+        if (!coefficients.empty()) {
+            coefficients += ", ";
+        }
+        coefficients += format_number(coefficient);
+    }
+    if (!best->ma_coefficients.empty()) {
+        coefficients = format_number(best->ma_coefficients.front());
+    } else if (best->order.p == 0) {
+        coefficients = best->order.d == 1 ? format_number(best->drift) : "*";
+    }
     StatisticTable forecast;
     forecast.title = "模型摘要与预测";
     forecast.headers = {"最优模型", "截距", "系数/漂移", "预测期", "Forecast", "Lower", "Upper"};
@@ -7654,7 +7712,7 @@ OutputPage AnalysisService::arima(
         forecast.rows.push_back({
             index == 0 ? model_name(*best) : "",
             index == 0 ? format_number(best->intercept) : "",
-            index == 0 ? format_number(best->coefficient + best->drift) : "",
+            index == 0 ? coefficients : "",
             std::to_string(index + 1),
             format_number(best->forecasts[index]),
             index < best->lower.size() ? format_number(best->lower[index]) : "*",
@@ -7663,29 +7721,23 @@ OutputPage AnalysisService::arima(
     page.tables.push_back(forecast);
     StatisticTable detail;
     detail.title = "拟合与预测明细";
-    detail.headers = {"序号", "原始行", "Observed", "Fitted", "Residual",
+    detail.headers = {settings.arima_time_column ? "时间" : "序号", "原始行", "Observed", "Fitted", "Residual",
                       "Forecast", "Lower", "Upper"};
     for (std::size_t index = 0; index < values.values.size(); ++index) {
-        const double fitted = index < best->fitted.size()
-            ? best->fitted[index] : std::numeric_limits<double>::quiet_NaN();
-        const double residual = index < best->residuals.size()
-            ? best->residuals[index]
-            : (std::isfinite(fitted) ? values.values[index] - fitted
-               : std::numeric_limits<double>::quiet_NaN());
         detail.rows.push_back({
-            std::to_string(index + 1),
-            index < values.source_rows.size()
-                ? std::to_string(values.source_rows[index] + 1) : "*",
+            settings.arima_time_column ? format_number(times[index], 15) : std::to_string(index + 1),
+            std::to_string(values.source_rows[index] + 1),
             format_number(values.values[index]),
-            index < best->fitted.size() ? format_number(best->fitted[index]) : "*",
-            std::isfinite(residual) ? format_number(residual) : "*",
+            index >= first_fit ? format_number(best->fitted[index]) : "*",
+            index >= first_fit ? format_number(best->residuals[index]) : "*",
             "",
             "",
             ""});
     }
     for (std::size_t index = 0; index < best->forecasts.size(); ++index) {
         detail.rows.push_back({
-            std::to_string(values.values.size() + index + 1),
+            settings.arima_time_column ? format_number(future_times[index], 15)
+                                       : std::to_string(values.values.size() + index + 1),
             "",
             "",
             "",
@@ -7699,25 +7751,30 @@ OutputPage AnalysisService::arima(
     double absolute_error = 0.0;
     double naive_error = 0.0;
     std::size_t mape_count = 0;
-    for (std::size_t index = 0; index < values.values.size()
-         && index < best->fitted.size(); ++index) {
-        const double residual = values.values[index] - best->fitted[index];
-        if (std::abs(values.values[index]) > 1.0e-12) {
+    for (std::size_t index = 1; index < values.values.size(); ++index) {
+        naive_error += std::abs(values.values[index] - values.values[index - 1]);
+    }
+    for (std::size_t index = first_fit; index < values.values.size(); ++index) {
+        const double residual = best->residuals[index];
+        if (values.values[index] != 0.0) {
             absolute_percent += std::abs(residual / values.values[index]);
             ++mape_count;
         }
         absolute_error += std::abs(residual);
-        if (index > 0) {
-            naive_error += std::abs(values.values[index] - values.values[index - 1]);
-        }
     }
     domain::ForecastFacts forecast_facts;
     if (mape_count > 0) {
-        forecast_facts.mape = 100.0 * absolute_percent / static_cast<double>(mape_count);
+        const double mape = (absolute_percent / static_cast<double>(mape_count)) * 100.0;
+        if (std::isfinite(mape)) {
+            forecast_facts.mape = mape;
+        }
     }
-    if (values.values.size() > 1 && naive_error > 0.0) {
-        forecast_facts.mase = (absolute_error / static_cast<double>(values.values.size()))
+    if (naive_error > 0.0 && std::isfinite(naive_error)) {
+        const double mase = (absolute_error / static_cast<double>(best->effective_n))
             / (naive_error / static_cast<double>(values.values.size() - 1));
+        if (std::isfinite(mase)) {
+            forecast_facts.mase = mase;
+        }
     }
     page.facts.forecast = forecast_facts;
     page.method_metadata.estimation_method = "arima_candidate_css";
@@ -7732,46 +7789,29 @@ OutputPage AnalysisService::arima(
     PlotSpec plot;
     plot.kind = PlotKind::scatter;
     plot.title = "ARIMA 拟合与预测";
-    plot.x_axis_title = "Period";
-    plot.y_axis_title = column_label(table, *configuration.time_series.arima_value_column);
-    plot.x_values.reserve(best->fitted.size() + best->forecasts.size());
-    plot.values.reserve(best->fitted.size() + best->forecasts.size());
-    for (std::size_t index = 0; index < best->fitted.size(); ++index) {
-        plot.x_values.push_back(static_cast<double>(index + 1));
-        plot.values.push_back(best->fitted[index]);
-    }
-    for (std::size_t index = 0; index < best->forecasts.size(); ++index) {
-        plot.x_values.push_back(static_cast<double>(best->fitted.size() + index + 1));
-        plot.values.push_back(best->forecasts[index]);
-    }
+    plot.x_axis_title = settings.arima_time_column
+        ? column_label(table, *settings.arima_time_column) : "Period";
+    plot.y_axis_title = column_label(table, *settings.arima_value_column);
+    plot.x_values = times;
+    plot.values = values.values;
     datalab::domain::PlotSeries actual;
     actual.role = datalab::domain::PlotSeriesRole::actual;
     actual.label = "实际值";
     actual.values = values.values;
-    actual.show_points = true;
-    actual.x_values.resize(values.values.size());
-    for (std::size_t index = 0; index < actual.x_values.size(); ++index) {
-        actual.x_values[index] = static_cast<double>(index + 1);
-    }
+    actual.x_values = std::move(times);
     datalab::domain::PlotSeries fitted_series;
     fitted_series.role = datalab::domain::PlotSeriesRole::fitted;
     fitted_series.label = "拟合值";
-    fitted_series.values = best->fitted;
-    fitted_series.x_values.resize(best->fitted.size());
-    for (std::size_t index = 0; index < fitted_series.x_values.size(); ++index) {
-        fitted_series.x_values[index] = static_cast<double>(index + 1);
-    }
+    fitted_series.values.assign(best->fitted.begin() + first_fit, best->fitted.end());
+    fitted_series.x_values.assign(actual.x_values.begin() + first_fit, actual.x_values.end());
     datalab::domain::PlotSeries forecast_series;
     forecast_series.role = datalab::domain::PlotSeriesRole::forecast;
     forecast_series.label = "预测值";
+    forecast_series.show_points = true;
     forecast_series.values = best->forecasts;
     forecast_series.lower = best->lower;
     forecast_series.upper = best->upper;
-    forecast_series.x_values.resize(best->forecasts.size());
-    for (std::size_t index = 0; index < forecast_series.x_values.size(); ++index) {
-        forecast_series.x_values[index] =
-            static_cast<double>(best->fitted.size() + index + 1);
-    }
+    forecast_series.x_values = std::move(future_times);
     datalab::domain::PlotSeries confidence;
     confidence.role = datalab::domain::PlotSeriesRole::confidence_band;
     confidence.label = "预测区间";

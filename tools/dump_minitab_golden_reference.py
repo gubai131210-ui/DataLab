@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import csv
 import math
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED = ROOT / "tests" / "fixtures" / "minitab" / "expected"
 K_NORMAL95 = 1.959963984540054
-K_MIN_VAR = 1.0e-12
+K_MIN_VAR = sys.float_info.min
 
 
 def lstsq(design, response):
@@ -47,7 +48,7 @@ def information_criteria(sse: float, n: int, parameters: int) -> tuple[float, fl
     aic = -2 * log_likelihood + 2 * parameters
     bic = -2 * log_likelihood + parameters * math.log(n)
     denominator = n - parameters - 1
-    aicc = aic + 2 * parameters * (parameters + 1) / denominator if denominator > 0 else aic
+    aicc = aic + 2 * parameters * (parameters + 1) / denominator if denominator > 0 else math.inf
     return aic, aicc, bic
 
 
@@ -75,14 +76,32 @@ def fit_ar_ols(series: list[float], p: int) -> tuple[list[float], float, float]:
     return ar, intercept, sse
 
 
+def psi_weights(ar: list[float], d: int, count: int) -> list[float]:
+    """Weights of past innovations in the level of y for phi(B) (1 - B)^d y_t = a_t.
+
+    The h-step forecast variance is sigma^2 * (psi_0^2 + ... + psi_{h-1}^2).
+    """
+    psi = [0.0] * count
+    if count == 0:
+        return psi
+    psi[0] = 1.0
+    for lead in range(1, count):
+        psi[lead] = sum(
+            ar[lag - 1] * psi[lead - lag] for lag in range(1, min(len(ar), lead) + 1)
+        )
+    for _ in range(d):
+        for lead in range(1, count):
+            psi[lead] += psi[lead - 1]
+    return psi
+
+
 def fit_random_walk_drift(observations: list[float], forecast_periods: int) -> dict:
     n = len(observations) - 1
     drift = (observations[-1] - observations[0]) / n
-    sse = sum(
-        (observations[i] - (observations[i - 1] + drift)) ** 2 for i in range(1, len(observations))
-    )
+    residuals = [v - drift for v in difference_series(observations, 1)]
+    sse = sum(v * v for v in residuals)
     aic, aicc, bic = information_criteria(sse, n, 2)
-    variance = max(sse / n, K_MIN_VAR)
+    variance = sse / n
     forecasts = [observations[-1] + h * drift for h in range(1, forecast_periods + 1)]
     lowers, uppers = [], []
     for h, fc in enumerate(forecasts, 1):
@@ -91,6 +110,7 @@ def fit_random_walk_drift(observations: list[float], forecast_periods: int) -> d
         uppers.append(fc + margin)
     return {
         "order": (0, 1, 0),
+        "residuals": residuals,
         "sse": sse,
         "aic": aic,
         "aicc": aicc,
@@ -109,7 +129,7 @@ def fit_arima_order(observations: list[float], p: int, d: int, q: int, forecast_
     if p == 0 and q == 0 and d == 0:
         return None
     differenced = difference_series(observations, d) if d > 0 else observations[:]
-    effective_n = len(differenced) - max(p, 1)
+    effective_n = len(differenced) - max(p, q)
     if p > 0 and q == 0:
         ar, intercept, sse = fit_ar_ols(differenced, p)
         extended = differenced[:]
@@ -122,28 +142,29 @@ def fit_arima_order(observations: list[float], p: int, d: int, q: int, forecast_
         return None  # skip MA grid in dump
     else:
         return None
-    if d > 0:
-        last_levels = [observations[-d - 1]]
-        for step in range(d - 1, -1, -1):
-            last_levels.append(observations[-step - 1])
-        levels = last_levels[:]
-        forecasts = []
-        for increment in diff_forecasts:
-            levels.append(levels[-1] + increment)
-            forecasts.append(levels[-1])
-    else:
-        forecasts = diff_forecasts
-    params = 1 + p + q if p > 0 or q > 0 else (2 if d > 0 else 1)
-    aic, aicc, bic = information_criteria(sse, max(1, effective_n), params)
-    variance = max(sse / max(1, effective_n), K_MIN_VAR)
+    forecasts = diff_forecasts[:]
+    for level in reversed(range(d)):
+        previous = difference_series(observations, level)[-1]
+        for i, increment in enumerate(forecasts):
+            previous += increment
+            forecasts[i] = previous
+    params = p + q + 2
+    aic, aicc, bic = information_criteria(sse, effective_n, params)
+    variance = sse / effective_n
     lowers, uppers = [], []
-    for h, fc in enumerate(forecasts, 1):
-        multiplier = h if q == 0 else 1.0 + 0.25 * h
+    psi = psi_weights(ar, d, len(forecasts))
+    multiplier = 0.0
+    for index, fc in enumerate(forecasts):
+        multiplier += psi[index] ** 2
         margin = K_NORMAL95 * math.sqrt(variance * multiplier)
         lowers.append(fc - margin)
         uppers.append(fc + margin)
     return {
         "order": (p, d, q),
+        "residuals": [
+            differenced[t] - intercept - sum(ar[j] * differenced[t - j - 1] for j in range(p))
+            for t in range(p, len(differenced))
+        ],
         "sse": sse,
         "aic": aic,
         "aicc": aicc,
@@ -154,18 +175,22 @@ def fit_arima_order(observations: list[float], p: int, d: int, q: int, forecast_
     }
 
 
-def fit_arima_candidates(values: list[float], forecast_periods: int, max_d: int = 1) -> list[dict]:
+def fit_arima_candidates(values: list[float], forecast_periods: int, d: int = 1) -> list[dict]:
+    # Only the AR and drift rows have an independent calculation in this fixture.
     candidates = []
-    for d in range(0, max_d + 1):
-        for p in range(0, 4):
-            for q in range(0, 4):
-                if p == 0 and q == 0 and d == 0:
-                    continue
-                if p > 0 and q > 0:
-                    continue
-                fitted = fit_arima_order(values, p, d, q, forecast_periods)
-                if fitted is not None:
-                    candidates.append(fitted)
+    for p in range(4):
+        fitted = fit_arima_order(values, p, d, 0, forecast_periods)
+        if fitted is not None:
+            candidates.append(fitted)
+    common_n = min(len(candidate["residuals"]) for candidate in candidates)
+    for candidate in candidates:
+        p, _, q = candidate["order"]
+        score_sse = sum(e * e for e in candidate["residuals"][-common_n:])
+        candidate["score_n"] = common_n
+        candidate["score_sse"] = score_sse
+        candidate["aic"], candidate["aicc"], candidate["bic"] = information_criteria(
+            score_sse, common_n, p + q + 2
+        )
     return candidates
 
 
@@ -227,23 +252,24 @@ def write_arima_golden() -> None:
     with (ROOT / "samples/time_series/arima/arima_trend.csv").open() as f:
         for row in csv.DictReader(f):
             values.append(float(row["Value"]))
-    candidates = fit_arima_candidates(values, 4, max_d=1)
+    candidates = fit_arima_candidates(values, 4, d=1)
     best = min(candidates, key=lambda item: item["aicc"])
     p, d, q = best["order"]
     lines = [
-        "# source: mirrors src/domain/statistics/arima.cpp candidate grid (verify against Minitab export)",
+        "# source: conditional AR and drift formula reference, fixed d (pending Minitab export)",
         "# config: time_col=Period",
         "# config: value_col=Value",
         "# config: criterion=aicc",
         "# config: forecast_periods=4",
         "# config: arima_differencing=1",
         "# section: candidates",
-        "Order\tSSE\tAIC\tAICc\tBIC",
+        "Order\tSSE\tAIC\tAICc\tBIC\tScoreN\tScoreSSE",
     ]
     for candidate in sorted(candidates, key=lambda item: item["aicc"]):
         cp, cd, cq = candidate["order"]
         lines.append(
             f"ARIMA({cp},{cd},{cq})\t{candidate['sse']}\t{candidate['aic']}\t{candidate['aicc']}\t{candidate['bic']}"
+            f"\t{candidate['score_n']}\t{candidate['score_sse']}"
         )
     lines += [
         "# section: forecast",

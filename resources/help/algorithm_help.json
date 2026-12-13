@@ -4454,14 +4454,14 @@
         "ARIMA / Best ARIMA"
       ],
       "implemented_status": "formula_reference",
-      "purpose": "对单列时间顺序数据做ARIMA / Best ARIMA。",
-      "method_overview": "差分后 ARMA。Best：p/q≤3、d≤2 的 CSS 网格。季节可混合 SARIMA CSS。非 TSERIES golden。",
-      "input_description": "一个数值序列列，按当前行序视为时间顺序；可设季节周期和预测期数。 默认 complete-case：同一分析用到的各列在同一行都必须有效，才进入计算。错位缺失不会拿上一行的值去填补。",
-      "missing_value_policy": "空单元格、*、NA、N/A、NaN 视为缺失。N 为有效数值个数，N* 为缺失个数。分析跳过缺失单元格，不从工作表删除行。图上保留原始行号 source_row。重导入另一份数据后，旧排除行、旧输出页与旧撤销记录全部失效。",
+      "purpose": "用等间隔历史数据预测后续各期，比较候选模型的拟合误差和预测区间。",
+      "method_overview": "先固定差分阶数 d，再比较 AR(1) 至 AR(3)、MA(1) 及 d 大于 0 时的常数差分模型。各候选在相同的末尾观测区间评分。",
+      "input_description": "选择时间序列值。时间列可留空，此时按有效观测顺序编号。差分阶数可选 0、1、2，默认一阶。单次可预测 1 到 10000 期。",
+      "missing_value_policy": "选择时间列时，两列有效数值必须来自相同原始行，时间应严格递增且等间隔。省略时间列时注意检查跳过缺失值后是否造成断期。",
       "calculation_steps": [
-        "按行序读取有限值，缺失记入诊断。",
-        "估计水平/趋势/季节或 ARIMA 项。",
-        "给出拟合、预测、准确度。"
+        "检查有效行与时间间隔，按指定阶数差分。",
+        "拟合各阶候选并比较共同评分区间上的信息准则。",
+        "逐阶还原预测值和区间，计算有效拟合行上的 MAPE 与 MASE。"
       ],
       "symbol_definitions": [
         {
@@ -4469,8 +4469,8 @@
           "meaning": "时刻 t 的观测"
         },
         {
-          "symbol": "α,β,γ",
-          "meaning": "平滑参数"
+          "symbol": "p,d,q",
+          "meaning": "自回归阶数、差分阶数、移动平均阶数"
         },
         {
           "symbol": "h",
@@ -4484,24 +4484,24 @@
       "decision_rules": [
         "不把行序自动改成日期索引。",
         "MAPE 低不等于模型已验证。",
-        "不要用内部 CSS/指定参数去对 Minitab TSERIES 数值。"
+        "模型评分依赖估计方法，跨软件比较前先核对算法和评分区间。"
       ],
-      "invalid_input_conditions": "序列过短、季节周期不整除、缺失过多或参数越界时诊断。",
-      "output_description": "拟合与预测明细（含原始行）、准确度、季节指数（若有）、预测区间图。",
-      "output_interpretation": "看残差和预测区间宽度，而不是只看一条光滑曲线。",
-      "assumptions_and_boundaries": "Kalman/TSERIES 迭代最小二乘未实现。",
+      "invalid_input_conditions": "有效样本不足、时间错行或不等间隔时，检查提示和原始数据。无法计算 AICc 时，可增加观测或主动选择其他准则。",
+      "output_description": "拟合 N 和 SSE 覆盖各阶可用的单步残差。评分 N 和评分 SSE 只取共同区间。明细中的 * 表示该项不可计算。",
+      "output_interpretation": "先核对原始行和时间，再看拟合残差、预测值和近似 95% 预测区间。用后续实测值检查预测误差。",
+      "assumptions_and_boundaries": "信息准则基于高斯条件残差近似。MA(1) 在限定网格上估计。未拟合混合 ARMA，也未计入参数估计的不确定性。",
       "interpretation_limits": "解释层只陈述统计证据、假设状态和不可计算原因，不写过程合格、量具通过、分布已证明、规格已满足或必须删点。",
       "formula_blocks": [
         {
           "title": "ARIMA(p,d,q)",
-          "plain_text": "w_t=∇^d y_t = Σ φ_i w_{t−i} + e_t + Σ θ_j e_{t−j}。",
+          "plain_text": "w_t=∇^d y_t = c + Σ φ_i w_{t−i} + e_t + Σ θ_j e_{t−j}。",
           "explanation": "",
           "conditions": "",
           "note": ""
         },
         {
           "title": "候选",
-          "plain_text": "网格 CSS 输出若干候选，不宣称全局最优。",
+          "plain_text": "k = p + q + 2，n 为评分 N。仅在 n > k + 1 时计算 AICc = AIC + 2k(k+1)/(n−k−1)。",
           "explanation": "",
           "conditions": "",
           "note": ""
@@ -11543,7 +11543,7 @@
       ],
       "implemented_status": "implemented",
       "purpose": "对已有 2 水平设计表拟合响应。",
-      "method_overview": "与 doe_factorial 共用配置与执行。需要响应列和因子列。",
+      "method_overview": "选择响应列与已导入的因子列。按因子列顺序填写低、高水平，两栏都留空时使用 −1、+1 编码。",
       "input_description": "响应列 + 因子列（已有数据）。 默认 complete-case：同一分析用到的各列在同一行都必须有效，才进入计算。错位缺失不会拿上一行的值去填补。",
       "missing_value_policy": "空单元格、*、NA、N/A、NaN 视为缺失。N 为有效数值个数，N* 为缺失个数。分析跳过缺失单元格，不从工作表删除行。图上保留原始行号 source_row。重导入另一份数据后，旧排除行、旧输出页与旧撤销记录全部失效。",
       "calculation_steps": [
@@ -11561,7 +11561,7 @@
         }
       ],
       "decision_rules": [
-        "没有响应列时不能当分析用。"
+        "响应列不能兼作因子列。分类水平的字母大小写须与工作表一致。"
       ],
       "invalid_input_conditions": "因子列不足或响应非有限时诊断。",
       "output_description": "与 doe_factorial 响应页相同。",

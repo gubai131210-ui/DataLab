@@ -1,6 +1,7 @@
 #include "domain/statistics/arima.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -10,7 +11,7 @@ namespace datalab::domain::statistics {
 namespace {
 
 constexpr double kNormal95 = 1.959963984540054;
-constexpr double kMinimumVariance = 1.0e-12;
+constexpr double kMinimumVariance = std::numeric_limits<double>::min();
 
 void error(ArimaResult& result, const char* code, const char* message)
 {
@@ -48,25 +49,23 @@ std::size_t minimum_sample_size(const ArimaOrder& order)
     return static_cast<std::size_t>(std::max({order.p, order.q, order.d, 1}) + 3);
 }
 
-int parameter_count(const ArimaOrder& order)
+void information_criteria(ArimaResult& result, std::size_t n)
 {
-    int count = 1;
-    if (order.p > 0 || order.q > 0) {
-        count += order.p + order.q;
-    } else if (order.d > 0) {
-        ++count;
+    if (result.effective_n == 0) {
+        result.effective_n = n;
     }
-    return count;
-}
-
-int parameter_count(ArimaModel model)
-{
-    return model == ArimaModel::arima_0_1_0 ? 2 : 3;
-}
-
-void information_criteria(ArimaResult& result, std::size_t n, int parameters)
-{
-    const double variance = std::max(result.sse / static_cast<double>(n),
+    result.score_n = n;
+    result.score_sse = result.sse;
+    if (n < result.effective_n) {
+        result.score_sse = 0.0;
+        for (std::size_t i = result.residuals.size() - n; i < result.residuals.size(); ++i) {
+            const double error = result.residuals[i];
+            result.score_sse = std::fma(error, error, result.score_sse);
+        }
+    }
+    // Every fitted model estimates a constant (or drift) and the innovation variance.
+    const int parameters = result.order.p + result.order.q + 2;
+    const double variance = std::max(result.score_sse / static_cast<double>(n),
                                       kMinimumVariance);
     const double parameter_count_value = static_cast<double>(parameters);
     result.log_likelihood =
@@ -76,30 +75,69 @@ void information_criteria(ArimaResult& result, std::size_t n, int parameters)
     result.bic = -2.0 * result.log_likelihood
                  + parameter_count_value * std::log(static_cast<double>(n));
     const double denominator = static_cast<double>(n) - parameter_count_value - 1.0;
-    if (denominator > 0.0) {
+    const bool was_available = result.aicc_available;
+    result.aicc_available = denominator > 0.0;
+    if (result.aicc_available) {
         result.aicc = result.aic
                       + 2.0 * parameter_count_value
                             * (parameter_count_value + 1.0) / denominator;
     } else {
-        result.aicc = result.aic;
-        warning(result, "aicc_unavailable",
-                "有效样本不足以进行 AICc 小样本修正，已返回未修正的 AIC。");
+        result.aicc = std::numeric_limits<double>::infinity();
+        if (was_available || n == result.effective_n) {
+            warning(result, "aicc_unavailable", "有效样本不足以计算 AICc，该项以 * 显示。");
+        }
     }
-    if (result.sse <= kMinimumVariance) {
+    if (variance == kMinimumVariance
+        && (n == result.effective_n || result.sse / static_cast<double>(result.effective_n) > kMinimumVariance)) {
         warning(result, "near_zero_residual_variance",
                 "残差平方和接近零，信息准则使用数值下限稳定计算。");
     }
 }
 
-void intervals(ArimaResult& result, double variance, int forecast_periods, int q)
+// Weights of past innovations in the level of the series, y_t = sum psi_j a_{t-j},
+// for the fitted model phi(B) (1 - B)^d y_t = theta(B) a_t. The h-step forecast
+// error is a_{t+h} + psi_1 a_{t+h-1} + ... + psi_{h-1} a_{t+1}.
+std::vector<double> psi_weights(
+    const std::vector<double>& ar_coefficients,
+    const std::vector<double>& ma_coefficients,
+    int d,
+    std::size_t count)
 {
-    for (int index = 0; index < forecast_periods; ++index) {
-        const double horizon = static_cast<double>(index + 1);
-        const double multiplier = q > 0 ? 1.0 + 0.25 * horizon : horizon;
-        const double margin =
-            kNormal95 * std::sqrt(std::max(0.0, variance * multiplier));
-        result.lower.push_back(result.forecasts[static_cast<std::size_t>(index)] - margin);
-        result.upper.push_back(result.forecasts[static_cast<std::size_t>(index)] + margin);
+    std::vector<double> psi(count, 0.0);
+    if (count == 0) {
+        return psi;
+    }
+    psi[0] = 1.0;
+    for (std::size_t lead = 1; lead < count; ++lead) {
+        double value = lead <= ma_coefficients.size() ? ma_coefficients[lead - 1] : 0.0;
+        for (std::size_t lag = 1; lag <= ar_coefficients.size() && lag <= lead; ++lag) {
+            value += ar_coefficients[lag - 1] * psi[lead - lag];
+        }
+        psi[lead] = value;
+    }
+    // Each order of differencing integrates the innovations once more.
+    for (int step = 0; step < d; ++step) {
+        for (std::size_t lead = 1; lead < count; ++lead) {
+            psi[lead] += psi[lead - 1];
+        }
+    }
+    return psi;
+}
+
+void intervals(ArimaResult& result, double innovation_variance)
+{
+    const std::vector<double> psi = psi_weights(
+        result.ar_coefficients, result.ma_coefficients, result.order.d,
+        result.forecasts.size());
+    double response_norm = 0.0;
+    const double sigma = std::sqrt(innovation_variance);
+    result.lower.reserve(psi.size());
+    result.upper.reserve(psi.size());
+    for (std::size_t index = 0; index < result.forecasts.size(); ++index) {
+        response_norm = std::hypot(response_norm, psi[index]);
+        const double margin = kNormal95 * (sigma * response_norm);
+        result.lower.push_back(result.forecasts[index] - margin);
+        result.upper.push_back(result.forecasts[index] + margin);
     }
 }
 
@@ -128,12 +166,25 @@ std::vector<double> integrate_forecasts(
     if (d <= 0) {
         return diff_forecasts;
     }
-    std::vector<double> levels = last_levels;
+    // tails[k] is the latest value of the k-times differenced series; a
+    // forecast of the d-th difference has to be accumulated through every
+    // lower order, otherwise the trend carried by the first difference is lost
+    // when d = 2.
+    std::vector<double> tails;
+    std::vector<double> current = last_levels;
+    for (int level = 0; level < d && !current.empty(); ++level) {
+        tails.push_back(current.back());
+        current = difference_series(current, 1);
+    }
     std::vector<double> forecasts;
     forecasts.reserve(diff_forecasts.size());
     for (const double increment : diff_forecasts) {
-        levels.push_back(levels.back() + increment);
-        forecasts.push_back(levels.back());
+        double value = increment;
+        for (std::size_t level = tails.size(); level-- > 0;) {
+            tails[level] += value;
+            value = tails[level];
+        }
+        forecasts.push_back(value);
     }
     return forecasts;
 }
@@ -146,77 +197,76 @@ bool fit_ar_ols(
     std::vector<double>& residuals,
     double& sse)
 {
-    if (p <= 0 || series.size() <= static_cast<std::size_t>(p)) {
+    // A streaming QR factorization avoids squaring the condition number in X'X.
+    // Center and scale first so that a change of measurement units or a large
+    // constant offset does not turn the lag columns into numerical duplicates.
+    constexpr std::size_t max_lags = 3;
+    if (p <= 0 || p > static_cast<int>(max_lags) || series.size() <= static_cast<std::size_t>(p)) {
         return false;
     }
-    const std::size_t n = series.size() - static_cast<std::size_t>(p);
-    const std::size_t columns = static_cast<std::size_t>(p) + 1;
-    std::vector<std::vector<double>> normal(columns, std::vector<double>(columns, 0.0));
-    std::vector<double> rhs(columns, 0.0);
-    for (std::size_t row = static_cast<std::size_t>(p); row < series.size(); ++row) {
-        std::vector<double> design(columns, 1.0);
-        for (int lag = 1; lag <= p; ++lag) {
-            design[static_cast<std::size_t>(lag)] =
-                series[row - static_cast<std::size_t>(lag)];
-        }
-        for (std::size_t i = 0; i < columns; ++i) {
-            rhs[i] += design[i] * series[row];
-            for (std::size_t j = 0; j < columns; ++j) {
-                normal[i][j] += design[i] * design[j];
-            }
-        }
+    const std::size_t lags = static_cast<std::size_t>(p);
+    const std::size_t columns = lags + 1;
+    const double origin = series.front();
+    double scale = 0.0;
+    for (const double value : series) {
+        scale = std::max(scale, std::abs(value - origin));
     }
-    std::vector<std::vector<double>> augmented = normal;
-    for (std::size_t row = 0; row < columns; ++row) {
-        augmented[row].push_back(rhs[row]);
+    if (!(scale > 0.0) || !std::isfinite(scale)) {
+        return false;
     }
-    for (std::size_t column = 0; column < columns; ++column) {
-        std::size_t pivot = column;
-        for (std::size_t row = column + 1; row < columns; ++row) {
-            if (std::abs(augmented[row][column])
-                > std::abs(augmented[pivot][column])) {
-                pivot = row;
-            }
+    const auto scaled = [&](std::size_t i) { return (series[i] - origin) / scale; };
+    using Row = std::array<double, max_lags + 2>;
+    std::array<Row, max_lags + 1> triangular{};
+    for (std::size_t i = lags; i < series.size(); ++i) {
+        Row row{};
+        row[0] = 1.0;
+        for (std::size_t j = 1; j <= lags; ++j) {
+            row[j] = scaled(i - j);
         }
-        if (std::abs(augmented[pivot][column]) < 1.0e-10) {
-            return false;
-        }
-        std::swap(augmented[pivot], augmented[column]);
-        const double divisor = augmented[column][column];
-        for (double& value : augmented[column]) {
-            value /= divisor;
-        }
-        for (std::size_t row = 0; row < columns; ++row) {
-            if (row == column) {
+        row[columns] = scaled(i);
+        for (std::size_t j = 0; j < columns; ++j) {
+            if (row[j] == 0.0) {
                 continue;
             }
-            const double factor = augmented[row][column];
-            for (std::size_t value = 0; value <= columns; ++value) {
-                augmented[row][value] -= factor * augmented[column][value];
+            Row& pivot = triangular[j];
+            const double length = std::hypot(pivot[j], row[j]);
+            const double cosine = pivot[j] / length;
+            const double sine = row[j] / length;
+            pivot[j] = length;
+            for (std::size_t k = j + 1; k <= columns; ++k) {
+                const double previous = pivot[k];
+                pivot[k] = cosine * previous + sine * row[k];
+                row[k] = cosine * row[k] - sine * previous;
             }
         }
     }
-    std::vector<double> beta(columns, 0.0);
-    for (std::size_t row = 0; row < columns; ++row) {
-        beta[row] = augmented[row][columns];
+    Row beta{};
+    const double tolerance = std::numeric_limits<double>::epsilon()
+        * static_cast<double>(series.size()) * triangular[0][0];
+    for (std::size_t j = columns; j-- > 0;) {
+        if (!(triangular[j][j] > tolerance)) {
+            return false;
+        }
+        double rhs = triangular[j][columns];
+        for (std::size_t k = j + 1; k < columns; ++k) {
+            rhs -= triangular[j][k] * beta[k];
+        }
+        beta[j] = rhs / triangular[j][j];
     }
-    intercept = beta[0];
-    ar_coefficients.assign(static_cast<std::size_t>(p), 0.0);
-    for (int lag = 1; lag <= p; ++lag) {
-        ar_coefficients[static_cast<std::size_t>(lag - 1)] = beta[static_cast<std::size_t>(lag)];
-    }
+    ar_coefficients.assign(beta.begin() + 1, beta.begin() + columns);
+    const double sum = std::accumulate(ar_coefficients.begin(), ar_coefficients.end(), 0.0);
+    intercept = std::fma(1.0 - sum, origin, scale * beta[0]);
     residuals.assign(series.size(), 0.0);
     sse = 0.0;
-    for (std::size_t row = static_cast<std::size_t>(p); row < series.size(); ++row) {
-        double fitted = intercept;
-        for (int lag = 1; lag <= p; ++lag) {
-            fitted += ar_coefficients[static_cast<std::size_t>(lag - 1)]
-                * series[row - static_cast<std::size_t>(lag)];
+    for (std::size_t i = lags; i < series.size(); ++i) {
+        double error = scaled(i) - beta[0];
+        for (std::size_t j = 1; j <= lags; ++j) {
+            error = std::fma(-beta[j], scaled(i - j), error);
         }
-        residuals[row] = series[row] - fitted;
-        sse += residuals[row] * residuals[row];
+        residuals[i] = scale * error;
+        sse = std::fma(residuals[i], residuals[i], sse);
     }
-    return std::isfinite(sse);
+    return std::isfinite(sse) && std::isfinite(intercept);
 }
 
 bool fit_ma_grid(
@@ -234,17 +284,19 @@ bool fit_ma_grid(
         / static_cast<double>(series.size());
     double best_sse = std::numeric_limits<double>::infinity();
     std::vector<double> best_theta(static_cast<std::size_t>(q), 0.0);
-    const int grid = q == 1 ? 199 : 41;
     if (q == 1) {
         for (int step = -99; step <= 99; ++step) {
             const double theta = static_cast<double>(step) / 100.0;
-            std::vector<double> errors(series.size(), 0.0);
+            double previous_error = 0.0;
             double current_sse = 0.0;
             for (std::size_t index = 1; index < series.size(); ++index) {
                 const double residual =
-                    series[index] - intercept - theta * errors[index - 1];
-                errors[index] = residual;
+                    series[index] - intercept - theta * previous_error;
+                previous_error = residual;
                 current_sse += residual * residual;
+                if (current_sse >= best_sse) {
+                    break;
+                }
             }
             if (current_sse < best_sse) {
                 best_sse = current_sse;
@@ -258,8 +310,7 @@ bool fit_ma_grid(
     residuals.assign(series.size(), 0.0);
     sse = 0.0;
     for (std::size_t index = 1; index < series.size(); ++index) {
-        const double fitted = intercept + ma_coefficients[0] * residuals[index - 1];
-        residuals[index] = series[index] - fitted;
+        residuals[index] = (series[index] - intercept) - ma_coefficients[0] * residuals[index - 1];
         sse += residuals[index] * residuals[index];
     }
     return std::isfinite(sse);
@@ -279,7 +330,7 @@ void fit_random_walk_with_drift(ArimaResult& result,
     for (std::size_t index = 1; index < observations.size(); ++index) {
         result.fitted[index] = observations[index - 1] + result.drift;
         result.residuals[index] =
-            observations[index] - result.fitted[index];
+            (observations[index] - observations[index - 1]) - result.drift;
         result.sse += result.residuals[index] * result.residuals[index];
     }
     result.forecasts.reserve(forecast_periods);
@@ -287,9 +338,8 @@ void fit_random_walk_with_drift(ArimaResult& result,
         result.forecasts.push_back(
             observations.back() + static_cast<double>(horizon) * result.drift);
     }
-    information_criteria(result, n, parameter_count(result.model));
-    intervals(result, std::max(result.sse / static_cast<double>(n), kMinimumVariance),
-              static_cast<int>(forecast_periods), 0);
+    information_criteria(result, n);
+    intervals(result, result.sse / static_cast<double>(n));
 }
 
 void fit_ar_one(ArimaResult& result, const std::vector<double>& observations,
@@ -305,18 +355,16 @@ void fit_ar_one(ArimaResult& result, const std::vector<double>& observations,
     result.fitted.resize(observations.size());
     result.fitted.front() = observations.front();
     for (std::size_t index = 1; index < observations.size(); ++index) {
-        result.fitted[index] = result.intercept
-            + result.coefficient * observations[index - 1];
+        result.fitted[index] = observations[index] - result.residuals[index];
     }
     result.forecasts.reserve(forecast_periods);
     double previous = observations.back();
     for (std::size_t index = 0; index < forecast_periods; ++index) {
-        previous = result.intercept + result.coefficient * previous;
+        previous = std::fma(result.coefficient, previous, result.intercept);
         result.forecasts.push_back(previous);
     }
-    information_criteria(result, n, parameter_count(result.model));
-    intervals(result, std::max(result.sse / static_cast<double>(n), kMinimumVariance),
-              static_cast<int>(forecast_periods), 0);
+    information_criteria(result, n);
+    intervals(result, result.sse / static_cast<double>(n));
 }
 
 void fit_ma_one(ArimaResult& result, const std::vector<double>& observations,
@@ -341,9 +389,8 @@ void fit_ma_one(ArimaResult& result, const std::vector<double>& observations,
     for (std::size_t index = 1; index < forecast_periods; ++index) {
         result.forecasts.push_back(result.intercept);
     }
-    information_criteria(result, n, parameter_count(result.model));
-    intervals(result, std::max(result.sse / static_cast<double>(n), kMinimumVariance),
-              static_cast<int>(forecast_periods), 1);
+    information_criteria(result, n);
+    intervals(result, result.sse / static_cast<double>(n));
 }
 
 bool fit_on_differenced_series(
@@ -354,15 +401,20 @@ bool fit_on_differenced_series(
 {
     const std::vector<double> differenced =
         order.d > 0 ? difference_series(observations, order.d) : observations;
-    if (differenced.size() < minimum_sample_size(order)) {
+    if (differenced.size() < static_cast<std::size_t>(std::max(order.p, order.q) + 3)) {
         error(result, "insufficient_differenced_samples",
               "差分后样本不足以拟合 ARIMA 阶数。");
         return false;
     }
     std::vector<double> diff_forecasts;
     const std::size_t effective_n = differenced.size()
-        - static_cast<std::size_t>(std::max(order.p, 1));
+        - static_cast<std::size_t>(std::max(order.p, order.q));
     if (order.p > 0 && order.q == 0) {
+        if (effective_n <= static_cast<std::size_t>(order.p + 1)) {
+            error(result, "insufficient_differenced_samples",
+                  "差分后没有足够的残差自由度估计自回归模型。");
+            return false;
+        }
         if (!fit_ar_ols(differenced, order.p, result.ar_coefficients, result.intercept,
                         result.residuals, result.sse)) {
             error(result, "ar_fit_failed", "AR 拟合失败或设计矩阵秩亏。");
@@ -375,7 +427,8 @@ bool fit_on_differenced_series(
             double next = result.intercept;
             for (int lag = 1; lag <= order.p; ++lag) {
                 const std::size_t index = extended.size() - static_cast<std::size_t>(lag);
-                next += result.ar_coefficients[static_cast<std::size_t>(lag - 1)] * extended[index];
+                next = std::fma(result.ar_coefficients[static_cast<std::size_t>(lag - 1)],
+                                extended[index], next);
             }
             diff_forecasts[horizon] = next;
             extended.push_back(next);
@@ -424,10 +477,8 @@ bool fit_on_differenced_series(
     for (std::size_t index = 0; index < observations.size(); ++index) {
         result.fitted[index] -= result.residuals[index];
     }
-    information_criteria(result, std::max<std::size_t>(1, effective_n), parameter_count(order));
-    intervals(result, std::max(result.sse / static_cast<double>(std::max<std::size_t>(1, effective_n)),
-                               kMinimumVariance),
-              static_cast<int>(forecast_periods), order.q);
+    information_criteria(result, effective_n);
+    intervals(result, result.sse / static_cast<double>(effective_n));
     return true;
 }
 
@@ -489,7 +540,7 @@ ArimaResult fit_arima(const std::vector<double>& observations, ArimaModel model,
         break;
     }
     if (!std::isfinite(result.sse) || !std::isfinite(result.aic)
-        || !std::isfinite(result.aicc) || !std::isfinite(result.bic)
+        || (result.aicc_available && !std::isfinite(result.aicc)) || !std::isfinite(result.bic)
         || !finite_series(result.fitted) || !finite_series(result.residuals)
         || !finite_series(result.forecasts) || !finite_series(result.lower)
         || !finite_series(result.upper)) {
@@ -506,8 +557,8 @@ ArimaResult fit_arima_order(
 {
     ArimaResult result;
     result.order = order;
-    if (order.p < 0 || order.d < 0 || order.q < 0 || order.p > 3 || order.d > 2 || order.q > 3) {
-        error(result, "unsupported_arima_order", "仅支持 p/q≤3、d≤2 的有限阶 ARIMA。");
+    if (order.p < 0 || order.d < 0 || order.q < 0 || order.p > 3 || order.d > 2 || order.q > 1) {
+        error(result, "unsupported_arima_order", "仅支持 p≤3、q≤1、d≤2 的有限阶 ARIMA。");
         return result;
     }
     if (forecast_periods == 0) {
@@ -545,7 +596,8 @@ ArimaResult fit_arima_order(
         return result;
     }
     if (!std::isfinite(result.sse) || !std::isfinite(result.aic)
-        || !std::isfinite(result.aicc) || !std::isfinite(result.bic)
+        || (result.aicc_available && !std::isfinite(result.aicc)) || !std::isfinite(result.bic)
+        || !finite_series(result.fitted) || !finite_series(result.residuals)
         || !finite_series(result.forecasts) || !finite_series(result.lower)
         || !finite_series(result.upper)) {
         error(result, "non_finite_result",
@@ -559,13 +611,17 @@ std::vector<ArimaResult> fit_arima_candidates(
     std::size_t forecast_periods,
     int max_p,
     int max_q,
-    int max_d)
+    int max_d,
+    int min_d,
+    bool select_by_aicc)
 {
     const int bounded_p = std::clamp(max_p, 0, 3);
-    const int bounded_q = std::clamp(max_q, 0, 3);
+    // The conditional moving-average estimator currently fits MA(1) only.
+    const int bounded_q = std::clamp(max_q, 0, 1);
     const int bounded_d = std::clamp(max_d, 0, 2);
     std::vector<ArimaResult> candidates;
-    for (int d = 0; d <= bounded_d; ++d) {
+    for (int d = std::max(0, min_d); d <= bounded_d; ++d) {
+        const auto first = candidates.size();
         for (int p = 0; p <= bounded_p; ++p) {
             for (int q = 0; q <= bounded_q; ++q) {
                 if (p == 0 && q == 0 && d == 0) {
@@ -582,25 +638,25 @@ std::vector<ArimaResult> fit_arima_candidates(
                 }
             }
         }
-    }
-    if (candidates.empty()) {
-        candidates.push_back(fit_arima(observations, ArimaModel::arima_0_1_0, forecast_periods));
-    } else {
-        const auto best_it = std::min_element(
-            candidates.cbegin(), candidates.cend(),
-            [](const ArimaResult& first, const ArimaResult& second) {
-                return first.aicc < second.aicc;
-            });
-        if (best_it->order.p > 0 && best_it->order.d > 0) {
-            for (ArimaResult& candidate : candidates) {
-                if (candidate.order.p == best_it->order.p
-                    && candidate.order.d == best_it->order.d
-                    && candidate.order.q == best_it->order.q) {
-                    warning(candidate, "arima_css_approximation",
-                            "Best ARIMA 候选基于条件最小二乘与差分尺度 AICc；"
-                            "与 Minitab 迭代最小二乘（Meeker TSERIES）的最优阶可能不同。");
-                    break;
-                }
+        // Different lag orders lose different numbers of startup observations.
+        // Rank on the same dates so that a unit conversion adds the same term to every IC.
+        const auto begin = candidates.begin() + first;
+        if (begin == candidates.end()) {
+            continue;
+        }
+        const auto eligible = [](const ArimaResult& fit) { return fit.aicc_available; };
+        if (select_by_aicc && std::any_of(begin, candidates.end(), eligible)) {
+            // An ineligible high-order fit must not shorten the window for a viable lower order.
+            candidates.erase(std::remove_if(begin, candidates.end(),
+                [](const ArimaResult& fit) { return !fit.aicc_available; }), candidates.end());
+        }
+        std::size_t common_n = observations.size();
+        for (std::size_t i = first; i < candidates.size(); ++i) {
+            common_n = std::min(common_n, candidates[i].effective_n);
+        }
+        for (std::size_t i = first; i < candidates.size(); ++i) {
+            if (candidates[i].effective_n != common_n) {
+                information_criteria(candidates[i], common_n);
             }
         }
     }

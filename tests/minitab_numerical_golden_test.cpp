@@ -493,6 +493,9 @@ void MinitabNumericalGoldenTest::arimaTrendMatchesMinitabGolden()
     const auto best_order = golden_best_order(*golden);
     QVERIFY(best_order.has_value());
 
+    QVERIFY(page.tables.size() >= 2);
+    QVERIFY(!page.tables[1].rows.empty() && !page.tables[1].rows.front().empty());
+    QCOMPARE(page.tables[1].rows.front().front(), *best_order);
     const auto candidates = golden->sections.find("candidates");
     QVERIFY(candidates != golden->sections.end());
     const auto golden_aicc = datalab::tests::minitab::table_cell_as_double(
@@ -579,7 +582,7 @@ void MinitabNumericalGoldenTest::arimaDomainBestModelMatchesGolden()
         100.0, 101.2, 100.8, 102.1, 103.0, 102.7, 104.2, 105.1, 104.8, 106.0,
         107.2, 106.8, 108.1, 109.0, 108.7, 110.2};
     const auto candidates = datalab::domain::statistics::fit_arima_candidates(
-        values, 4, 3, 3, 1);
+        values, 4, 3, 1, 1, 1, true);
     QVERIFY(!candidates.empty());
 
     const auto best_order = golden_best_order(*golden);
@@ -593,6 +596,25 @@ void MinitabNumericalGoldenTest::arimaDomainBestModelMatchesGolden()
     QCOMPARE(datalab::domain::statistics::arima_order_label(best->order),
              *best_order);
 
+    QCOMPARE(best->effective_n, std::size_t{13});
+    QCOMPARE(best->score_n, std::size_t{12});
+    QVERIFY(std::abs(best->score_sse - 0.1848745669300671) < 1.0e-9);
+    for (double& value : values) {
+        value *= 100.0;
+    }
+    const auto scaled = datalab::domain::statistics::fit_arima_candidates(
+        values, 4, 3, 1, 1, 1, true);
+    QCOMPARE(scaled.size(), candidates.size());
+    for (std::size_t i = 0; i < candidates.size(); ++i) {
+        QCOMPARE(candidates[i].score_n, best->score_n);
+        QCOMPARE(scaled[i].score_n, best->score_n);
+        QCOMPARE(datalab::domain::statistics::arima_order_label(scaled[i].order),
+                 datalab::domain::statistics::arima_order_label(candidates[i].order));
+        const double shift = 2 * best->score_n * std::log(100.0);
+        QVERIFY(std::abs(scaled[i].aicc - candidates[i].aicc - shift) < 1.0e-7);
+        QVERIFY(std::abs(scaled[i].aic - candidates[i].aic - shift) < 1.0e-7);
+        QVERIFY(std::abs(scaled[i].bic - candidates[i].bic - shift) < 1.0e-7);
+    }
     const auto candidates_golden = golden->sections.find("candidates");
     QVERIFY(candidates_golden != golden->sections.end());
     const auto expected_aicc = datalab::tests::minitab::table_cell_as_double(

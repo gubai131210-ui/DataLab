@@ -3493,6 +3493,31 @@
       "en_us": "Design generation failed."
     },
     {
+      "id": "interp.arima_missing_aicc",
+      "zh_cn": "有效样本不足以计算 AICc，该项以 * 显示。",
+      "en_us": "Too few effective observations to calculate AICc. The table displays an asterisk."
+    },
+    {
+      "id": "interp.arima_common_window",
+      "zh_cn": "各候选使用相同时间段的条件残差近似计算信息准则。请结合留出数据检查预测误差。",
+      "en_us": "Information criteria use conditional residuals over the same time span for every candidate. Check forecast errors on held-out observations."
+    },
+    {
+      "id": "interp.arima_no_aicc",
+      "zh_cn": "有效样本不足以计算 AICc，请增加观测值或选择 AIC、BIC。",
+      "en_us": "Too few observations to calculate AICc. Add observations or select AIC or BIC."
+    },
+    {
+      "id": "interp.arima_time_missing",
+      "zh_cn": "时间列与数值列的有效行不一致，请检查缺失值。",
+      "en_us": "The time and value columns have different valid rows. Check for missing values."
+    },
+    {
+      "id": "interp.arima_time_equal",
+      "zh_cn": "时间列与数值列须分别选择。",
+      "en_us": "Select different time and value columns."
+    },
+    {
       "id": "interp.arima_warn_aicc_unavailable",
       "zh_cn": "有效样本不足以进行 AICc 小样本修正，已返回未修正的 AIC。",
       "en_us": "Effective sample size is too small for AICc small-sample correction; uncorrected AIC is returned."
@@ -10966,6 +10991,21 @@
       "id": "header.actual_value",
       "zh_cn": "实际值",
       "en_us": "Actual"
+    },
+    {
+      "id": "header.arima_fit_n",
+      "zh_cn": "拟合 N",
+      "en_us": "Fit N"
+    },
+    {
+      "id": "header.arima_score_n",
+      "zh_cn": "评分 N",
+      "en_us": "Scoring N"
+    },
+    {
+      "id": "header.arima_score_sse",
+      "zh_cn": "评分 SSE",
+      "en_us": "Scoring SSE"
     },
     {
       "id": "header.sequence_index",

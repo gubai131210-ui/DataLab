@@ -2791,6 +2791,26 @@
         <source>设计生成失败。</source>
         <translation>设计生成失败。</translation>
     </message>
+    <message id="interp.arima_missing_aicc">
+        <source>有效样本不足以计算 AICc，该项以 * 显示。</source>
+        <translation>有效样本不足以计算 AICc，该项以 * 显示。</translation>
+    </message>
+    <message id="interp.arima_common_window">
+        <source>各候选使用相同时间段的条件残差近似计算信息准则。请结合留出数据检查预测误差。</source>
+        <translation>各候选使用相同时间段的条件残差近似计算信息准则。请结合留出数据检查预测误差。</translation>
+    </message>
+    <message id="interp.arima_no_aicc">
+        <source>有效样本不足以计算 AICc，请增加观测值或选择 AIC、BIC。</source>
+        <translation>有效样本不足以计算 AICc，请增加观测值或选择 AIC、BIC。</translation>
+    </message>
+    <message id="interp.arima_time_missing">
+        <source>时间列与数值列的有效行不一致，请检查缺失值。</source>
+        <translation>时间列与数值列的有效行不一致，请检查缺失值。</translation>
+    </message>
+    <message id="interp.arima_time_equal">
+        <source>时间列与数值列须分别选择。</source>
+        <translation>时间列与数值列须分别选择。</translation>
+    </message>
     <message id="interp.arima_warn_aicc_unavailable">
         <source>有效样本不足以进行 AICc 小样本修正，已返回未修正的 AIC。</source>
         <translation>有效样本不足以进行 AICc 小样本修正，已返回未修正的 AIC。</translation>
@@ -8771,6 +8791,18 @@
         <source>实际值</source>
         <translation>实际值</translation>
     </message>
+    <message id="header.arima_fit_n">
+        <source>拟合 N</source>
+        <translation>拟合 N</translation>
+    </message>
+    <message id="header.arima_score_n">
+        <source>评分 N</source>
+        <translation>评分 N</translation>
+    </message>
+    <message id="header.arima_score_sse">
+        <source>评分 SSE</source>
+        <translation>评分 SSE</translation>
+    </message>
     <message id="header.sequence_index">
         <source>序号</source>
         <translation>序号</translation>
@@ -12765,6 +12797,46 @@
     <message id="dlg.time">
         <source>时间</source>
         <translation>时间</translation>
+    </message>
+    <message id="dlg.arima_time_input">
+        <source>时间列</source>
+        <translation>时间列</translation>
+    </message>
+    <message id="dlg.arima_differencing">
+        <source>差分阶数 d</source>
+        <translation>差分阶数 d</translation>
+    </message>
+    <message id="dlg.arima_d0">
+        <source>0 · 原序列</source>
+        <translation>0 · 原序列</translation>
+    </message>
+    <message id="dlg.arima_d1">
+        <source>1 · 一阶差分</source>
+        <translation>1 · 一阶差分</translation>
+    </message>
+    <message id="dlg.arima_d2">
+        <source>2 · 二阶差分</source>
+        <translation>2 · 二阶差分</translation>
+    </message>
+    <message id="dlg.doe_response_column">
+        <source>响应列</source>
+        <translation>响应列</translation>
+    </message>
+    <message id="dlg.doe_factor_columns">
+        <source>已导入因子列</source>
+        <translation>已导入因子列</translation>
+    </message>
+    <message id="dlg.doe_response_switch">
+        <source>响应列（选择后进行响应分析）</source>
+        <translation>响应列（选择后进行响应分析）</translation>
+    </message>
+    <message id="dlg.doe_response_low">
+        <source>低水平（按因子列顺序）</source>
+        <translation>低水平（按因子列顺序）</translation>
+    </message>
+    <message id="dlg.doe_response_high">
+        <source>高水平（按因子列顺序）</source>
+        <translation>高水平（按因子列顺序）</translation>
     </message>
     <message id="dlg.time_column_optional">
         <source>时间列（可选）</source>

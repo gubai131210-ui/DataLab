@@ -662,24 +662,30 @@ Cook's D、DFITS、杠杆值和删除学生化残差用于标记可能影响模�
 
 ## ARIMA 基础预测
 
-非季节 ARIMA 用差分阶数 d 构造序列。以下列出一阶 AR 和 MA 的形式及选模准则。
+先选定差分阶数 d，再按 AIC、AICc 或 BIC 比较同一差分序列上的候选。界面默认 d = 1，另可选原序列和二阶差分。已平稳的序列可选 d = 0。程序不自动检验平稳性。选择数值时间列后，两列有效观测须来自相同原始行，时间须严格递增且等间隔。省略时间列时按有效观测的顺序编号，需自行确认缺失记录没有造成断期。
 
-```text
+候选包含带截距的 AR(1) 至 AR(3)、MA(1) 以及 d > 0 时的常数差分模型。AR 使用中心化、缩放后的 QR 最小二乘，MA(1) 固定样本均值，在 −0.99 至 0.99 之间按 0.01 步长搜索。混合 ARMA 和季节项不在此入口内。d = 2 时常数二阶差分允许二次趋势，外推前需判断是否符合实际过程。
+
+~~~text
 W_t = (1-B)^d Y_t
-AR(1): W_t = c + φW_(t-1) + ε_t
-MA(1): W_t = c + ε_t + θ ε_(t-1)
-AIC = -2 log(L) + 2k
+AR(p)    W_t = c + Σ φ_j W_(t-j) + ε_t
+MA(1)    W_t = c + ε_t + θ ε_(t-1)
+k = p + q + 2
+-2 log(L) ≈ n [log(2π) + 1 + log(评分 SSE / n)]
+AIC  = -2 log(L) + 2k
 AICc = AIC + 2k(k+1)/(n-k-1)
-BIC = -2 log(L) + k log(n)
-```
+BIC  = -2 log(L) + k log(n)
+~~~
 
-候选模型按 AIC、AICc 或 BIC 选择，预测值使用最终参数递推计算。指定时间列时，时间列与值列的有效数值个数必须相同，时间值须严格递增。分析不会自动补齐缺期。导入前仍需核实两列逐行对应、间隔一致。参见[预测样例](../samples/time_series/arima/README.md)。
+- **拟合 N** 等于有效观测数减去 d 和 max(p,q)。每阶单独拟合，SSE 包含该阶全部可估计的单步残差。用于初始化的行在拟合和残差栏显示 *。
+- **评分 N** 是本轮候选共同拥有残差的末尾连续观测数 n。评分 SSE 仅累加这 n 行残差的平方。各候选使用同一评分区间，换算测量单位时各信息准则增加相同的常数。残差方差为零或小于可表示的正规正数下限时，对数项使用该下限并给出提示。
+- **AICc** 的 k 包含滞后系数、常数或漂移以及创新方差。选择 AICc 时先剔除自身拟合 N 不大于 k+1 的候选，再确定共同区间。全都不可用时提示增加样本或改用其他准则。选择 AIC 或 BIC 时保留可拟合候选，无法计算的 AICc 显示 *。
+- **预测区间** 使用各模型全部拟合残差估计创新方差 σ² = SSE / 拟合 N。令 ψ 为模型冲击响应，逐阶反差分后，h 步近似 95% 区间半宽为 1.959964 × σ × √(ψ₀² + … + ψₕ₋₁²)。区间未包含参数估计的不确定性。
+- **误差** 仅对可估计单步残差统计。MAPE 跳过实际值为零的行。MASE 用这些残差的平均绝对值除以完整训练序列一阶差分的平均绝对值。分母为零时不给出 MASE。两项均为样本内指标，还需用留出数据评价预测能力。
 
-Best ARIMA 枚举 p、q 各为 0 至 3 的候选，跳过 p 和 q 同时为正的组合以及 (0,0,0)。d 从 0 到 `clamp(arima_differencing, 0, 2)`，新建分析默认上限为 1。当前使用条件最小二乘与差分尺度高斯似然近似 AICc。Minitab ARIMA
-使用迭代最小二乘与 back forecast（Meeker TSERIES），**不是** Kalman 状态空间
-MLE；DataLab CSS 的最优阶/数值可能不同。对照测试见
-`tests/fixtures/minitab/expected/arima_trend_golden.tsv`，最终 golden 须从
-Minitab 导出。回归 ANOVA 的 Seq SS / Adj SS 与 Minitab Type I/III 对照见
+参数计数、差分阶数与预测区间参见 [Forecasting: Principles and Practice 第 9 章](https://otexts.com/fpp3/arima.html)，误差尺度见[第 5 章](https://otexts.com/fpp3/toolbox.html)。这里使用条件残差的高斯近似，不保证与其他软件的迭代估计数值相同。[预测样例](../samples/time_series/arima/README.md)对应的公式参考表位于 [arima_trend_golden.tsv](../tests/fixtures/minitab/expected/arima_trend_golden.tsv)，只列出 AR 和漂移候选，尚待用 Minitab 导出结果独立对照。
+
+回归 ANOVA 的 Seq SS / Adj SS 与 Minitab Type I/III 对照见
 `tests/fixtures/minitab/expected/regression_golden.tsv`（容差：系数/SS 相对 ≤1e-4，
 AICc 绝对 ≤0.01，Forecast 绝对 ≤0.05）。
 
