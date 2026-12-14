@@ -1,6 +1,7 @@
 #include "application/analysis_service.h"
 #include "application/interpretation_service.h"
 #include "domain/statistics/ccf.h"
+#include "domain/statistics/classification_cv.h"
 #include "domain/statistics/discriminant.h"
 #include "domain/statistics/ordinal_logistic.h"
 #include "infrastructure/output_serialization.h"
@@ -19,6 +20,65 @@ class P3Batch3OrdinalLdaCcfCorrelogramTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void nestedKSelectionKeepsOuterBatchesOut()
+    {
+        using datalab::domain::statistics::validate_classifiers;
+        DataTable table;
+        table.columns = {"Class", "X", "Lot"};
+        std::vector<std::vector<double>> x;
+        std::vector<std::size_t> y, groups;
+        for (std::size_t i = 0; i < 48; ++i) {
+            const double value = 20.0 * (i % 2) + 0.01 * i;
+            x.push_back({value});
+            y.push_back(i % 2);
+            groups.push_back(i / 8);
+            table.rows.push_back({i % 2 ? "B" : "A", std::to_string(value), std::to_string(i / 8)});
+        }
+        AnalysisConfiguration config;
+        auto& cfg = config.discriminant;
+        cfg.method = "knn_auto";
+        cfg.neighbors = 999; // A hidden manual setting must never affect automatic selection.
+        cfg.folds = 3;
+        cfg.response_column = 0;
+        cfg.predictor_columns = {1};
+        cfg.batch_column = 2;
+        const auto cv = validate_classifiers(x, y, groups, cfg);
+        QVERIFY(cv.models.size() == 1 && cv.models.front().predictions == y);
+        QVERIFY(cv.selected_neighbors == std::vector<std::size_t>(3, 1));
+        for (std::size_t i = 0; i < x.size(); ++i) {
+            QCOMPARE(cv.fold[i], groups[i] % 3);
+            if (cv.fold[i] == 0) {
+                y[i] = 1 - y[i];
+            }
+        }
+        const auto changed = validate_classifiers(x, y, groups, cfg);
+        QVERIFY(changed.models.size() == 1 && changed.selected_neighbors.size() == 3);
+        QCOMPARE(changed.selected_neighbors[0], cv.selected_neighbors[0]);
+        for (std::size_t i = 0; i < x.size(); ++i) {
+            if (cv.fold[i] == 0) {
+                QCOMPARE(changed.models.front().predictions[i], cv.models.front().predictions[i]);
+            }
+        }
+
+        const auto page = datalab::application::AnalysisService::discriminant(table, config);
+        const auto saved = datalab::infrastructure::output_page_to_json(page);
+        const auto loaded = datalab::infrastructure::output_page_from_json(saved);
+        QCOMPARE(loaded.configuration.discriminant.method, std::string("knn_auto"));
+        QVERIFY(loaded.facts.discriminant && loaded.facts.discriminant->validation.size() == 1);
+        const auto detail = std::find_if(loaded.tables.begin(), loaded.tables.end(),
+            [](const auto& t) { return t.title == "各折验证结果"; });
+        QVERIFY(detail != loaded.tables.end() && detail->rows.size() == 3);
+        QCOMPARE(detail->headers.back(), std::string("内层选定 K"));
+        for (const auto& row : detail->rows) {
+            QCOMPARE(row.back(), std::string("1"));
+        }
+        cfg.folds = 2;
+        const auto impossible = validate_classifiers({{0}, {2}, {1}, {3}},
+            {0, 1, 0, 1}, {0, 0, 1, 1}, cfg);
+        QVERIFY(impossible.models.empty() && !impossible.diagnostics.empty());
+        QCOMPARE(impossible.diagnostics.front().code, std::string("cv_inner_unavailable"));
+    }
+
     void groupedValidationShowsCoverageWithoutInventingRecall()
     {
         DataTable table;

@@ -3511,6 +3511,10 @@ OutputPage AnalysisService::regression(
         std::to_string(result.diagnostics_summary.outlier_count),
         std::to_string(result.diagnostics_summary.high_leverage_count),
         std::to_string(result.diagnostics_summary.influential_count)});
+    if (result.predictor_count > 1) {
+        summary_table.headers.push_back("标准化条件数");
+        summary_table.rows.front().push_back(format_optional(result.standardized_condition_number));
+    }
     page.tables.push_back(summary_table);
     StatisticTable dw_table;
     dw_table.title = "Durbin-Watson";
@@ -3535,6 +3539,13 @@ OutputPage AnalysisService::regression(
                 ? "[" + format_number(*coefficient.confidence_lower) + ", "
                     + format_number(*coefficient.confidence_upper) + "]" : "*",
             coefficient.vif.has_value() ? format_number(*coefficient.vif) : ""});
+    }
+    if (result.predictor_count > 1) {
+        coefficient_table.headers.push_back("容差 1/VIF");
+        for (std::size_t i = 0; i < result.coefficients.size(); ++i) {
+            const auto vif = result.coefficients[i].vif;
+            coefficient_table.rows[i].push_back(vif ? format_number(1.0 / *vif) : "");
+        }
     }
     page.tables.push_back(coefficient_table);
     StatisticTable anova_table;
@@ -10035,8 +10046,10 @@ datalab::domain::statistics::ResponseModel build_response_model(
     }
     const std::size_t expected_terms =
         1 + model.main_effect_coefficients.size() + model.interaction_coefficients.size();
-    if (fit.xtx_inverse.size() == expected_terms
-        && std::isfinite(fit.residual_mean_square) && fit.residual_mean_square > 0.0) {
+    // A full-rank fit with zero residual variance has a zero covariance
+    // matrix. Its computed interval endpoints coincide with the prediction.
+    if (fit.xtx_inverse.size() == expected_terms && fit.residual_degrees_of_freedom > 0
+        && std::isfinite(fit.residual_mean_square) && fit.residual_mean_square >= 0.0) {
         model.coefficient_covariance = fit.xtx_inverse;
         for (auto& row : model.coefficient_covariance) {
             for (double& value : row) {
@@ -10184,6 +10197,13 @@ OutputPage AnalysisService::response_optimization(
     for (const auto& fit : fits) {
         page.diagnostics.insert(page.diagnostics.end(),
                                 fit.diagnostics.cbegin(), fit.diagnostics.cend());
+        if (exact_prediction_intervals_available && fit.residual_mean_square == 0.0) {
+            page.diagnostics.push_back({
+                DiagnosticMessage::Severity::warning,
+                "response_optimizer_zero_variance",
+                fit.response_name + " 的残差均方为零，计算出的区间上下界与预测值相同。"
+                                    "这不能保证新批次没有波动，请用独立重复测量验证。"});
+        }
     }
     page.diagnostics.insert(page.diagnostics.end(),
                             optimized.diagnostics.cbegin(), optimized.diagnostics.cend());

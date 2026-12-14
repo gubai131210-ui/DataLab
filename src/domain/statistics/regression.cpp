@@ -1,6 +1,7 @@
 #include "domain/statistics/regression.h"
 
 #include "domain/quality_diagnostics.h"
+#include "domain/statistics/analysis_cancellation.h"
 #include "domain/statistics/hypothesis_tests.h"
 #include "domain/statistics/model_scale.h"
 #include "domain/statistics/normal_distribution.h"
@@ -9,6 +10,7 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <utility>
 
 namespace datalab::domain::statistics {
 
@@ -146,58 +148,187 @@ void apply_durbin_watson_critical(
         "Durbin-Watson 按输入顺序；判定区对照 α=0.05 近似 dL/dU，不能写成已证明无自相关。"});
 }
 
-bool invert_matrix(const Matrix& input, Matrix& inverse)
+double two_sided_p(double statistic, double degrees_of_freedom)
 {
-    const std::size_t size = input.size();
-    inverse.assign(size, std::vector<double>(size, 0.0));
-    Matrix augmented(size, std::vector<double>(size * 2, 0.0));
-    for (std::size_t row = 0; row < size; ++row) {
-        if (input[row].size() != size) {
+    return std::clamp(2.0 * student_t_cdf(
+        -std::abs(statistic), degrees_of_freedom), 0.0, 1.0);
+}
+
+// Columns are contiguous. The same n*p workspace holds first the scaled
+// predictors, then Householder reflectors, and finally the thin Q columns.
+struct HouseholderQrResult {
+    Matrix r;
+    Matrix q;
+    std::vector<double> qty;
+    std::size_t rank = 0;
+};
+
+long double dot_from(const std::vector<double>& a, const std::vector<double>& b,
+                     std::size_t first)
+{
+    long double sum = 0.0L;
+    for (std::size_t i = first; i < a.size(); ++i) {
+        sum += static_cast<long double>(a[i]) * b[i];
+    }
+    return sum;
+}
+
+void reflect(const std::vector<double>& v, double beta, std::size_t k,
+             std::vector<double>& target)
+{
+    const long double scale = beta * dot_from(v, target, k);
+    for (std::size_t i = k; i < v.size(); ++i) {
+        target[i] = static_cast<double>(target[i] - scale * v[i]);
+    }
+}
+
+HouseholderQrResult householder_qr(Matrix columns, std::vector<double> rhs)
+{
+    const std::size_t p = columns.size();
+    const std::size_t n = rhs.size();
+    HouseholderQrResult out;
+    out.r.assign(p, std::vector<double>(p, 0.0));
+    std::vector<double> betas(p);
+    // Keep worksheet order so that each Q'y component is a sequential effect.
+    for (std::size_t k = 0; k < p; ++k) {
+        check_analysis_cancellation();
+        auto& v = columns[k];
+        const double original = std::sqrt(dot_from(v, v, 0));
+        const double norm = std::sqrt(dot_from(v, v, k));
+        if (!(norm > 1.0e-12 * original) || !std::isfinite(norm)) {
+            return out;
+        }
+        const double alpha = -std::copysign(norm, v[k]);
+        v[k] -= alpha;
+        betas[k] = static_cast<double>(2.0L / dot_from(v, v, k));
+        out.r[k][k] = alpha;
+        for (std::size_t j = k + 1; j < p; ++j) {
+            reflect(v, betas[k], k, columns[j]);
+            out.r[k][j] = columns[j][k];
+        }
+        reflect(v, betas[k], k, rhs);
+        ++out.rank;
+    }
+    out.qty.assign(rhs.begin(), rhs.begin() + p);
+    for (std::size_t k = p; k-- > 0;) {
+        check_analysis_cancellation();
+        auto& v = columns[k];
+        for (std::size_t j = k + 1; j < p; ++j) {
+            reflect(v, betas[k], k, columns[j]);
+        }
+        const double scale = betas[k] * v[k];
+        std::fill(v.begin(), v.begin() + k, 0.0);
+        for (std::size_t i = k; i < n; ++i) {
+            v[i] *= -scale;
+        }
+        v[k] += 1.0;
+    }
+    out.q = std::move(columns);
+    return out;
+}
+
+// Removing the intercept row of R is equivalent to centering the predictors.
+// One-sided Jacobi on this small normalized factor avoids forming X'X, whose
+// squared condition number loses the smallest singular values first.
+std::optional<double> standardized_condition(const Matrix& r,
+                                             const std::vector<double>& lengths)
+{
+    const auto p = r.size() - 1;
+    Matrix columns(p, std::vector<double>(p));
+    for (std::size_t j = 0; j < p; ++j) {
+        for (std::size_t i = 0; i <= j; ++i) {
+            columns[j][i] = r[i + 1][j + 1] / lengths[j + 1];
+        }
+    }
+    constexpr double tolerance = 16 * std::numeric_limits<double>::epsilon();
+    for (int sweep = 0; sweep < 50; ++sweep) {
+        check_analysis_cancellation();
+        bool changed = false;
+        for (std::size_t j = 1; j < p; ++j) {
+            for (std::size_t i = 0; i < j; ++i) {
+                auto& a = columns[i];
+                auto& b = columns[j];
+                const auto aa = dot_from(a, a, 0);
+                const auto bb = dot_from(b, b, 0);
+                const auto ab = dot_from(a, b, 0);
+                if (std::abs(ab) <= tolerance * std::sqrt(aa * bb)) {
+                    continue;
+                }
+                const auto tau = (bb - aa) / (2.0L * ab);
+                const auto t = std::copysign(1.0L / (std::abs(tau) + std::hypot(1.0L, tau)), tau);
+                const double c = static_cast<double>(1.0L / std::hypot(1.0L, t));
+                const double s = static_cast<double>(t * c);
+                for (std::size_t k = 0; k < p; ++k) {
+                    const double old = a[k];
+                    a[k] = c * old - s * b[k];
+                    b[k] = s * old + c * b[k];
+                }
+                changed = true;
+            }
+        }
+        if (!changed) {
+            long double low = std::numeric_limits<long double>::infinity();
+            long double high = 0.0L;
+            for (const auto& column : columns) {
+                const auto square = dot_from(column, column, 0);
+                low = std::min(low, square);
+                high = std::max(high, square);
+            }
+            if (low > 0.0L && std::isfinite(high)) {
+                return static_cast<double>(std::sqrt(high / low));
+            }
+            break;
+        }
+    }
+    return std::nullopt;
+}
+
+bool solve_upper_triangular(
+    const Matrix& r,
+    const std::vector<double>& rhs,
+    std::vector<double>& solution)
+{
+    const std::size_t p = r.size();
+    if (p == 0 || rhs.size() != p) {
+        return false;
+    }
+    solution.assign(p, 0.0);
+    for (std::size_t i = p; i-- > 0;) {
+        long double value = static_cast<long double>(rhs[i]);
+        for (std::size_t j = i + 1; j < p; ++j) {
+            value -= static_cast<long double>(r[i][j]) * static_cast<long double>(solution[j]);
+        }
+        if (r[i][i] == 0.0 || !std::isfinite(r[i][i])) {
             return false;
         }
-        for (std::size_t column = 0; column < size; ++column) {
-            augmented[row][column] = input[row][column];
-        }
-        augmented[row][size + row] = 1.0;
-    }
-    for (std::size_t column = 0; column < size; ++column) {
-        std::size_t pivot = column;
-        for (std::size_t row = column + 1; row < size; ++row) {
-            if (std::abs(augmented[row][column])
-                > std::abs(augmented[pivot][column])) {
-                pivot = row;
-            }
-        }
-        if (std::abs(augmented[pivot][column]) < 1.0e-12) {
+        solution[i] = static_cast<double>(value / static_cast<long double>(r[i][i]));
+        if (!std::isfinite(solution[i])) {
             return false;
-        }
-        std::swap(augmented[pivot], augmented[column]);
-        const double divisor = augmented[column][column];
-        for (double& value : augmented[column]) {
-            value /= divisor;
-        }
-        for (std::size_t row = 0; row < size; ++row) {
-            if (row == column) {
-                continue;
-            }
-            const double factor = augmented[row][column];
-            for (std::size_t value = 0; value < size * 2; ++value) {
-                augmented[row][value] -= factor * augmented[column][value];
-            }
-        }
-    }
-    for (std::size_t row = 0; row < size; ++row) {
-        for (std::size_t column = 0; column < size; ++column) {
-            inverse[row][column] = augmented[row][size + column];
         }
     }
     return true;
 }
 
-double two_sided_p(double statistic, double degrees_of_freedom)
+// 由上三角 R 直接计算 (X'X)⁻¹ = R⁻¹ (R⁻¹)ᵀ，全程不构造 X'X。
+bool invert_upper(const Matrix& r, Matrix& r_inv)
 {
-    return std::clamp(2.0 * student_t_cdf(
-        -std::abs(statistic), degrees_of_freedom), 0.0, 1.0);
+    const std::size_t p = r.size();
+    if (p == 0) {
+        return false;
+    }
+    r_inv.assign(p, std::vector<double>(p, 0.0));
+    for (std::size_t col = 0; col < p; ++col) {
+        std::vector<double> e(p, 0.0);
+        e[col] = 1.0;
+        std::vector<double> sol;
+        if (!solve_upper_triangular(r, e, sol)) {
+            return false;
+        }
+        for (std::size_t row = 0; row <= col; ++row) {
+            r_inv[row][col] = sol[row];
+        }
+    }
+    return true;
 }
 
 // x_j = origin_j + 2^e_j z_j, y = origin_y + 2^e_y w.
@@ -211,19 +342,13 @@ struct RegressionUnits {
         : y(response)
     {
         scaled_y.reserve(response.size());
-        for (double value : response) {
+        for (const double value : response) {
             scaled_y.push_back(y(value));
         }
-        for (std::size_t j = 1; j < design.front().size(); ++j) {
-            double low = design.front()[j];
-            double high = low;
-            for (const auto& row : design) {
-                low = std::min(low, row[j]);
-                high = std::max(high, row[j]);
-            }
-            columns.emplace_back(low, high);
-            for (auto& row : design) {
-                row[j] = columns.back()(row[j]);
+        for (std::size_t j = 1; j < design.size(); ++j) {
+            columns.emplace_back(design[j]);
+            for (auto& value : design[j]) {
+                value = columns.back()(value);
             }
         }
     }
@@ -242,24 +367,26 @@ struct RegressionUnits {
         return static_cast<double>(y.origin + std::ldexp(sum.value(), y.exponent));
     }
 
-    Matrix original_inverse(const Matrix& inverse) const
+    Matrix original_inverse(Matrix inverse_r) const
     {
-        // In B inverse B', only the intercept row of B is non-diagonal.
-        Matrix out = inverse;
-        detail::CompensatedSum diagonal;
-        for (std::size_t j = 0; j < columns.size(); ++j) {
-            detail::CompensatedSum row;
-            for (std::size_t i = 0; i < columns.size(); ++i) {
-                row.add(static_cast<long double>(intercept_weight(i)) * inverse[i][j]);
-                if (i != 0 && j != 0) {
-                    out[i][j] = detail::restore_moment(
-                        inverse[i][j], -columns[i].exponent - columns[j].exponent);
-                }
+        // Transform R^-1 before its Gram product. A squared row norm keeps the
+        // intercept variance nonnegative even when large translations cancel.
+        const auto p = columns.size();
+        for (std::size_t j = 0; j < p; ++j) {
+            detail::CompensatedSum sum;
+            for (std::size_t i = 0; i <= j; ++i) {
+                sum.add(static_cast<long double>(intercept_weight(i)) * inverse_r[i][j]);
             }
-            diagonal.add(row.value() * intercept_weight(j));
-            out[0][j] = out[j][0] = detail::restore_moment(row.value(), -columns[j].exponent);
+            inverse_r[0][j] = static_cast<double>(sum.value());
         }
-        out[0][0] = static_cast<double>(diagonal.value());
+        Matrix out(p, std::vector<double>(p));
+        for (std::size_t i = 0; i < p; ++i) {
+            for (std::size_t j = i; j < p; ++j) {
+                out[i][j] = out[j][i] = detail::restore_moment(
+                    dot_from(inverse_r[i], inverse_r[j], j),
+                    -columns[i].exponent - columns[j].exponent);
+            }
+        }
         return out;
     }
 
@@ -283,141 +410,26 @@ struct RegressionUnits {
     }
 };
 
-std::optional<double> regression_rss(
-    const std::vector<double>& response,
-    const std::vector<std::vector<double>>& full_design,
-    const std::vector<std::size_t>& predictor_indices)
-{
-    if (response.empty() || full_design.size() != response.size()) {
-        return std::nullopt;
-    }
-    const std::size_t observation_count = response.size();
-    const std::size_t parameter_count = predictor_indices.size() + 1;
-    if (observation_count < parameter_count) {
-        return std::nullopt;
-    }
-    Matrix design(observation_count, std::vector<double>(parameter_count, 1.0));
-    for (std::size_t row = 0; row < observation_count; ++row) {
-        for (std::size_t index = 0; index < predictor_indices.size(); ++index) {
-            const std::size_t column = predictor_indices[index] + 1; // skip intercept
-            if (column >= full_design[row].size() || !std::isfinite(full_design[row][column])
-                || !std::isfinite(response[row])) {
-                return std::nullopt;
-            }
-            design[row][index + 1] = full_design[row][column];
-        }
-    }
-    Matrix q(observation_count, std::vector<double>(parameter_count, 0.0));
-    Matrix r(parameter_count, std::vector<double>(parameter_count, 0.0));
-    for (std::size_t column = 0; column < parameter_count; ++column) {
-        std::vector<double> vector(observation_count, 0.0);
-        for (std::size_t row = 0; row < observation_count; ++row) {
-            vector[row] = design[row][column];
-        }
-        for (std::size_t previous = 0; previous < column; ++previous) {
-            double projection = 0.0;
-            for (std::size_t row = 0; row < observation_count; ++row) {
-                projection += q[row][previous] * vector[row];
-            }
-            r[previous][column] = projection;
-            for (std::size_t row = 0; row < observation_count; ++row) {
-                vector[row] -= projection * q[row][previous];
-            }
-        }
-        double norm = 0.0;
-        for (const double value : vector) {
-            norm += value * value;
-        }
-        norm = std::sqrt(norm);
-        if (norm < 1.0e-10) {
-            return std::nullopt;
-        }
-        r[column][column] = norm;
-        for (std::size_t row = 0; row < observation_count; ++row) {
-            q[row][column] = vector[row] / norm;
-        }
-    }
-    std::vector<double> q_transposed_y(parameter_count, 0.0);
-    for (std::size_t column = 0; column < parameter_count; ++column) {
-        for (std::size_t row = 0; row < observation_count; ++row) {
-            q_transposed_y[column] += q[row][column] * response[row];
-        }
-    }
-    std::vector<double> coefficients(parameter_count, 0.0);
-    for (std::size_t index = parameter_count; index-- > 0;) {
-        double value = q_transposed_y[index];
-        for (std::size_t next = index + 1; next < parameter_count; ++next) {
-            value -= r[index][next] * coefficients[next];
-        }
-        coefficients[index] = value / r[index][index];
-    }
-    double rss = 0.0;
-    for (std::size_t row = 0; row < observation_count; ++row) {
-        double fitted = 0.0;
-        for (std::size_t column = 0; column < parameter_count; ++column) {
-            fitted += design[row][column] * coefficients[column];
-        }
-        const double residual = response[row] - fitted;
-        rss += residual * residual;
-    }
-    return rss;
-}
-
 void populate_regression_anova_effects(
-    RegressionResult& result,
-    const std::vector<double>& response,
-    const std::vector<std::vector<double>>& full_design,
-    const std::vector<std::string>& predictor_labels)
+    RegressionResult& result, const std::vector<double>& qty,
+    const std::vector<double>& coefficients, const std::vector<double>& covariance_diagonal)
 {
-    if (result.predictor_count == 0 || has_diagnostic_code(
-            result.diagnostics, "rank_deficient_design")) {
-        return;
-    }
     const double error_df = static_cast<double>(
         result.observation_count - result.predictor_count - 1);
     const bool inference_available = error_df > 0.0 && result.error_mean_square > 0.0;
-    std::vector<std::size_t> sequential_indices;
-    std::optional<double> previous_rss = result.total_sum_of_squares;
-    for (std::size_t predictor = 0; predictor < result.predictor_count; ++predictor) {
-        sequential_indices.push_back(predictor);
+    for (std::size_t j = 1; j < coefficients.size(); ++j) {
         RegressionAnovaEffect effect;
-        effect.term = predictor_labels.empty()
-            ? "X" + std::to_string(predictor + 1)
-            : predictor_labels[predictor];
-        effect.degrees_of_freedom = 1;
-        const std::optional<double> current_rss =
-            regression_rss(response, full_design, sequential_indices);
-        if (!current_rss.has_value() || !previous_rss.has_value()) {
-            effect.estimable = false;
-            result.anova_effects.push_back(effect);
-            add_warning(result.diagnostics, "regression_anova_not_estimable",
-                        effect.term + " 的顺序平方和不可估计。");
-            continue;
+        effect.term = result.coefficients[j].term;
+        // For one coefficient per effect the extra sum of squares is beta^2/Cjj.
+        // Neither a reduced refit nor subtracting two nearly equal RSS is needed.
+        effect.sequential_sum_of_squares = qty[j] * qty[j];
+        effect.adjusted_sum_of_squares = coefficients[j] * coefficients[j] / covariance_diagonal[j];
+        effect.mean_square = effect.adjusted_sum_of_squares;
+        if (inference_available) {
+            effect.f_statistic = *effect.mean_square / result.error_mean_square;
+            effect.p_value = f_right_tail(*effect.f_statistic, 1.0, error_df);
         }
-        effect.sequential_sum_of_squares =
-            std::max(0.0, *previous_rss - *current_rss);
-        previous_rss = current_rss;
-
-        std::vector<std::size_t> reduced_indices;
-        for (std::size_t index = 0; index < result.predictor_count; ++index) {
-            if (index != predictor) {
-                reduced_indices.push_back(index);
-            }
-        }
-        const std::optional<double> reduced_rss =
-            regression_rss(response, full_design, reduced_indices);
-        if (!reduced_rss.has_value()) {
-            effect.estimable = false;
-        } else {
-            effect.adjusted_sum_of_squares =
-                std::max(0.0, *reduced_rss - result.error_sum_of_squares);
-            effect.mean_square = *effect.adjusted_sum_of_squares;
-            if (inference_available) {
-                effect.f_statistic = *effect.mean_square / result.error_mean_square;
-                effect.p_value = f_right_tail(*effect.f_statistic, 1.0, error_df);
-            }
-        }
-        result.anova_effects.push_back(effect);
+        result.anova_effects.push_back(std::move(effect));
     }
     if (result.predictor_count > 1 && inference_available) {
         add_warning(result.diagnostics, "regression_seq_adj_may_differ",
@@ -435,7 +447,7 @@ RegressionResult fit_linear_regression(
     const std::vector<std::size_t>& source_rows)
 {
     RegressionResult result;
-    result.evidence.method_version = "2";
+    result.evidence.method_version = "3";
     result.evidence.assumption_status = "not_verified";
     result.evidence.confidence_level = confidence_level;
     result.evidence.source_rows = source_rows;
@@ -481,8 +493,7 @@ RegressionResult fit_linear_regression(
                     "误差自由度 N-p-1 ≤ 0，不输出 t、F 与 P。");
     }
 
-    Matrix design(result.observation_count,
-                  std::vector<double>(parameter_count, 1.0));
+    Matrix design(parameter_count, std::vector<double>(result.observation_count, 1.0));
     for (std::size_t row = 0; row < result.observation_count; ++row) {
         if (!std::isfinite(response[row])) {
             add_error(result.diagnostics, "invalid_response",
@@ -495,7 +506,7 @@ RegressionResult fit_linear_regression(
                           "预测变量必须全部为有限数值。");
                 return result;
             }
-            design[row][column + 1] = predictors[row][column];
+            design[column + 1][row] = predictors[row][column];
         }
         if (predictor_count == 1) {
             result.simple_predictor_values.push_back(predictors[row][0]);
@@ -503,88 +514,58 @@ RegressionResult fit_linear_regression(
     }
 
     const RegressionUnits units(design, response);
-    Matrix q(result.observation_count,
-             std::vector<double>(parameter_count, 0.0));
-    Matrix r(parameter_count, std::vector<double>(parameter_count, 0.0));
-    for (std::size_t column = 0; column < parameter_count; ++column) {
-        std::vector<double> vector(result.observation_count, 0.0);
-        for (std::size_t row = 0; row < result.observation_count; ++row) {
-            vector[row] = design[row][column];
+    auto qr = householder_qr(std::move(design), units.scaled_y);
+    std::vector<double> coefficients;
+    Matrix inverse_r;
+    if (qr.rank != parameter_count || !solve_upper_triangular(qr.r, qr.qty, coefficients)
+        || !invert_upper(qr.r, inverse_r)) {
+        add_error(result.diagnostics, "rank_deficient_design",
+                  "设计矩阵存在常量或数值上无法区分的预测变量。");
+        if (qr.rank > 0 && qr.rank < parameter_count) {
+            const auto term = predictor_labels.empty()
+                ? "X" + std::to_string(qr.rank) : predictor_labels[qr.rank - 1];
+            result.diagnostics.back().message += "请先检查 " + term + " 与前面各列的关系。";
         }
-        for (std::size_t previous = 0; previous < column; ++previous) {
-            double projection = 0.0;
-            for (std::size_t row = 0; row < result.observation_count; ++row) {
-                projection += q[row][previous] * vector[row];
-            }
-            r[previous][column] = projection;
-            for (std::size_t row = 0; row < result.observation_count; ++row) {
-                vector[row] -= projection * q[row][previous];
-            }
-        }
-        double norm = 0.0;
-        for (const double value : vector) {
-            norm += value * value;
-        }
-        norm = std::sqrt(norm);
-        if (norm < 1.0e-10) {
-            add_error(result.diagnostics, "rank_deficient_design",
-                      "设计矩阵存在完全共线或常量预测变量。");
-            result.diagnostics_summary.rules.push_back({
-                "rank_deficiency", "triggered",
-                "设计矩阵秩亏，已拒绝拟合。", {},
-                "秩亏时不要解释系数；先检查常量列或完全共线预测变量。"});
-            return result;
-        }
-        r[column][column] = norm;
-        for (std::size_t row = 0; row < result.observation_count; ++row) {
-            q[row][column] = vector[row] / norm;
-        }
-    }
-
-    std::vector<double> q_transposed_y(parameter_count, 0.0);
-    for (std::size_t column = 0; column < parameter_count; ++column) {
-        for (std::size_t row = 0; row < result.observation_count; ++row) {
-            q_transposed_y[column] += q[row][column] * units.scaled_y[row];
-        }
-    }
-    std::vector<double> coefficients(parameter_count, 0.0);
-    for (std::size_t index = parameter_count; index-- > 0;) {
-        double value = q_transposed_y[index];
-        for (std::size_t next = index + 1; next < parameter_count; ++next) {
-            value -= r[index][next] * coefficients[next];
-        }
-        coefficients[index] = value / r[index][index];
-    }
-
-    Matrix cross_product(parameter_count,
-                         std::vector<double>(parameter_count, 0.0));
-    for (const auto& row : design) {
-        for (std::size_t first = 0; first < parameter_count; ++first) {
-            for (std::size_t second = 0; second < parameter_count; ++second) {
-                cross_product[first][second] += row[first] * row[second];
-            }
-        }
-    }
-    Matrix cross_inverse;
-    if (!invert_matrix(cross_product, cross_inverse)) {
-        add_error(result.diagnostics, "singular_covariance_matrix",
-                  "无法计算回归系数协方差矩阵。");
+        result.diagnostics_summary.rules.push_back({
+            "rank_deficiency", "triggered",
+            "设计矩阵秩亏，已拒绝拟合。", {},
+            "请检查常量列或线性相关的预测变量。"});
         return result;
     }
-    result.xtx_inverse = units.original_inverse(cross_inverse);
+    std::vector<double> covariance_diagonal(parameter_count);
+    std::vector<double> lengths(parameter_count);
+    for (std::size_t j = 1; j < parameter_count; ++j) {
+        covariance_diagonal[j] = static_cast<double>(dot_from(inverse_r[j], inverse_r[j], j));
+        long double square = 0.0L;
+        for (std::size_t i = 1; i <= j; ++i) {
+            square += static_cast<long double>(qr.r[i][j]) * qr.r[i][j];
+        }
+        lengths[j] = std::sqrt(square);
+    }
+    result.standardized_condition_number = standardized_condition(qr.r, lengths);
+    if (!result.standardized_condition_number) {
+        add_warning(result.diagnostics, "condition_not_converged",
+                    "标准化条件数未收敛，请结合各项 VIF 检查共线性。");
+    }
+    result.xtx_inverse = units.original_inverse(std::move(inverse_r));
 
     const double response_mean = detail::measurement_mean(units.scaled_y);
     detail::CompensatedSum total_ss;
     detail::CompensatedSum residual_ss;
     result.observations.reserve(result.observation_count);
-    std::vector<double> leverages(result.observation_count, 0.0);
     for (std::size_t row = 0; row < result.observation_count; ++row) {
-        double fitted = 0.0;
-        for (std::size_t column = 0; column < parameter_count; ++column) {
-            fitted += design[row][column] * coefficients[column];
-            leverages[row] += q[row][column] * q[row][column];
+        if (row % 4096 == 0) {
+            check_analysis_cancellation();
         }
-        const double residual = units.scaled_y[row] - fitted;
+        long double projection = 0.0L;
+        double leverage = 0.0;
+        for (std::size_t j = 0; j < parameter_count; ++j) {
+            const double q = qr.q[j][row];
+            projection += static_cast<long double>(q) * qr.qty[j];
+            leverage += q * q;
+        }
+        const double fitted = static_cast<double>(projection);
+        const double residual = static_cast<double>(units.scaled_y[row] - projection);
         const double difference = units.scaled_y[row] - response_mean;
         total_ss.add(difference * difference);
         residual_ss.add(residual * residual);
@@ -593,13 +574,32 @@ RegressionResult fit_linear_regression(
         observation.response = response[row];
         observation.fitted = fitted;
         observation.residual = residual;
-        observation.leverage = leverages[row];
+        observation.leverage = std::min(1.0, leverage);
         result.observations.push_back(observation);
     }
+    qr.q.clear();
     result.total_sum_of_squares = static_cast<double>(total_ss.value());
     result.error_sum_of_squares = static_cast<double>(residual_ss.value());
-    result.regression_sum_of_squares = std::max(
-        0.0, result.total_sum_of_squares - result.error_sum_of_squares);
+    // A backward-error bound on the projection, in scaled response units.
+    // Use one decision for inference, ANOVA, PRESS and influence diagnostics.
+    const double roundoff = 8.0 * std::numeric_limits<double>::epsilon();
+    const long double response_energy = total_ss.value()
+        + static_cast<long double>(response_mean) * response_mean * result.observation_count;
+    const bool exact_linear_fit = residual_ss.value()
+        <= roundoff * roundoff * parameter_count * response_energy;
+    if (exact_linear_fit) {
+        result.error_sum_of_squares = 0.0;
+        for (std::size_t i = 0; i < result.observations.size(); ++i) {
+            result.observations[i].residual = 0.0;
+            result.observations[i].fitted = units.scaled_y[i];
+        }
+    }
+    // Subtracting RSS from SST loses the entire signal when R² is tiny.
+    result.regression_sum_of_squares = exact_linear_fit
+        ? result.total_sum_of_squares : static_cast<double>(dot_from(qr.qty, qr.qty, 1));
+    result.r_squared = result.total_sum_of_squares > 0.0
+        ? std::clamp(result.regression_sum_of_squares / result.total_sum_of_squares, 0.0, 1.0)
+        : std::numeric_limits<double>::quiet_NaN();
     const double error_df = static_cast<double>(
         result.observation_count - parameter_count);
     result.evidence.degrees_of_freedom = error_df;
@@ -608,8 +608,6 @@ RegressionResult fit_linear_regression(
         result.residual_standard_deviation = std::sqrt(result.error_mean_square);
         result.regression_mean_square = result.regression_sum_of_squares
             / static_cast<double>(predictor_count);
-        result.r_squared = result.total_sum_of_squares > 0.0
-            ? 1.0 - result.error_sum_of_squares / result.total_sum_of_squares : 0.0;
         result.adjusted_r_squared = 1.0
             - (1.0 - result.r_squared)
                 * static_cast<double>(result.observation_count - 1) / error_df;
@@ -620,16 +618,13 @@ RegressionResult fit_linear_regression(
                 result.f_statistic, static_cast<double>(predictor_count), error_df);
         } else {
             add_warning(result.diagnostics, "zero_error_variance",
-                        "残差均方为零，模型 F 和系数 t 检验不可用。");
+                        "残差处于浮点舍入范围，模型 F 和系数 t 检验不可用。");
         }
-    } else {
-        result.r_squared = result.total_sum_of_squares > 0.0
-            ? 1.0 - result.error_sum_of_squares / result.total_sum_of_squares : 0.0;
     }
 
     const bool estimable = inference_available && result.error_mean_square > 0.0;
     const double critical = estimable
-        ? student_t_quantile(0.5 + confidence_level / 2.0, error_df)
+        ? -student_t_quantile((1.0 - confidence_level) / 2.0, error_df)
         : std::numeric_limits<double>::quiet_NaN();
     for (std::size_t index = 0; index < parameter_count; ++index) {
         RegressionCoefficient coefficient;
@@ -642,7 +637,7 @@ RegressionResult fit_linear_regression(
             : detail::restore_moment(coefficients[index], exponent);
         if (estimable) {
             const double diagonal = index == 0 ? result.xtx_inverse[0][0]
-                                                : cross_inverse[index][index];
+                                                : covariance_diagonal[index];
             const double se = result.residual_standard_deviation * std::sqrt(std::max(0.0, diagonal));
             coefficient.standard_error = detail::restore_moment(se, exponent);
             if (se > 0.0) {
@@ -659,27 +654,15 @@ RegressionResult fit_linear_regression(
                 + critical * coefficient.standard_error;
         }
         if (index > 0) {
-            long double predictor_mean = 0.0L;
-            for (const auto& row : design) {
-                predictor_mean += row[index];
-            }
-            predictor_mean /= static_cast<long double>(design.size());
-            long double centered_sum_squares = 0.0L;
-            for (const auto& row : design) {
-                const long double difference = row[index] - predictor_mean;
-                centered_sum_squares += difference * difference;
-            }
-            coefficient.vif = cross_inverse[index][index]
-                * static_cast<double>(centered_sum_squares);
-            if (coefficient.vif.has_value() && *coefficient.vif > 5.0) {
-                add_warning(result.diagnostics, "collinearity_investigation",
-                            "VIF>5 提示共线性调查，不会自动删除预测变量。");
+            coefficient.vif = std::max(1.0, covariance_diagonal[index] * lengths[index] * lengths[index]);
+            if (*coefficient.vif > 5.0) {
+                result.diagnostics.push_back({DiagnosticMessage::Severity::warning,
+                    "collinearity_investigation", coefficient.term
+                    + " 的 VIF 超过 5，建议核对相关测量列和系数稳定性。"});
             }
         }
         result.coefficients.push_back(coefficient);
     }
-    const bool exact_linear_fit = result.error_sum_of_squares
-        <= 1.0e-24 * std::max(1.0, result.total_sum_of_squares);
     for (auto& observation : result.observations) {
         const double residual_scale = result.residual_standard_deviation
             * std::sqrt(std::max(1.0e-15, 1.0 - observation.leverage));
@@ -748,7 +731,8 @@ RegressionResult fit_linear_regression(
     }
     result.durbin_watson =
         result.error_sum_of_squares > 0.0
-            ? successive_difference_sum / result.error_sum_of_squares : 0.0;
+            ? successive_difference_sum / result.error_sum_of_squares
+            : std::numeric_limits<double>::quiet_NaN();
     result.diagnostics_summary.durbin_watson = result.durbin_watson;
 
     std::vector<double> residuals;
@@ -819,7 +803,13 @@ RegressionResult fit_linear_regression(
             "residual_normality", "not_computed", std::nullopt, std::nullopt,
             "残差正态性未计算。"});
     }
-    apply_durbin_watson_critical(result, result.predictor_count);
+    if (exact_linear_fit) {
+        result.diagnostics_summary.assumptions.push_back({
+            "residual_independence", "not_computed", std::nullopt, std::nullopt,
+            "没有可辨别的残差波动，无法计算 Durbin-Watson。"});
+    } else {
+        apply_durbin_watson_critical(result, result.predictor_count);
+    }
     result.diagnostics_summary.assumptions.push_back({
         "homoscedasticity", "not_verified", std::nullopt, std::nullopt,
         "方差齐性主要依据残差对拟合值图，当前不单独给出数值判定。"});
@@ -907,8 +897,7 @@ RegressionResult fit_linear_regression(
         collinear ? "至少一个预测变量 VIF>5。" : "未发现 VIF>5 的预测变量。",
         {},
         "VIF>5 只提示共线性调查，不会自动删除变量。"});
-    populate_regression_anova_effects(
-        result, units.scaled_y, design, predictor_labels);
+    populate_regression_anova_effects(result, qr.qty, coefficients, covariance_diagonal);
     units.restore_sums(result);
     return result;
 }

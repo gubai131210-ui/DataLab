@@ -26,6 +26,8 @@ struct ValidatedClassifier {
 struct ClassificationValidation {
     std::vector<std::size_t> fold;
     std::vector<ValidatedClassifier> models;
+    // Populated only by nested K selection, indexed by outer fold.
+    std::vector<std::size_t> selected_neighbors;
     std::vector<DiagnosticMessage> diagnostics;
 };
 

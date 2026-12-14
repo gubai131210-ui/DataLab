@@ -13,6 +13,93 @@ class RegressionOutputTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void distinguishesExactFitFromWeakSignal()
+    {
+        using datalab::domain::statistics::fit_linear_regression;
+        const std::vector<std::vector<double>> x{{-1}, {1}, {-1}, {1}};
+        const auto exact = fit_linear_regression({-1, 1, -1, 1}, x);
+        QCOMPARE(exact.error_sum_of_squares, 0.0);
+        QVERIFY(!exact.model_p_value && !exact.coefficients.at(1).p_value);
+        QVERIFY(!exact.anova_effects.at(0).p_value && !exact.anova_effects.at(0).f_statistic);
+        QCOMPARE(exact.diagnostics_summary.durbin_watson_decision, std::string("not_computed"));
+        QVERIFY(!std::isfinite(exact.durbin_watson));
+        const double delta = std::ldexp(1.0, -28);
+        const auto weak = fit_linear_regression({-1-delta, -1+delta, 1-delta, 1+delta}, x);
+        QVERIFY(std::abs(weak.r_squared / (delta * delta) - 1.0) < 1e-6);
+        QCOMPARE(weak.regression_sum_of_squares, *weak.anova_effects.at(0).sequential_sum_of_squares);
+        QVERIFY(weak.f_statistic > 0 && weak.model_p_value);
+        const auto almost = fit_linear_regression({-1-delta, 1-delta, -1+delta, 1+delta}, x);
+        QVERIFY(almost.error_sum_of_squares > 0 && almost.model_p_value);
+        datalab::domain::DataTable table;
+        table.columns = {"Y", "X"};
+        table.rows = {{"-1", "-1"}, {"1", "1"}, {"-1", "-1"}, {"1", "1"}};
+        datalab::domain::AnalysisConfiguration config;
+        config.variable_columns = {0, 1};
+        const auto page = datalab::application::AnalysisService::regression(table, config);
+        QVERIFY(page.tables.size() >= 4);
+        QCOMPARE(page.tables[0].rows.at(0).at(5), std::string("*"));
+        QCOMPARE(page.tables[2].rows.at(1).at(4), std::string("*"));
+        QCOMPARE(page.tables[3].rows.at(0).back(), std::string("*"));
+        QVERIFY(page.facts.regression && !page.facts.regression->durbin_watson);
+        table.rows = {{"5", "1"}, {"5", "2"}, {"5", "3"}, {"5", "4"}};
+        const auto flat = datalab::application::AnalysisService::regression(table, config);
+        QVERIFY(flat.facts.regression && !flat.facts.regression->r_squared);
+        QVERIFY(!flat.facts.regression->durbin_watson);
+    }
+
+    void scaledCollinearityAndEffects()
+    {
+        using datalab::domain::statistics::fit_linear_regression;
+        std::vector<std::vector<double>> x;
+        std::vector<double> y;
+        for (unsigned i = 0; i < 8; ++i) {
+            const double a = (i & 1) ? 1 : -1;
+            const double b = (i & 2) ? 1 : -1;
+            const double c = (i & 4) ? 1 : -1;
+            x.push_back({a, 3 * a + b});
+            y.push_back(7 - 3 * a - 2 * b + 0.25 * c);
+        }
+        for (const int exponent : {0, -320, 320}) {
+            auto scaled = x;
+            for (auto& row : scaled) {
+                row[0] = std::ldexp(64 + row[0], exponent);
+                row[1] = std::ldexp(row[1], -exponent);
+            }
+            const auto result = fit_linear_regression(y, scaled, {"Gauge", "Copy"});
+            QVERIFY(result.standardized_condition_number);
+            QVERIFY(std::abs(*result.standardized_condition_number - 3 - std::sqrt(10.0)) < 1e-10);
+            QCOMPARE(result.coefficients.size(), std::size_t{3});
+            QVERIFY(!result.coefficients[0].vif);
+            for (std::size_t j : {1u, 2u}) {
+                QVERIFY(result.coefficients[j].vif);
+                QVERIFY(std::abs(*result.coefficients[j].vif - 10.0) < 1e-10);
+            }
+            QCOMPARE(result.anova_effects.size(), std::size_t{2});
+            const auto& a = result.anova_effects[0];
+            const auto& b = result.anova_effects[1];
+            QVERIFY(a.sequential_sum_of_squares && a.adjusted_sum_of_squares);
+            QVERIFY(b.sequential_sum_of_squares && b.adjusted_sum_of_squares);
+            QVERIFY(std::abs(*a.sequential_sum_of_squares - 72) < 1e-10);
+            QVERIFY(std::abs(*a.adjusted_sum_of_squares - 7.2) < 1e-10);
+            QVERIFY(std::abs(*b.sequential_sum_of_squares - 32) < 1e-10);
+            QVERIFY(std::abs(*b.adjusted_sum_of_squares - 32) < 1e-10);
+        }
+        for (auto& row : x) {
+            row[1] = row[0] + std::ldexp(row[1] - 3 * row[0], -18);
+        }
+        const auto close = fit_linear_regression(y, x);
+        QVERIFY(close.standardized_condition_number && close.coefficients[1].vif);
+        QVERIFY(std::abs(*close.coefficients[1].vif / (std::ldexp(1.0, 36) + 1) - 1) < 1e-8);
+        for (auto& row : x) {
+            row.push_back(row[0] - 2 * row[1]);
+        }
+        const auto bad = fit_linear_regression(y, x, {"A", "B", "Duplicate"});
+        QVERIFY(bad.coefficients.empty() && !bad.standardized_condition_number);
+        QVERIFY(std::any_of(bad.diagnostics.begin(), bad.diagnostics.end(), [](const auto& d) {
+            return d.code == "rank_deficient_design" && d.message.find("Duplicate") != std::string::npos;
+        }));
+    }
+
     void pressUsesLeaveOneOutAndRejectsUnitLeverage()
     {
         using datalab::domain::statistics::fit_linear_regression;
@@ -121,6 +208,14 @@ void RegressionOutputTest::buildsStructuredRegressionContract()
     QCOMPARE(page.method_name, std::string{"Linear Regression"});
     QCOMPARE(page.tables.size(), std::size_t{8});
     QCOMPARE(page.tables[0].title, std::string{"模型摘要"});
+    QCOMPARE(page.tables[0].headers.back(), std::string{"标准化条件数"});
+    QVERIFY(std::stod(page.tables[0].rows.front().back()) >= 1.0);
+    QCOMPARE(page.tables[2].headers.back(), std::string{"容差 1/VIF"});
+    QVERIFY(page.tables[2].rows.front().back().empty());
+    for (std::size_t i = 1; i < page.tables[2].rows.size(); ++i) {
+        const auto& row = page.tables[2].rows[i];
+        QVERIFY(std::abs(std::stod(row[6]) * std::stod(row.back()) - 1.0) < 2e-5);
+    }
     QCOMPARE(page.tables[1].title, std::string{"Durbin-Watson"});
     QCOMPARE(page.tables[3].title, std::string{"回归方差分析"});
     QCOMPARE(page.tables[4].title, std::string{"假设检查"});

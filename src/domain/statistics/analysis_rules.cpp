@@ -180,7 +180,9 @@ std::vector<AnalysisRuleSpec> reliability_rule_catalog()
 RegressionFacts regression_facts_from(const RegressionResult& result)
 {
     RegressionFacts facts;
-    facts.r_squared = result.r_squared;
+    if (std::isfinite(result.r_squared)) {
+        facts.r_squared = result.r_squared;
+    }
     facts.residual_normality_p =
         result.diagnostics_summary.residual_normality.has_value()
             ? result.diagnostics_summary.residual_normality->p_value
@@ -192,7 +194,9 @@ RegressionFacts regression_facts_from(const RegressionResult& result)
     facts.influential_count = result.diagnostics_summary.influential_count;
     facts.outlier_count = result.diagnostics_summary.outlier_count;
     facts.high_leverage_count = result.diagnostics_summary.high_leverage_count;
-    facts.durbin_watson = result.durbin_watson;
+    if (std::isfinite(result.durbin_watson)) {
+        facts.durbin_watson = result.durbin_watson;
+    }
     facts.durbin_watson_dl = result.diagnostics_summary.durbin_watson_dl;
     facts.durbin_watson_du = result.diagnostics_summary.durbin_watson_du;
     facts.durbin_watson_decision = result.diagnostics_summary.durbin_watson_decision;

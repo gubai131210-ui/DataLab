@@ -69,6 +69,10 @@ void AnalysisSetupDialogTest::switchesClassificationControls()
     QCOMPARE(folds->value(), 5);
     method->setCurrentIndex(method->findData(QStringLiteral("gaussian_nb")));
     QVERIFY(!batch->isHidden() && !folds->isHidden() && k->isHidden());
+    const int automatic = method->findData(QStringLiteral("knn_auto"));
+    QVERIFY(automatic >= 0);
+    method->setCurrentIndex(automatic);
+    QVERIFY(!batch->isHidden() && !folds->isHidden() && k->isHidden());
     method->setCurrentIndex(method->findData(QStringLiteral("lda")));
     QVERIFY(batch->isHidden() && folds->isHidden() && k->isHidden());
 
@@ -79,6 +83,10 @@ void AnalysisSetupDialogTest::switchesClassificationControls()
     datalab::domain::AnalysisConfiguration config;
     QVERIFY(command->apply(config, intent).valid);
     QVERIFY(!config.discriminant.batch_column);
+    intent.inputs["classification_method"] = "knn_auto";
+    QVERIFY(command->apply(config, intent).valid);
+    QCOMPARE(config.discriminant.method, std::string("knn_auto"));
+    QVERIFY(config.discriminant.batch_column && *config.discriminant.batch_column == 2);
     intent.inputs["classification_method"] = "compare";
     QVERIFY(command->apply(config, intent).valid);
     QVERIFY(config.discriminant.batch_column && *config.discriminant.batch_column == 2);

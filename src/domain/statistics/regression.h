@@ -107,6 +107,8 @@ struct RegressionResult {
     std::vector<RegressionObservation> observations;
     RegressionDiagnosticsSummary diagnostics_summary;
     std::vector<DiagnosticMessage> diagnostics;
+    // Spectral condition number of centered, unit-length predictor columns.
+    std::optional<double> standardized_condition_number;
 };
 
 RegressionResult fit_linear_regression(

@@ -210,6 +210,32 @@ public:
         }
     }
 
+    // Reuse one exact neighbour search for every prefix of the ordered K grid.
+    bool score_grid(const std::vector<double>& x, const Indices& labels, std::size_t truth,
+                    const Indices& grid, Indices& votes, std::vector<Indices>& hits) const
+    {
+        Heap nearest;
+        visit(0, order_.size(), 0, x, nearest);
+        if (!std::isfinite(nearest.top().distance)) {
+            return false;
+        }
+        std::fill(votes.begin(), votes.end(), 0);
+        Indices ranked(nearest.size());
+        while (!nearest.empty()) {
+            ranked[nearest.size() - 1] = labels[nearest.top().row];
+            nearest.pop();
+        }
+        std::size_t used = 0;
+        for (std::size_t j = 0; j < grid.size(); ++j) {
+            while (used < grid[j]) {
+                ++votes[ranked[used++]];
+            }
+            const auto predicted = std::max_element(votes.begin(), votes.end()) - votes.begin();
+            hits[j][truth] += static_cast<std::size_t>(predicted) == truth;
+        }
+        return true;
+    }
+
     bool predict(const std::vector<double>& x, const Indices& labels, Indices& votes,
                  std::size_t& prediction) const
     {
@@ -336,6 +362,94 @@ bool knn(const Matrix& z, const Indices& y, const Indices& train, const Indices&
     return true;
 }
 
+// The outer test rows never enter this workspace, even during scaling.
+bool select_neighbors(const Matrix& x, const Indices& y, const Indices& groups,
+                      const Indices& outer_train, const Indices& support, std::size_t& selected)
+{
+    Matrix local;
+    Indices labels, batches;
+    local.reserve(outer_train.size());
+    labels.reserve(outer_train.size());
+    for (const auto i : outer_train) {
+        local.push_back(x[i]);
+        labels.push_back(y[i]);
+        if (!groups.empty()) {
+            batches.push_back(groups[i]);
+        }
+    }
+    const std::size_t n = local.size();
+    auto folds = std::min<std::size_t>(3, *std::min_element(support.begin(), support.end()));
+    if (folds < 2) {
+        return false;
+    }
+    Indices fold;
+    if (batches.empty()) {
+        fold = stratified_folds(labels, support, folds);
+    } else {
+        fold = grouped_folds(batches, folds);
+        if (fold.empty() && folds == 3) {
+            folds = 2;
+            fold = grouped_folds(batches, folds);
+        }
+        if (fold.empty()) {
+            return false;
+        }
+    }
+
+    Indices held(folds);
+    for (const auto f : fold) {
+        ++held[f];
+    }
+    const auto limit = n - *std::max_element(held.begin(), held.end());
+    Indices grid{1, 3, 5, 9, 15, 25};
+    grid.erase(std::upper_bound(grid.begin(), grid.end(), limit), grid.end());
+    if (grid.empty()) {
+        return false;
+    }
+    const auto classes = support.size();
+    std::vector<Indices> hits(grid.size(), Indices(classes));
+    Matrix z(n);
+    Indices votes(classes);
+    for (std::size_t f = 0; f < folds; ++f) {
+        Indices train, test;
+        auto remaining = support;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (fold[i] == f) {
+                test.push_back(i);
+                --remaining[labels[i]];
+            } else {
+                train.push_back(i);
+            }
+        }
+        bool dropped = false;
+        if (std::find(remaining.begin(), remaining.end(), 0) != remaining.end()
+            || !standardize(local, train, z, dropped) || z.front().empty()) {
+            return false;
+        }
+        const NeighborSearch search(z, train, grid.back());
+        for (const auto i : test) {
+            check_cancelled();
+            if (!search.score_grid(z[i], labels, labels[i], grid, votes, hits)) {
+                return false;
+            }
+        }
+    }
+    // Compare pooled out-of-fold recall, even for validation folds missing a class.
+    long double best = -1.0L;
+    for (std::size_t j = 0; j < grid.size(); ++j) {
+        long double recall = 0.0L;
+        for (std::size_t c = 0; c < classes; ++c) {
+            recall += static_cast<long double>(hits[j][c]) / support[c];
+        }
+        const long double score = recall / classes;
+        if (score > best + 1.0e-14L) {
+            best = score;
+            selected = grid[j];
+        }
+    }
+    return true;
+}
+
 void summarize(ValidatedClassifier& model, const Indices& labels, std::size_t count)
 {
     model.classes.resize(count);
@@ -370,7 +484,8 @@ ClassificationValidation validate_classifiers(
 {
     const auto n = x.size();
     const auto folds = options.folds;
-    const bool use_knn = options.method == "compare" || options.method == "knn";
+    const bool automatic = options.method == "knn_auto";
+    const bool use_knn = automatic || options.method == "compare" || options.method == "knn";
     const bool use_nb = options.method == "compare" || options.method == "gaussian_nb";
     if (!use_knn && !use_nb) {
         return failure("cv_method", "请选择分类验证方法。");
@@ -406,7 +521,8 @@ ClassificationValidation validate_classifiers(
         return failure("cv_batches", "有效批次数少于折数，请减少折数或补充不同批次。");
     }
     for (const auto* method : {"gaussian_nb", "knn"}) {
-        if (options.method == "compare" || options.method == method) {
+        if (options.method == "compare" || options.method == method
+            || (automatic && std::string(method) == "knn")) {
             auto& model = result.models.emplace_back();
             model.score.method = method;
             model.predictions.resize(n);
@@ -430,7 +546,15 @@ ClassificationValidation validate_classifiers(
         if (std::find(sizes.begin(), sizes.end(), 0) != sizes.end()) {
             return failure("cv_missing_class", prefix + "训练集缺少类别，请检查各批次的类别分布。");
         }
-        if (use_knn && (options.neighbors == 0 || options.neighbors > train.size())) {
+        auto k = options.neighbors;
+        if (automatic) {
+            if (!select_neighbors(x, y, batches, train, sizes, k)) {
+                return failure("cv_inner_unavailable", prefix
+                    + "无法在训练数据内部选 K。请检查类别和批次覆盖、常量列及数值范围，或指定固定 K。");
+            }
+            result.selected_neighbors.push_back(k);
+        }
+        if (use_knn && (k == 0 || k > train.size())) {
             return failure("cv_neighbors", prefix + "训练集有 " + std::to_string(train.size())
                 + " 行。邻居数须为正整数且不能超过训练行数。");
         }
@@ -446,7 +570,7 @@ ClassificationValidation validate_classifiers(
         if (use_nb && !gaussian_nb(z, y, train, test, sizes, result.models.front().predictions)) {
             return range_error();
         }
-        if (use_knn && !knn(z, y, train, test, counts.size(), options.neighbors,
+        if (use_knn && !knn(z, y, train, test, counts.size(), k,
                             result.models.back().predictions)) {
             return range_error();
         }

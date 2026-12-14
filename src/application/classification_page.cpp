@@ -204,6 +204,9 @@ void append_fold_scores(OutputPage& page, const Samples& data,
     StatisticTable details;
     details.title = "各折验证结果";
     details.headers = {"模型", "验证折", "训练行数", "验证行数", "覆盖类别", "误判数", "准确率", "平衡准确率"};
+    if (!cv.selected_neighbors.empty()) {
+        details.headers.push_back("内层选定 K");
+    }
     bool missing_class = false;
     for (const auto& model : cv.models) {
         std::vector<std::size_t> support(folds * classes);
@@ -236,6 +239,9 @@ void append_fold_scores(OutputPage& page, const Samples& data,
                 std::to_string(covered) + "/" + std::to_string(classes),
                 std::to_string(n - hits), n ? percent(static_cast<double>(hits) / n) : "*",
                 covered == classes ? percent(recall_sum / classes) : "*"});
+            if (!cv.selected_neighbors.empty()) {
+                details.rows.back().push_back(std::to_string(cv.selected_neighbors[f]));
+            }
         }
     }
     if (missing_class) {
@@ -262,7 +268,9 @@ void append_validation(OutputPage& page, const DataTable& table, const Samples& 
         + "    N = " + std::to_string(facts.n) + "    " + std::to_string(cfg.folds)
         + (cfg.batch_column ? " 折 · 按批次 " + column_label(table, *cfg.batch_column)
                             : " 折 · 按类别分层");
-    if (cfg.method != "gaussian_nb") {
+    if (cfg.method == "knn_auto") {
+        page.parameter_summary += "    嵌套验证 · 训练折内按平衡准确率选 K（1、3、5、9、15、25 中可用值）";
+    } else if (cfg.method != "gaussian_nb") {
         page.parameter_summary += "    K = " + std::to_string(cfg.neighbors);
     }
     page.parameter_summary += "    训练折标准化    特征 = ";

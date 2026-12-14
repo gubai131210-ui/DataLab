@@ -219,8 +219,9 @@ std::vector<InputSpec> classification_inputs()
         {QStringLiteral("lda"), QStringLiteral("线性判别 · 训练集描述")},
         {QStringLiteral("compare"), QStringLiteral("交叉验证 · 比较两个模型")},
         {QStringLiteral("gaussian_nb"), QStringLiteral("交叉验证 · 高斯朴素贝叶斯")},
-        {QStringLiteral("knn"), QStringLiteral("交叉验证 · K 近邻")}};
-    method.help = QStringLiteral("交叉验证只用训练行估计标准化参数。重复测量同一零件时，可用零件编号作为批次。");
+        {QStringLiteral("knn"), QStringLiteral("交叉验证 · K 近邻")},
+        {QStringLiteral("knn_auto"), QStringLiteral("嵌套交叉验证 · 自动选 K")}};
+    method.help = QStringLiteral("重复测量同一零件时，可用零件编号作为批次。自动选 K 在每个训练折内按平衡准确率选择邻居数，批次不会跨折。");
     InputSpec folds{QStringLiteral("cv_folds"), QStringLiteral("验证折数"), QStringLiteral("5")};
     folds.kind = InputKind::integer;
     folds.minimum = 2;
@@ -242,7 +243,8 @@ AnalysisApplyResult apply_classification(
         settings.method = method;
     }
     if (settings.method != "lda" && settings.method != "compare"
-        && settings.method != "gaussian_nb" && settings.method != "knn") {
+        && settings.method != "gaussian_nb" && settings.method != "knn"
+        && settings.method != "knn_auto") {
         return apply_error(QStringLiteral("方法无效"), QStringLiteral("请重新选择分类方法。"),
                            QStringLiteral("classification_method"));
     }
@@ -269,7 +271,8 @@ AnalysisApplyResult apply_classification(
             }
             settings.folds = static_cast<std::size_t>(*folds);
         }
-        if (settings.method != "gaussian_nb" && !intent.line_text("cv_neighbors").empty()) {
+        if ((settings.method == "compare" || settings.method == "knn")
+            && !intent.line_text("cv_neighbors").empty()) {
             const auto k = intent.line_int("cv_neighbors");
             if (!k || *k < 1) {
                 return apply_error(QStringLiteral("邻居数无效"), QStringLiteral("请输入正整数。"),

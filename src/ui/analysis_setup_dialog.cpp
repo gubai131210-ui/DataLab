@@ -1050,7 +1050,8 @@ QWidget* AnalysisSetupDialog::add_input(const analysis_commands::InputSpec& spec
                 roles_layout_->setRowVisible(folds, validate);
             }
             if (auto* k = findChild<QSpinBox*>(QStringLiteral("cv_neighbors"))) {
-                roles_layout_->setRowVisible(k, validate && id != QStringLiteral("gaussian_nb"));
+                roles_layout_->setRowVisible(k, id == QStringLiteral("knn")
+                    || id == QStringLiteral("compare"));
             }
         };
         if (method) {
@@ -1060,7 +1061,8 @@ QWidget* AnalysisSetupDialog::add_input(const analysis_commands::InputSpec& spec
     } else if (spec.id == QStringLiteral("cv_folds") || spec.id == QStringLiteral("cv_neighbors")) {
         const auto method = line_text(QStringLiteral("classification_method"));
         roles_layout_->setRowVisible(editor, method != QStringLiteral("lda")
-            && (spec.id == QStringLiteral("cv_folds") || method != QStringLiteral("gaussian_nb")));
+            && (spec.id == QStringLiteral("cv_folds") || method == QStringLiteral("knn")
+                || method == QStringLiteral("compare")));
     }
     if (spec.id == QStringLiteral("historical_center")) {
         if (auto* sigma = findChild<QWidget*>(QStringLiteral("historical_sigma_z"))) {
