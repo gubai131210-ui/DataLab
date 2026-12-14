@@ -168,6 +168,7 @@ long double dot_from(const std::vector<double>& a, const std::vector<double>& b,
 {
     long double sum = 0.0L;
     for (std::size_t i = first; i < a.size(); ++i) {
+        if ((i & 16383u) == 0) check_analysis_cancellation();
         sum += static_cast<long double>(a[i]) * b[i];
     }
     return sum;
@@ -178,6 +179,7 @@ void reflect(const std::vector<double>& v, double beta, std::size_t k,
 {
     const long double scale = beta * dot_from(v, target, k);
     for (std::size_t i = k; i < v.size(); ++i) {
+        if ((i & 16383u) == 0) check_analysis_cancellation();
         target[i] = static_cast<double>(target[i] - scale * v[i]);
     }
 }
@@ -219,6 +221,7 @@ HouseholderQrResult householder_qr(Matrix columns, std::vector<double> rhs)
         const double scale = betas[k] * v[k];
         std::fill(v.begin(), v.begin() + k, 0.0);
         for (std::size_t i = k; i < n; ++i) {
+            if ((i & 16383u) == 0) check_analysis_cancellation();
             v[i] *= -scale;
         }
         v[k] += 1.0;
@@ -446,6 +449,7 @@ RegressionResult fit_linear_regression(
     double confidence_level,
     const std::vector<std::size_t>& source_rows)
 {
+    check_analysis_cancellation();
     RegressionResult result;
     result.evidence.method_version = "3";
     result.evidence.assumption_status = "not_verified";
@@ -470,8 +474,9 @@ RegressionResult fit_linear_regression(
                   "预测变量数量和标签数量必须有效且一致。");
         return result;
     }
-    for (const auto& row : predictors) {
-        if (row.size() != predictor_count) {
+    for (std::size_t i = 0; i < predictors.size(); ++i) {
+        if ((i & 4095u) == 0) check_analysis_cancellation();
+        if (predictors[i].size() != predictor_count) {
             add_error(result.diagnostics, "ragged_predictor_matrix",
                       "每行预测变量必须具有相同列数。");
             return result;
@@ -493,8 +498,14 @@ RegressionResult fit_linear_regression(
                     "误差自由度 N-p-1 ≤ 0，不输出 t、F 与 P。");
     }
 
-    Matrix design(parameter_count, std::vector<double>(result.observation_count, 1.0));
+    Matrix design;
+    design.reserve(parameter_count);
+    for (std::size_t j = 0; j < parameter_count; ++j) {
+        check_analysis_cancellation();
+        design.emplace_back(result.observation_count, 1.0);
+    }
     for (std::size_t row = 0; row < result.observation_count; ++row) {
+        if ((row & 4095u) == 0) check_analysis_cancellation();
         if (!std::isfinite(response[row])) {
             add_error(result.diagnostics, "invalid_response",
                       "响应变量必须全部为有限数值。");
@@ -743,7 +754,9 @@ RegressionResult fit_linear_regression(
         observation.residual = units.y.distance(observation.residual);
         residuals.push_back(observation.residual);
     }
+    check_analysis_cancellation();
     result.diagnostics_summary.residual_normality = normality_test(residuals);
+    check_analysis_cancellation();
 
     const double observation_count =
         static_cast<double>(result.observation_count);

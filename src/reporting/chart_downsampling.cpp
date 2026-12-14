@@ -124,35 +124,39 @@ std::vector<std::size_t> sample_indices(
     const std::size_t count = std::min(x.size(), y.size());
     if (count == 0) return {};
     budget = sample_budget(count, plot, budget);
-    std::size_t eligible_count = 0;
+    std::vector<std::size_t> indices;
+    indices.reserve(std::min<std::size_t>(budget, 4096));
     double minimum_x = std::numeric_limits<double>::infinity();
     double maximum_x = -minimum_x;
-    for (std::size_t index = 0; index < count; ++index) {
-        if (!sample_in_view(x, y, index, count, window, y_window)) continue;
-        ++eligible_count;
-        minimum_x = std::min(minimum_x, x[index]);
-        maximum_x = std::max(maximum_x, x[index]);
-    }
-    if (eligible_count == 0) return {};
-    std::vector<std::size_t> indices;
-    indices.reserve(std::min(eligible_count, budget));
-    if (eligible_count <= budget) {
-        for (std::size_t index = 0; index < count; ++index) {
-            if (sample_in_view(x, y, index, count, window, y_window)) indices.push_back(index);
-        }
-        return indices;
-    }
-    if (window.has_value()) {
+    std::size_t start = 0;
+    if (window) {
         minimum_x = window->first;
         maximum_x = window->second;
+        // The visible domain is known. Buffer only the first budget samples
+        // so a sparse zoom can be returned verbatim without a second scan.
+        for (; start < count; ++start) {
+            if (!sample_in_view(x, y, start, count, window, y_window)) continue;
+            if (indices.size() == budget) break;
+            indices.push_back(start);
+        }
+        if (start == count) return indices;
+    } else {
+        std::size_t eligible = 0;
+        for (std::size_t i = 0; i < count; ++i) {
+            if (!sample_in_view(x, y, i, count, window, y_window)) continue;
+            if (++eligible <= budget) indices.push_back(i);
+            minimum_x = std::min(minimum_x, x[i]);
+            maximum_x = std::max(maximum_x, x[i]);
+        }
+        if (eligible <= budget) return indices;
+        indices.clear();
     }
     const std::size_t bucket_count = std::max<std::size_t>(1, budget / 4);
     std::vector<std::size_t> first(bucket_count, count);
     std::vector<std::size_t> last(bucket_count, count);
     std::vector<std::size_t> minimum(bucket_count, count);
     std::vector<std::size_t> maximum(bucket_count, count);
-    for (std::size_t index = 0; index < count; ++index) {
-        if (!sample_in_view(x, y, index, count, window, y_window)) continue;
+    const auto include = [&](std::size_t index) {
         const double fraction = bucket_fraction(x[index], minimum_x, maximum_x);
         const std::size_t bucket = std::min(bucket_count - 1,
             static_cast<std::size_t>(fraction * static_cast<double>(bucket_count)));
@@ -160,6 +164,11 @@ std::vector<std::size_t> sample_indices(
         last[bucket] = index;
         if (minimum[bucket] == count || y[index] < y[minimum[bucket]]) minimum[bucket] = index;
         if (maximum[bucket] == count || y[index] > y[maximum[bucket]]) maximum[bucket] = index;
+    };
+    for (const std::size_t index : indices) include(index);
+    indices.clear();
+    for (std::size_t index = start; index < count; ++index) {
+        if (sample_in_view(x, y, index, count, window, y_window)) include(index);
     }
     for (std::size_t bucket = 0; bucket < bucket_count; ++bucket) {
         std::array<std::size_t, 4> candidates{

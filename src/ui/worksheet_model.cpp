@@ -357,12 +357,20 @@ bool WorksheetModel::setData(const QModelIndex& index, const QVariant& value, in
     if (column >= table_.rows[row].size()) {
         table_.rows[row].resize(column + 1);
     }
+    const auto previous_type = column < table_.column_types.size()
+        ? table_.column_types[column] : datalab::domain::ColumnType::unknown;
     table_.rows[row][column] = value.toString().toStdString();
     datalab::domain::refresh_data_table_contract(table_, {column});
     if (table_.name.empty()) {
         table_.name = "工作表1";
     }
-    emit dataChanged(index, index, {Qt::DisplayRole, Qt::EditRole});
+    if (previous_type != table_.column_types[column]) {
+        // The ordering and the cell states of the other rows can change too.
+        emit dataChanged(this->index(0, index.column()),
+                         this->index(rowCount() - 1, index.column()));
+    } else {
+        emit dataChanged(index, index, {Qt::DisplayRole, Qt::EditRole, datalab::ui::CellStateRole});
+    }
     grow_if_at_edge(index.row(), index.column());
     emit table_changed(table_);
     return true;
@@ -419,10 +427,13 @@ bool WorksheetModel::clear_cells(const QModelIndexList& indexes)
     if (table_.name.empty()) {
         table_.name = "工作表1";
     }
-    const QModelIndex top_left = index(min_row, min_column);
-    const QModelIndex bottom_right = index(max_row, max_column);
+    const auto previous_types = table_.column_types;
     datalab::domain::refresh_data_table_contract(table_);
-    emit dataChanged(top_left, bottom_right, {Qt::DisplayRole, Qt::EditRole});
+    if (previous_types != table_.column_types) {
+        min_row = 0;
+        max_row = rowCount() - 1;
+    }
+    emit dataChanged(index(min_row, min_column), index(max_row, max_column));
     emit table_changed(table_);
     return true;
 }

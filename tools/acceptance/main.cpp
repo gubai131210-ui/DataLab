@@ -1,8 +1,10 @@
+#include "desktop_session.h"
 #include "reference_check.h"
 #include "workload.h"
 
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <stdexcept>
 
 #include <QCommandLineParser>
@@ -11,12 +13,13 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
-#include <QGuiApplication>
+#include <QApplication>
+#include <QEventLoop>
+#include <QTimer>
 #include <QJsonDocument>
 #include <QStandardPaths>
 #include <QSysInfo>
 #include <QTextStream>
-#include <QThread>
 #include <QUuid>
 
 #ifdef Q_OS_WIN
@@ -149,8 +152,14 @@ qint64 suspended_ms()
 #endif
 }
 
-int run_workload(Journal& journal, int rows, int hours)
+int run_workload(Journal& journal, int rows, int hours, int cycles, bool desktop)
 {
+    std::optional<datalab::acceptance::DesktopSession> session;
+    datalab::acceptance::InspectProject inspect;
+    if (desktop) {
+        session.emplace();
+        inspect = [&session](const auto& table, const auto& page) { session->exercise(table, page); };
+    }
     QElapsedTimer clock;
     clock.start();
     const qint64 duration = hours * 3600000LL;
@@ -165,22 +174,32 @@ int run_workload(Journal& journal, int rows, int hours)
         const auto started = clock.elapsed();
         datalab::acceptance::exercise_project(rows, [&](QJsonObject event) {
             journal.append(event, cycle);
-        });
+        }, inspect);
         if (hours == 0) {
-            break;
+            if (cycle >= cycles) break;
+            continue;
         }
         // A five-minute start interval avoids hammering the local disk continuously.
         const auto next = std::min<qint64>(duration, started + 300000);
         while (clock.elapsed() < next && !journal.stop_requested()) {
-            QThread::msleep(500);
+            QEventLoop idle;
+            QTimer::singleShot(500, &idle, &QEventLoop::quit);
+            idle.exec();
         }
         const auto gap = suspended_ms() - initial_suspend;
         if (gap > 1000) {
             journal.append({{"event", "incomplete"}, {"cycles", cycle}, {"suspended_ms", gap}});
             return 2;
         }
-    } while (clock.elapsed() < duration);
-    if (hours && (cycle < 2 || journal.stop_requested())) {
+    } while (!hours || clock.elapsed() < duration);
+    inspect = {};
+    session.reset();
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    if (journal.stop_requested()) {
+        journal.append({{"event", "stopped"}, {"cycles", cycle}});
+        return 2;
+    }
+    if (hours && cycle < 2) {
         journal.append({{"event", "incomplete"}, {"cycles", cycle}});
         return 2;
     }
@@ -192,13 +211,17 @@ int run_workload(Journal& journal, int rows, int hours)
 
 int main(int argc, char** argv)
 {
-    QGuiApplication app(argc, argv);
+    QApplication app(argc, argv);
+    app.setQuitOnLastWindowClosed(false);
     QCoreApplication::setApplicationName("DataLabAcceptance");
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("DataLab 本地验收工具，仅使用临时项目和独立日志。"));
     parser.addHelpOption();
     parser.addOption({"rows", "1000 / 100000 / 500000 / 1000000", "count", "1000"});
-    parser.addOption({"hours", "0 / 24 / 72", "duration", "0"});
+    parser.addOption({"cycles", QStringLiteral("连续执行 1 至 1000 轮，不能与 --hours 同用"),
+                      "count", "1"});
+    parser.addOption({"desktop", QStringLiteral("验证工作表、后台重算、图表和项目切换")});
+    parser.addOption({"hours", "0 / 8 / 24 / 72", "duration", "0"});
     parser.addOption({"csv", QStringLiteral("脱敏 CSV 文件"), "file"});
     parser.addOption({"reference", QStringLiteral("同批次参考值 JSON 清单"), "file"});
     parser.addOption({"report-dir", QStringLiteral("验收日志目录"), "directory",
@@ -206,14 +229,19 @@ int main(int argc, char** argv)
             .filePath(QStringLiteral("DataLab验收"))});
     parser.process(app);
     const bool compare = parser.isSet("reference");
+    const bool desktop = parser.isSet("desktop");
     bool hours_ok = false;
     bool rows_ok = false;
+    bool cycles_ok = false;
+    const int cycles = parser.value("cycles").toInt(&cycles_ok);
     const int rows = parser.value("rows").toInt(&rows_ok);
     const int hours = parser.value("hours").toInt(&hours_ok);
     if (!parser.positionalArguments().isEmpty() || compare != parser.isSet("csv")
-        || (compare && (parser.isSet("rows") || parser.isSet("hours")))
+        || !cycles_ok || cycles < 1 || cycles > 1000
+        || (parser.isSet("cycles") && (compare || parser.isSet("hours")))
+        || (compare && (desktop || parser.isSet("rows") || parser.isSet("hours")))
         || !rows_ok || (rows != 1000 && rows != 100000 && rows != 500000 && rows != 1000000)
-        || !hours_ok || (hours != 0 && hours != 24 && hours != 72)) {
+        || !hours_ok || (hours != 0 && hours != 8 && hours != 24 && hours != 72)) {
         parser.showHelp(2);
     }
 
@@ -226,6 +254,9 @@ int main(int argc, char** argv)
             if (!compare) {
                 header.insert("rows", rows);
                 header.insert("hours", hours);
+                if (!hours) header.insert("requested_cycles", cycles);
+                header.insert("desktop", desktop);
+                header.insert("platform", app.platformName());
             }
             journal.append(header);
             if (compare) {
@@ -235,7 +266,7 @@ int main(int argc, char** argv)
                 journal.append(result);
                 return result.value("passed").toBool() ? 0 : 1;
             }
-            return run_workload(journal, rows, hours);
+            return run_workload(journal, rows, hours, cycles, desktop);
         } catch (const std::exception& error) {
             journal.append({{"event", "error"}, {"message", QString::fromUtf8(error.what())}});
             throw;

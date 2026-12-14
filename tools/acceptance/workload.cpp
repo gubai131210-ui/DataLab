@@ -74,7 +74,7 @@ void verify_analysis(const std::vector<domain::OutputPage>& pages, int rows)
 
 }  // namespace
 
-void exercise_project(int rows, const RecordEvent& record)
+void exercise_project(int rows, const RecordEvent& record, const InspectProject& inspect)
 {
     require(rows > 0 && rows % 5 == 0, "合成样本行数需要是 5 的正整数倍。");
     QTemporaryDir dir;
@@ -122,6 +122,9 @@ void exercise_project(int rows, const RecordEvent& record)
             verify_data(restored, rows);
             verify_analysis(pages, rows);
         });
+        if (inspect) {
+            stage("desktop", [&] { inspect(restored, pages.front()); });
+        }
         stage("export_pdf", [&] {
             const auto document = application::build_report_document(restored, pages, {});
             require(!document.pages.empty()

@@ -551,6 +551,8 @@ add_library(datalab_ui STATIC
     src/ui/worksheet_model.h
     src/ui/worksheet_sort_filter_proxy.cpp
     src/ui/worksheet_sort_filter_proxy.h
+    src/ui/clipboard_table_parser.cpp
+    src/ui/clipboard_table_parser.h
     src/ui/database_preview_model.cpp
     src/ui/database_preview_model.h
     src/ui/report_table_model.cpp
@@ -948,13 +950,27 @@ target_link_libraries(datalab_acceptance
     PUBLIC datalab_application datalab_infrastructure
     PRIVATE Qt6::Sql
 )
-add_executable(DataLabAcceptance tools/acceptance/main.cpp)
-target_link_libraries(DataLabAcceptance PRIVATE datalab_acceptance)
+add_executable(DataLabAcceptance
+    tools/acceptance/main.cpp
+    tools/acceptance/desktop_session.cpp
+    tools/acceptance/desktop_session.h
+)
+target_link_libraries(DataLabAcceptance PRIVATE datalab_acceptance datalab_ui Qt6::Concurrent)
+add_test(NAME desktop_workflow_test COMMAND DataLabAcceptance --desktop
+    --report-dir "${CMAKE_CURRENT_BINARY_DIR}/desktop-acceptance")
+set_tests_properties(desktop_workflow_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
 target_compile_definitions(DataLabAcceptance PRIVATE DATALAB_ACCEPTANCE_CONFIG="$<CONFIG>")
 if(WIN32)
     target_link_libraries(DataLabAcceptance PRIVATE psapi)
 endif()
 add_datalab_test(acceptance_workflow_test tests/acceptance_workflow_test.cpp datalab_acceptance)
+# The Windows offscreen platform does not discover system fonts on its own.
+if(WIN32 AND NOT DEFINED ENV{QT_QPA_FONTDIR} AND IS_DIRECTORY "$ENV{WINDIR}/Fonts")
+    file(TO_CMAKE_PATH "$ENV{WINDIR}/Fonts" datalab_test_fonts)
+    set_property(TEST desktop_workflow_test acceptance_workflow_test APPEND
+        PROPERTY ENVIRONMENT "QT_QPA_FONTDIR=${datalab_test_fonts}")
+endif()
 
 add_datalab_test(descriptive_statistics_test tests/descriptive_statistics_test.cpp datalab_domain)
 add_datalab_test(analytics_correctness_regression_test tests/analytics_correctness_regression_test.cpp datalab_domain)
@@ -1149,6 +1165,8 @@ register_datalab_qt_test(minitab_numerical_golden_test)
 add_datalab_test(import_state_reset_test tests/import_state_reset_test.cpp datalab_domain datalab_infrastructure)
 
 add_datalab_test(worksheet_model_test tests/worksheet_model_test.cpp datalab_ui)
+add_datalab_test(large_data_interaction_test tests/large_data_interaction_test.cpp
+    datalab_ui datalab_reporting)
 add_datalab_test(learning_center_store_test tests/learning_center_store_test.cpp datalab_application datalab_ui)
 target_link_libraries(learning_center_store_test PRIVATE Qt6::Sql)
 add_datalab_test(learning_center_worksheet_registry_test tests/learning_center_worksheet_registry_test.cpp datalab_application)
@@ -1271,6 +1289,11 @@ add_datalab_test(
     mainwindow_edit_commands_test
     tests/mainwindow_edit_commands_test.cpp
     datalab_ui
+)
+qt_add_resources(mainwindow_edit_commands_test mainwindow_test_icons
+    PREFIX "/"
+    BASE resources
+    FILES ${DATALAB_ICON_FILES}
 )
 set_tests_properties(
     mainwindow_edit_commands_test

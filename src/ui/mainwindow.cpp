@@ -19,6 +19,7 @@
 #include "ui/output_workspace.h"
 #include "ui/project_navigator.h"
 #include "ui/worksheet_model.h"
+#include "ui/clipboard_table_parser.h"
 #include "ui/worksheet_sort_filter_proxy.h"
 #include "ui/worksheet_view.h"
 #include "ui/report_preview_dialog.h"
@@ -808,12 +809,27 @@ void MainWindow::create_layout()
     data_table_->addAction(show_columns_action);
     connect(static_cast<WorksheetView*>(data_table_), &WorksheetView::header_context_menu_requested,
             this, [this](const QPoint& pos) {
-                QMenu menu(data_table_);
-                menu.addAction(commands_->get(QStringLiteral("clear_columns")));
-                menu.addAction(commands_->get(QStringLiteral("remove_columns")));
+                QMenu menu;
+                auto* sheet = static_cast<WorksheetView*>(data_table_);
+                const int column = sheet->horizontalHeader()->logicalIndexAt(pos);
+                if (column < 0) return;
+                sheet->add_sort_actions(menu, column);
+                // Opening, sorting or cancelling this menu must not select a whole column.
+                const auto add_column_action = [&](const QString& id) {
+                    QAction* command = commands_->get(id);
+                    QAction* item = menu.addAction(command->icon(), command->text());
+                    item->setEnabled(command->isEnabled());
+                    connect(item, &QAction::triggered, sheet, [sheet, column, command] {
+                        sheet->selectColumn(column);
+                        command->trigger();
+                    });
+                };
+                add_column_action(QStringLiteral("clear_columns"));
+                add_column_action(QStringLiteral("remove_columns"));
                 menu.addSeparator();
-                menu.addAction(commands_->get(QStringLiteral("clear_cells")));
-                menu.exec(data_table_->horizontalHeader()->mapToGlobal(pos));
+                add_column_action(QStringLiteral("clear_cells"));
+                connect(sheet, &QObject::destroyed, &menu, &QMenu::close);
+                menu.exec(sheet->horizontalHeader()->mapToGlobal(pos));
             });
     connect(static_cast<WorksheetView*>(data_table_), &WorksheetView::active_cell_changed,
             this, [this](const QModelIndex& index) {
@@ -1096,19 +1112,9 @@ void MainWindow::copy_selection()
     if (data_table_ == nullptr || data_table_->selectionModel() == nullptr) {
         return;
     }
-    const QModelIndexList indexes = data_table_->selectionModel()->selectedIndexes();
-    if (indexes.isEmpty()) {
-        return;
-    }
-    QModelIndexList source_indexes;
-    source_indexes.reserve(indexes.size());
-    for (const QModelIndex& index : indexes) {
-        source_indexes.push_back(
-            worksheet_sort_proxy_ != nullptr
-                ? worksheet_sort_proxy_->mapToSource(index)
-                : index);
-    }
-    const QString text = worksheet_model_->selection_tsv(source_indexes, true);
+    if (!data_table_->selectionModel()->hasSelection()) return;
+    const QString text = datalab::ui::worksheet_selection_tsv(
+        data_table_->selectionModel()->selection(), true);
     QApplication::clipboard()->setText(text);
     statusBar()->showMessage(QStringLiteral("已复制选区（含表头）。"));
 }
@@ -1323,32 +1329,24 @@ void MainWindow::paste_clipboard()
     if (text.isEmpty()) {
         return;
     }
-    QModelIndex start = data_table_->currentIndex();
-    if (worksheet_sort_proxy_ != nullptr) {
-        start = worksheet_sort_proxy_->mapToSource(start);
-    }
-    QString normalized = text;
-    while (normalized.endsWith(QLatin1Char('\n'))
-           || normalized.endsWith(QLatin1Char('\r'))) {
-        normalized.chop(1);
-    }
-    if (normalized.isEmpty()) {
+    const QModelIndex start = data_table_->currentIndex();
+    // 按 Excel 剪贴板格式解析：带引号的单元格里可以有换行和制表符。
+    const std::vector<QStringList> lines = datalab::ui::parse_clipboard_table(text);
+    if (lines.empty()) {
         return;
     }
-    const QChar delimiter = normalized.contains(QLatin1Char('\t'))
-        ? QLatin1Char('\t')
-        : QLatin1Char(',');
-    const QStringList lines = normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"))
-        .replace(QLatin1Char('\r'), QLatin1Char('\n'))
-        .split(QLatin1Char('\n'), Qt::KeepEmptyParts);
     const datalab::domain::DataTable before = table_;
     datalab::domain::DataTable after = before;
     bool hit_column_limit = false;
     bool hit_row_limit = false;
-    for (int row_offset = 0; row_offset < lines.size(); ++row_offset) {
-        const QStringList cells = lines[row_offset].split(delimiter, Qt::KeepEmptyParts);
+    for (int row_offset = 0; row_offset < static_cast<int>(lines.size()); ++row_offset) {
+        const QStringList& cells = lines[static_cast<std::size_t>(row_offset)];
+        const int row = worksheet_sort_proxy_->paste_source_row(start.row() + row_offset);
+        if (row < 0) {
+            statusBar()->showMessage(QStringLiteral("粘贴超出筛选范围，请先清除筛选。未写入数据。"));
+            return;
+        }
         for (int column_offset = 0; column_offset < cells.size(); ++column_offset) {
-            const int row = start.row() + row_offset;
             const int column = start.column() + column_offset;
             if (row < 0 || column < 0) {
                 continue;
@@ -1849,6 +1847,9 @@ void MainWindow::display_table()
     worksheet_model_->set_excluded_rows(excluded_rows());
     worksheet_model_->set_hidden_rows(hidden_rows());
     reset_worksheet_sort_to_import_order();
+    // 只按表头和前若干行估算列宽：对全表逐格量宽度在大表上要数秒。
+    constexpr int kColumnWidthSampleRows = 200;
+    data_table_->horizontalHeader()->setResizeContentsPrecision(kColumnWidthSampleRows);
     data_table_->resizeColumnsToContents();
     refresh_context_dock();
 }
@@ -1858,6 +1859,7 @@ void MainWindow::reset_worksheet_sort_to_import_order()
     if (worksheet_sort_proxy_ == nullptr || data_table_ == nullptr) {
         return;
     }
+    worksheet_sort_proxy_->set_sortable_columns({});
     worksheet_sort_proxy_->clear_sort();
     if (QHeaderView* header = data_table_->horizontalHeader()) {
         header->setSortIndicator(-1, Qt::AscendingOrder);
@@ -2762,17 +2764,10 @@ void MainWindow::run_from_spec(const QString& id)
 
 void MainWindow::exclude_selected_row()
 {
-    const QModelIndexList selected_rows = data_table_->selectionModel()->selectedRows();
-    if (selected_rows.isEmpty()) {
+    const auto rows = datalab::ui::selected_worksheet_rows(data_table_->selectionModel()->selection());
+    if (rows.empty()) {
         QMessageBox::information(this, QStringLiteral("未选择行"), QStringLiteral("请先在工作表中选择要排除的行。"));
         return;
-    }
-    std::vector<std::size_t> rows;
-    for (const QModelIndex& index : selected_rows) {
-        const std::size_t row = static_cast<std::size_t>(index.row());
-        if (std::find(rows.begin(), rows.end(), row) == rows.end()) {
-            rows.push_back(row);
-        }
     }
     const std::vector<datalab::domain::CleaningOperation> before = cleaning_operations_;
     std::vector<datalab::domain::CleaningOperation> after = before;
@@ -2808,18 +2803,11 @@ void MainWindow::clear_exclusions()
 
 void MainWindow::hide_selected_row()
 {
-    const QModelIndexList selected_rows = data_table_->selectionModel()->selectedRows();
-    if (selected_rows.isEmpty()) {
+    const auto rows = datalab::ui::selected_worksheet_rows(data_table_->selectionModel()->selection());
+    if (rows.empty()) {
         QMessageBox::information(this, QStringLiteral("未选择行"),
                                  QStringLiteral("请先在工作表中选择要隐藏的行（仅影响显示，不排除分析）。"));
         return;
-    }
-    std::vector<std::size_t> rows;
-    for (const QModelIndex& index : selected_rows) {
-        const std::size_t row = static_cast<std::size_t>(index.row());
-        if (std::find(rows.begin(), rows.end(), row) == rows.end()) {
-            rows.push_back(row);
-        }
     }
     const std::vector<datalab::domain::CleaningOperation> before = cleaning_operations_;
     std::vector<datalab::domain::CleaningOperation> after = before;

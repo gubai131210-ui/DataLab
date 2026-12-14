@@ -1,6 +1,7 @@
 #include "ui/worksheet_view.h"
 
 #include "ui/worksheet_model.h"
+#include "ui/worksheet_sort_filter_proxy.h"
 
 #include <QAbstractItemDelegate>
 #include <QAbstractItemModel>
@@ -9,6 +10,7 @@
 #include <QInputDialog>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QMenu>
 #include <QStyledItemDelegate>
 
 namespace {
@@ -77,13 +79,34 @@ WorksheetView::WorksheetView(QWidget* parent)
             });
     horizontalHeader()->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(horizontalHeader(), &QHeaderView::customContextMenuRequested,
-            this, [this](const QPoint& pos) {
-                const int section = horizontalHeader()->logicalIndexAt(pos);
-                if (section >= 0) {
-                    selectColumn(section);
-                }
-                emit header_context_menu_requested(pos);
+            this, &WorksheetView::header_context_menu_requested);
+}
+
+void WorksheetView::add_sort_actions(QMenu& menu, int column)
+{
+    auto* proxy = qobject_cast<datalab::ui::WorksheetSortFilterProxyModel*>(model());
+    auto* sheet = source_worksheet_model();
+    if (!proxy || !sheet || column < 0) return;
+    const bool has_column = static_cast<std::size_t>(column) < sheet->table().columns.size();
+    if (has_column) {
+        for (const auto order : {Qt::AscendingOrder, Qt::DescendingOrder}) {
+            auto* action = menu.addAction(order == Qt::AscendingOrder
+                ? QStringLiteral("按此列升序") : QStringLiteral("按此列降序"));
+            action->setCheckable(true);
+            action->setChecked(proxy->sortColumn() == column && proxy->sortOrder() == order);
+            action->setToolTip(QStringLiteral("仅改变显示顺序，保留原始行号和分析顺序"));
+            connect(action, &QAction::triggered, proxy, [proxy, column, order] {
+                proxy->sort(column, order);
             });
+        }
+    }
+    if (has_column || proxy->sortColumn() >= 0) {
+        auto* restore = menu.addAction(QStringLiteral("恢复导入顺序"));
+        restore->setEnabled(proxy->sortColumn() >= 0);
+        connect(restore, &QAction::triggered, proxy,
+                &datalab::ui::WorksheetSortFilterProxyModel::clear_sort);
+        menu.addSeparator();
+    }
 }
 
 bool WorksheetView::is_editing() const
@@ -105,23 +128,16 @@ void WorksheetView::scroll_source_rows_into_view(
     QAbstractProxyModel* proxy,
     const std::vector<std::size_t>& source_rows)
 {
-    if (proxy == nullptr || source_rows.empty()) {
-        return;
-    }
-    QModelIndex anchor;
+    if (!proxy || !proxy->sourceModel()) return;
+    const auto count = static_cast<std::size_t>(proxy->sourceModel()->rowCount());
     for (const std::size_t row : source_rows) {
+        if (row >= count) continue;
         const QModelIndex source = proxy->sourceModel()->index(static_cast<int>(row), 0);
         const QModelIndex mapped = proxy->mapFromSource(source);
-        if (!mapped.isValid()) {
-            continue;
-        }
+        if (!mapped.isValid()) continue;
+        setCurrentIndex(mapped);
         scrollTo(mapped, QAbstractItemView::PositionAtCenter);
-        if (!anchor.isValid()) {
-            anchor = mapped;
-        }
-    }
-    if (anchor.isValid()) {
-        setCurrentIndex(anchor);
+        break;
     }
 }
 

@@ -10,6 +10,7 @@
 #include <vector>
 
 class QKeyEvent;
+class QMenu;
 class WorksheetModel;
 
 class WorksheetView final : public QTableView {
@@ -18,6 +19,8 @@ class WorksheetView final : public QTableView {
 public:
     explicit WorksheetView(QWidget* parent = nullptr);
 
+    // Change the visible order without reordering any underlying measurements.
+    void add_sort_actions(QMenu& menu, int column);
     bool is_editing() const;
     void commit_editing();
     void scroll_source_rows_into_view(
