@@ -40,6 +40,89 @@ class NonNormalCapabilityPhase6Test final : public QObject {
     Q_OBJECT
 
 private slots:
+    void nonnormalEstimatesDoNotInheritNormalIntervals()
+    {
+        using namespace datalab::domain::statistics;
+        SpecificationLimits limits;
+        limits.lower = 0.5;
+        limits.upper = 10.0;
+        const std::vector<double> observations{1, 2, 3, 4, 5, 6};
+        auto normal = ProcessCapability::calculate(observations, 1.0, limits);
+        fill_capability_index_intervals(normal, 0.95);
+        QVERIFY(normal.cp_lower && normal.cp_upper && normal.ppk_upper);
+        QVERIFY(std::abs(*normal.cp - 9.5 / 6.0) < 1e-12);
+        QVERIFY(std::abs(*normal.cpk - 1.0) < 1e-12);
+        for (const auto* method : {"iso", "z_score"}) {
+            auto fit = ProcessCapability::calculate_nonnormal(observations, limits, "lognormal", method);
+            QVERIFY(fit.pp && fit.ppk);
+            fit.ppk_lower = normal.ppk_lower;
+            fit.ppk_upper = normal.ppk_upper;
+            fill_capability_index_intervals(fit, 0.95);
+            QVERIFY(!fit.pp_lower && !fit.pp_upper && !fit.ppk_upper && !fit.ppk_lower);
+            QVERIFY(fit.capability_ci_method.empty());
+            QVERIFY(fit.pp && fit.ppk);
+        }
+        limits.lower = 12.0;
+        const auto reversed = ProcessCapability::calculate_nonnormal(observations, limits, "weibull");
+        QVERIFY(!reversed.pp && !reversed.ppk);
+        QCOMPARE(reversed.evidence.not_computed_reason, std::string("invalid_specification"));
+    }
+
+    void histogramFollowsPositiveFitRows()
+    {
+        DataTable table;
+        table.columns = {"Value"};
+        table.rows = {{"0"}, {"1"}, {"2"}, {"-2"}, {"3"}, {"4"}, {"5"}, {"6"}, {"*"}};
+        AnalysisConfiguration cfg;
+        cfg.variable_columns = {0};
+        cfg.capability_method = "non_normal";
+        cfg.nonnormal_distribution = "lognormal";
+        cfg.specifications.upper = 8.0;
+        const auto page = AnalysisService::capability(table, cfg);
+        QVERIFY(page.facts.capability && !page.plots.empty());
+        QVERIFY(page.plots.front().values == std::vector<double>({1, 2, 3, 4, 5, 6}));
+        QVERIFY(page.plots.front().source_rows == std::vector<std::size_t>({1, 2, 4, 5, 6, 7}));
+        QVERIFY(!page.facts.capability->ppk_lower);
+        QVERIFY(!page.plots.front().overall_sigma && !page.plots.front().show_legend);
+        QVERIFY(page.plots.front().series.empty());
+        QVERIFY(!page.tables.empty());
+        const auto& process = page.tables.front().rows;
+        QVERIFY(process.size() > 3 && process[3].size() == 2);
+        QCOMPARE(process[3][0], std::string("Sample Mean"));
+        QCOMPARE(process[3][1], std::string("3.5"));
+    }
+
+    void capabilityAndSixpackShareIndividualsSigma()
+    {
+        DataTable table;
+        table.columns = {"Value"};
+        // The last MR is 29. Nelson removes it (29 > 3.267 × 6.6), while
+        // MSSD includes it and gives an upper limit above 30.
+        table.rows = {{"1"}, {"2"}, {"1"}, {"2"}, {"1"}, {"30"}};
+        AnalysisConfiguration cfg;
+        cfg.variable_columns = {0};
+        cfg.specifications.lower = 0.0;
+        cfg.specifications.upper = 40.0;
+        cfg.control.subgroup_size = 1;
+        cfg.control.moving_range_length = 2;
+        for (const std::string method : {"median_moving_range", "mssd", "average_moving_range"}) {
+            cfg.control.sigma_method = method;
+            cfg.control.use_nelson_estimate = method == "average_moving_range";
+            const auto page = AnalysisService::capability(table, cfg);
+            QVERIFY(page.plots.size() >= 2 && page.facts.capability);
+            const auto& histogram = page.plots.front();
+            const auto& individuals = page.plots.back();
+            QVERIFY(histogram.process_mean && histogram.within_sigma && !individuals.upper.empty());
+            const double ucl = *histogram.process_mean + 3.0 * *histogram.within_sigma;
+            QVERIFY(std::abs(individuals.upper.front() - ucl) < 1.0e-10);
+            QCOMPARE(page.facts.capability->stability_screen_status,
+                     std::string(method == "mssd" ? "clear" : "signals"));
+            const auto sixpack = AnalysisService::capability_sixpack(table, cfg);
+            QVERIFY(!sixpack.plots.empty() && !sixpack.plots.front().upper.empty());
+            QVERIFY(std::abs(sixpack.plots.front().upper.front() - ucl) < 1.0e-10);
+        }
+    }
+
     void box_cox_lambda_special_cases_and_limit_order()
     {
         const std::vector<double> values = {1.0, 2.0, 3.0, 4.0, 5.0};

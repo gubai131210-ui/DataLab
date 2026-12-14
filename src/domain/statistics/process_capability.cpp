@@ -282,6 +282,37 @@ void fill_observed_ppm(
     result.observed_ppm_total = *result.observed_ppm_below + *result.observed_ppm_above;
 }
 
+bool validate_specifications(ProcessCapabilityResult& result, const SpecificationLimits& specifications)
+{
+    if (!specifications.lower.has_value() && !specifications.upper.has_value()) {
+        add_error(result.diagnostics, "missing_specifications", "LSL or USL is required.");
+        result.evidence.not_computed_reason = "missing_specifications";
+        return false;
+    }
+    if (specifications.lower.has_value() && !std::isfinite(*specifications.lower)) {
+        add_error(result.diagnostics, "invalid_specification", "LSL 必须为有限数。");
+        result.evidence.not_computed_reason = "invalid_specification";
+        return false;
+    }
+    if (specifications.upper.has_value() && !std::isfinite(*specifications.upper)) {
+        add_error(result.diagnostics, "invalid_specification", "USL 必须为有限数。");
+        result.evidence.not_computed_reason = "invalid_specification";
+        return false;
+    }
+    if (specifications.target.has_value() && !std::isfinite(*specifications.target)) {
+        add_error(result.diagnostics, "invalid_target", "Target 必须为有限数，不能静默跳过。");
+        result.evidence.not_computed_reason = "invalid_target";
+        return false;
+    }
+    if (finite_limit(specifications.lower) && finite_limit(specifications.upper)
+        && *specifications.lower >= *specifications.upper) {
+        add_error(result.diagnostics, "invalid_specification", "LSL must be less than USL.");
+        result.evidence.not_computed_reason = "invalid_specification";
+        return false;
+    }
+    return true;
+}
+
 ProcessCapabilityResult normal_capability(
     double mean,
     double within_standard_deviation,
@@ -300,30 +331,7 @@ ProcessCapabilityResult normal_capability(
     add_warning(result.diagnostics, "assumption_not_verified",
                 "能力指标未验证过程稳定性和正态性；数值仅供调查，不能单独作为过程合格结论。");
 
-    if (!specifications.lower.has_value() && !specifications.upper.has_value()) {
-        add_error(result.diagnostics, "missing_specifications", "LSL or USL is required.");
-        result.evidence.not_computed_reason = "missing_specifications";
-        return result;
-    }
-    if (specifications.lower.has_value() && !std::isfinite(*specifications.lower)) {
-        add_error(result.diagnostics, "invalid_specification", "LSL 必须为有限数。");
-        result.evidence.not_computed_reason = "invalid_specification";
-        return result;
-    }
-    if (specifications.upper.has_value() && !std::isfinite(*specifications.upper)) {
-        add_error(result.diagnostics, "invalid_specification", "USL 必须为有限数。");
-        result.evidence.not_computed_reason = "invalid_specification";
-        return result;
-    }
-    if (specifications.target.has_value() && !std::isfinite(*specifications.target)) {
-        add_error(result.diagnostics, "invalid_target", "Target 必须为有限数，不能静默跳过。");
-        result.evidence.not_computed_reason = "invalid_target";
-        return result;
-    }
-    if (finite_limit(specifications.lower) && finite_limit(specifications.upper)
-        && *specifications.lower >= *specifications.upper) {
-        add_error(result.diagnostics, "invalid_specification", "LSL must be less than USL.");
-        result.evidence.not_computed_reason = "invalid_specification";
+    if (!validate_specifications(result, specifications)) {
         return result;
     }
     if (!std::isfinite(mean)) {
@@ -471,9 +479,12 @@ ProcessCapabilityResult ProcessCapability::calculate_johnson(
             valid.push_back(value);
         }
     }
-    JohnsonTransformResult transform = fit_johnson_transform(valid, p_criterion);
     ProcessCapabilityResult result;
     result.capability_method = "johnson";
+    if (!validate_specifications(result, specifications)) {
+        return result;
+    }
+    JohnsonTransformResult transform = fit_johnson_transform(valid, p_criterion);
     result.johnson_family = johnson_family_name(transform.parameters.family);
     result.transform_p_value = transform.found ? std::optional<double>(transform.p_value)
                                              : std::nullopt;
@@ -588,9 +599,14 @@ ProcessCapabilityResult ProcessCapability::calculate_nonnormal(
         result.evidence.not_computed_reason = "empty_data";
         return result;
     }
-    if (!specifications.lower.has_value() && !specifications.upper.has_value()) {
-        add_error(result.diagnostics, "missing_specifications", "LSL or USL is required.");
-        result.evidence.not_computed_reason = "missing_specifications";
+    if (!validate_specifications(result, specifications)) {
+        return result;
+    }
+    if ((distribution != "weibull" && distribution != "lognormal")
+        || (method != "iso" && method != "z_score")) {
+        add_error(result.diagnostics, "invalid_nonnormal_model",
+                  "请选择 Weibull 或对数正态分布以及 ISO 百分位法或 Z 值法。");
+        result.evidence.not_computed_reason = "invalid_nonnormal_model";
         return result;
     }
     const bool has_both = specifications.lower.has_value()
@@ -605,6 +621,8 @@ ProcessCapabilityResult ProcessCapability::calculate_nonnormal(
             positive.push_back(value);
         }
     }
+    result.sample_size = positive.size();
+    result.evidence.valid_count = positive.size();
     if (positive.size() < 2) {
         add_error(result.diagnostics, "non_positive_observation",
                   "Weibull/Lognormal 非正态能力要求观测值为正数。");
@@ -613,8 +631,6 @@ ProcessCapabilityResult ProcessCapability::calculate_nonnormal(
     }
     // Weibull / 对数正态只定义在正数上：非正值不参与拟合，N 与观测 PPM 都按参与拟合的观测计。
     const std::size_t non_positive_count = valid.size() - positive.size();
-    result.sample_size = positive.size();
-    result.evidence.valid_count = positive.size();
     if (non_positive_count > 0) {
         add_warning(result.diagnostics, "non_positive_observations_removed",
                     "有 " + std::to_string(non_positive_count)
@@ -1101,7 +1117,13 @@ void fill_capability_index_intervals(
     ProcessCapabilityResult& result, double confidence_level)
 {
     result.capability_ci_method.clear();
-    if (!(confidence_level > 0.0 && confidence_level < 1.0) || result.sample_size < 2) {
+    auto& messages = result.diagnostics;
+    messages.erase(std::remove_if(messages.begin(), messages.end(), [](const auto& msg) {
+        return msg.code == "capability_ci_not_computed" || msg.code == "nonnormal_ci_unavailable";
+    }), messages.end());
+    const bool distribution_fit = result.capability_method == "non_normal";
+    if (distribution_fit || !(confidence_level > 0.0 && confidence_level < 1.0)
+        || result.sample_size < 2) {
         // A repeat calculation with invalid inputs must not show old bounds.
         for (auto* endpoint : {&result.cp_lower, &result.cp_upper, &result.cpk_lower,
                                &result.cpk_upper, &result.cpl_lower, &result.cpl_upper,
@@ -1110,6 +1132,13 @@ void fill_capability_index_intervals(
                                &result.ppl_lower, &result.ppl_upper, &result.ppu_lower,
                                &result.ppu_upper}) {
             endpoint->reset();
+        }
+        if (distribution_fit) {
+            if (result.pp || result.ppk || result.ppl || result.ppu) {
+                add_info(result.diagnostics, "nonnormal_ci_unavailable",
+                         "非正态分布拟合仅报告能力指数点估计。正态模型的卡方和 Bissell 区间不适用。");
+            }
+            return;
         }
         add_warning(result.diagnostics, "capability_ci_not_computed",
                     "样本量不足或置信水平非法，未计算能力指数区间。");
@@ -1172,16 +1201,25 @@ void apply_capability_stability_screen(
     const DualControlChartResult dual =
         ControlCharts::individuals_moving_range_dual(observations, options);
 
-    std::size_t ooc = 0;
-    if (!dual.primary.test1_points.empty()) {
-        ooc = dual.primary.test1_points.size();
-    } else {
-        for (const auto& tests : dual.primary.triggered_tests) {
-            if (!tests.empty()) {
-                ++ooc;
-            }
-        }
+    apply_individuals_stability_screen(result, dual.primary);
+}
+
+void apply_individuals_stability_screen(
+    ProcessCapabilityResult& result,
+    const ControlChartResult& individuals)
+{
+    const auto count = individuals.plotted_values.size();
+    if (count < 2 || individuals.lower_control_limit.size() != count
+        || individuals.upper_control_limit.size() != count
+        || !std::isfinite(individuals.lower_control_limit.front())
+        || !std::isfinite(individuals.upper_control_limit.front())) {
+        result.stability_screen_status = "insufficient_n";
+        result.stability_out_of_control_count = 0;
+        add_warning(result.diagnostics, "capability_stability_insufficient_n",
+                    "I 图控制限不可用，无法初筛稳定性。请检查有效观测数和移动极差跨度。");
+        return;
     }
+    const auto ooc = individuals.test1_points.size();
     result.stability_out_of_control_count = ooc;
     if (ooc > 0) {
         result.stability_screen_status = "signals";

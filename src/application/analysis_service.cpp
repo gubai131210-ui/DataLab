@@ -14,6 +14,7 @@
 #include "domain/statistics/control_charts.h"
 #include "domain/statistics/special_cause_rule_catalog.h"
 #include "domain/statistics/descriptive_statistics.h"
+#include "domain/statistics/measurement_moments.h"
 #include "domain/statistics/process_capability.h"
 #include "domain/statistics/attribute_capability.h"
 #include "domain/statistics/quality_visuals.h"
@@ -121,6 +122,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <functional>
@@ -900,6 +902,22 @@ PlotSpec make_fitted_line_plot(
 
 // ---- capability 家族 / logistic 的页面装配辅助（阶段 2.3 薄壳化）----
 
+datalab::domain::statistics::IndividualsMovingRangeOptions individuals_sigma_options(
+    const AnalysisConfiguration& configuration)
+{
+    datalab::domain::statistics::IndividualsMovingRangeOptions options;
+    options.moving_range_length = std::max(2, configuration.control.moving_range_length);
+    if (configuration.control.sigma_method == "median_moving_range") {
+        options.method = datalab::domain::statistics::SigmaEstimateMethod::median_moving_range;
+    } else if (configuration.control.sigma_method == "mssd") {
+        options.method = datalab::domain::statistics::SigmaEstimateMethod::mssd;
+    } else {
+        options.method = datalab::domain::statistics::SigmaEstimateMethod::average_moving_range;
+    }
+    options.use_nelson_estimate = configuration.control.use_nelson_estimate;
+    return options;
+}
+
 // I-MR σ 估计方法的内部标识 → 结果页上的方法名。
 std::string individuals_sigma_method_text(const std::string& method_label)
 {
@@ -975,7 +993,8 @@ datalab::domain::OutputPage build_capability_content(
         {"LSL", format_optional(configuration.specifications.lower)},
         {"Target", format_optional(configuration.specifications.target)},
         {"USL", format_optional(configuration.specifications.upper)},
-        {"Sample Mean", format_number(capability_result.mean)},
+        {"Sample Mean", format_number(is_transformed
+            ? domain::statistics::detail::measurement_mean(extracted.values) : capability_result.mean)},
         {"Sample N", std::to_string(capability_result.sample_size)},
         {"Missing N*", std::to_string(capability_result.evidence.missing_count)},
         {"规格模式", capability_result.specification_mode.empty()
@@ -1014,7 +1033,8 @@ datalab::domain::OutputPage build_capability_content(
                 ? within_method : capability_result.within_sigma_method});
     }
     process.rows.push_back(
-        {"StDev (Overall)", format_number(capability_result.overall_standard_deviation)});
+        {"StDev (Overall)", is_transformed && !capability_result.evidence.not_computed_reason.empty()
+            ? "*" : format_number(capability_result.overall_standard_deviation)});
     process.rows.push_back(
         {"Overall σ 方法", capability_result.overall_sigma_method});
     if (!is_transformed) {
@@ -1168,11 +1188,13 @@ datalab::domain::OutputPage build_capability_content(
     hist.lsl = configuration.specifications.lower;
     hist.usl = configuration.specifications.upper;
     hist.target = configuration.specifications.target;
-    hist.process_mean = capability_result.mean;
     const bool between_within = is_between_within
         && capability_result.between_within_standard_deviation.has_value();
-    hist.overall_sigma = capability_result.overall_standard_deviation;
+    // The histogram renderer draws normal densities in the original measurement units.
+    // Neither the fitted nonnormal distribution nor Johnson's transformed moments qualify.
     if (!is_transformed) {
+        hist.process_mean = capability_result.mean;
+        hist.overall_sigma = capability_result.overall_standard_deviation;
         hist.within_sigma = between_within
             ? *capability_result.between_within_standard_deviation
             : capability_result.within_standard_deviation;
@@ -1183,15 +1205,17 @@ datalab::domain::OutputPage build_capability_content(
         within_curve.style.point_style = PlotPointStyle::none;
         within_curve.style.line_width = 1.2;
         hist.series.push_back(within_curve);
+        PlotSeries overall_curve;
+        overall_curve.label = "Overall";
+        overall_curve.style.color = "#c62828";
+        overall_curve.style.line_style = PlotLineStyle::solid;
+        overall_curve.style.point_style = PlotPointStyle::none;
+        overall_curve.style.line_width = 1.4;
+        hist.series.push_back(overall_curve);
+        hist.show_legend = true;
+    } else {
+        hist.show_legend = false;
     }
-    PlotSeries overall_curve;
-    overall_curve.label = "Overall";
-    overall_curve.style.color = "#c62828";
-    overall_curve.style.line_style = PlotLineStyle::solid;
-    overall_curve.style.point_style = PlotPointStyle::none;
-    overall_curve.style.line_width = 1.4;
-    hist.series.push_back(overall_curve);
-    hist.show_legend = true;
     page.plots.push_back(hist);
 
     if (is_johnson && !capability_result.transformed_values.empty()) {
@@ -3391,6 +3415,13 @@ OutputPage AnalysisService::regression(
         return error_page("线性回归", "Linear Regression",
                           "请选择一个响应变量和至少一个预测变量。");
     }
+    const std::set<std::size_t> selected(configuration.variable_columns.begin(),
+                                         configuration.variable_columns.end());
+    if (selected.size() != configuration.variable_columns.size()
+        || *selected.rbegin() >= table.columns.size()) {
+        return error_page("线性回归", "Linear Regression",
+                          "响应列和各预测列必须有效且互不重复。");
+    }
     const auto response = extract_numeric_column(
         table, configuration.variable_columns.front(), configuration.excluded_rows);
     std::vector<ExtractedNumericColumn> predictors;
@@ -3425,7 +3456,7 @@ OutputPage AnalysisService::regression(
         }
         predictor_summary += labels[index];
     }
-    const auto result = datalab::domain::statistics::fit_linear_regression(
+    auto result = datalab::domain::statistics::fit_linear_regression(
         response_values, predictor_values, labels,
         configuration.inference.confidence_level, aligned.source_rows);
     OutputPage page;
@@ -3438,15 +3469,9 @@ OutputPage AnalysisService::regression(
         + "    有效观测 = " + std::to_string(aligned.values.size())
         + "    置信水平 = " + format_number(configuration.inference.confidence_level);
     page.diagnostics = result.diagnostics;
-    std::size_t complete_case_drop_count = response.values.size() > aligned.values.size()
-        ? response.values.size() - aligned.values.size()
-        : 0;
-    for (const auto& predictor : predictors) {
-        if (predictor.values.size() > aligned.values.size()) {
-            complete_case_drop_count = std::max(
-                complete_case_drop_count, predictor.values.size() - aligned.values.size());
-        }
-    }
+    const std::size_t complete_case_drop_count =
+        response.total_count - response.excluded_count - aligned.values.size();
+    result.evidence.missing_count = complete_case_drop_count;
     if (complete_case_drop_count > 0) {
         page.diagnostics.push_back({
             DiagnosticMessage::Severity::warning, "missing_values",
@@ -13394,6 +13419,122 @@ OutputPage AnalysisService::kmeans(
     return finalize_page(std::move(page));
 }
 
+namespace {
+
+// A displayed threshold must still separate the same rows when copied back.
+std::string split_threshold_text(double value)
+{
+    char buffer[64];
+    const auto converted = std::to_chars(buffer, buffer + sizeof(buffer), value);
+    return converted.ec == std::errc{} ? std::string(buffer, converted.ptr)
+                                       : format_number(value, std::numeric_limits<double>::max_digits10);
+}
+
+struct SupervisedRows {
+    std::vector<std::vector<double>> predictors;
+    std::vector<double> response;
+    std::vector<std::size_t> source_rows;
+    std::vector<std::string> class_labels;
+    std::vector<std::string> predictor_names;
+    std::size_t missing_count = 0;
+    std::string error;
+};
+
+// Class membership, training data and report rows must use the very same complete cases.
+SupervisedRows supervised_rows(const DataTable& table, const AnalysisConfiguration& configuration,
+                               std::size_t response_column, const std::vector<std::size_t>& columns,
+                               bool regression)
+{
+    SupervisedRows data;
+    std::set<std::size_t> seen{response_column};
+    for (const auto column : columns) {
+        if (column >= table.columns.size() || !seen.insert(column).second) {
+            data.error = "请检查预测列，不能重复选列或把响应列用于预测。";
+            return data;
+        }
+        data.predictor_names.push_back(column_label(table, column));
+    }
+    if (response_column >= table.columns.size()) {
+        data.error = "所选响应列不存在。";
+        return data;
+    }
+    const std::set<std::size_t> excluded(configuration.excluded_rows.begin(),
+                                         configuration.excluded_rows.end());
+    std::map<std::string, std::size_t> class_index;
+    std::size_t eligible_count = 0;
+    for (std::size_t row = 0; row < table.rows.size(); ++row) {
+        const auto& cells = table.rows[row];
+        if (excluded.count(row)) {
+            continue;
+        }
+        ++eligible_count;
+        if (response_column >= cells.size() || is_missing_cell(cells[response_column])) {
+            continue;
+        }
+        std::vector<double> values;
+        values.reserve(columns.size());
+        for (const auto column : columns) {
+            if (column >= cells.size()) {
+                break;
+            }
+            double value = 0.0;
+            if (!domain::parse_finite_number(cells[column], value)) {
+                break;
+            }
+            values.push_back(value);
+        }
+        if (values.size() != columns.size()) {
+            continue;
+        }
+        const auto& cell = cells[response_column];
+        if (regression) {
+            double value = 0.0;
+            if (!domain::parse_finite_number(cell, value)) {
+                continue;
+            }
+            data.response.push_back(value);
+        } else {
+            const auto [it, added] = class_index.emplace(cell, data.class_labels.size());
+            if (added) {
+                data.class_labels.push_back(cell);
+            }
+            data.response.push_back(static_cast<double>(it->second));
+        }
+        data.predictors.push_back(std::move(values));
+        data.source_rows.push_back(row);
+    }
+    data.missing_count = eligible_count - data.source_rows.size();
+    // An out-of-bag label must not break ties by being first in the worksheet.
+    if (!regression) {
+        std::vector<std::size_t> remap(class_index.size());
+        std::size_t rank = 0;
+        for (const auto& [label, id] : class_index) {
+            data.class_labels[rank] = label;
+            remap[id] = rank++;
+        }
+        for (auto& value : data.response) {
+            value = static_cast<double>(remap[static_cast<std::size_t>(value)]);
+        }
+    }
+    if (!regression && data.class_labels.size() < 2) {
+        data.error = "剔除无效行后，分类任务至少需要两个响应类别。";
+    }
+    return data;
+}
+
+void report_supervised_rows(OutputPage& page, const SupervisedRows& data)
+{
+    page.method_metadata.valid_count = data.source_rows.size();
+    page.method_metadata.missing_count = data.missing_count;
+    if (data.missing_count > 0) {
+        page.diagnostics.push_back({
+            DiagnosticMessage::Severity::warning, "missing_values",
+            "响应或预测列存在缺失或无效值，已跳过 " + std::to_string(data.missing_count) + " 行。"});
+    }
+}
+
+}  // namespace
+
 OutputPage AnalysisService::cart_tree(
     const DataTable& table,
     const AnalysisConfiguration& configuration)
@@ -13403,87 +13544,21 @@ OutputPage AnalysisService::cart_tree(
         return error_page("CART 单树", "CART Tree",
                           "请选择响应列与至少一个数值预测列。");
     }
-    const bool is_regression = configuration.cart_tree.task == "regression";
-    const std::size_t response_column = *configuration.cart_tree.response_column;
-    const auto& predictors_cols = configuration.cart_tree.predictor_columns;
-
-    std::vector<std::string> class_labels;
-    std::map<std::string, std::size_t> class_index;
-    if (!is_regression) {
-        for (std::size_t row = 0; row < table.rows.size(); ++row) {
-            if (std::find(configuration.excluded_rows.cbegin(),
-                          configuration.excluded_rows.cend(), row)
-                != configuration.excluded_rows.cend()) {
-                continue;
-            }
-            if (response_column >= table.rows[row].size()) {
-                continue;
-            }
-            const std::string& cell = table.rows[row][response_column];
-            if (is_missing_cell(cell)) {
-                continue;
-            }
-            if (class_index.find(cell) == class_index.end()) {
-                class_index[cell] = class_labels.size();
-                class_labels.push_back(cell);
-            }
-        }
-        if (class_labels.size() < 2) {
-            return error_page("CART 单树", "CART Tree",
-                              "分类任务需要至少两个响应类别。");
-        }
+    const auto& settings = configuration.cart_tree;
+    const bool is_regression = settings.task == "regression";
+    if (!is_regression && settings.task != "classification") {
+        return error_page("CART 单树", "CART Tree", "请选择分类或回归任务。");
     }
-
-    std::vector<std::vector<double>> predictors;
-    std::vector<double> response;
-    std::vector<std::size_t> source_rows;
-    for (std::size_t row = 0; row < table.rows.size(); ++row) {
-        if (std::find(configuration.excluded_rows.cbegin(),
-                      configuration.excluded_rows.cend(), row)
-            != configuration.excluded_rows.cend()) {
-            continue;
-        }
-        if (response_column >= table.rows[row].size()) {
-            continue;
-        }
-        std::vector<double> values;
-        bool valid = true;
-        for (const std::size_t column : predictors_cols) {
-            if (column >= table.rows[row].size()) {
-                valid = false;
-                break;
-            }
-            const auto parsed = parse_numeric_cell(table.rows[row][column]);
-            if (!parsed.has_value()) {
-                valid = false;
-                break;
-            }
-            values.push_back(*parsed);
-        }
-        if (!valid) {
-            continue;
-        }
-        if (is_regression) {
-            const auto parsed = parse_numeric_cell(table.rows[row][response_column]);
-            if (!parsed.has_value()) {
-                continue;
-            }
-            response.push_back(*parsed);
-        } else {
-            const std::string& cell = table.rows[row][response_column];
-            if (is_missing_cell(cell) || class_index.find(cell) == class_index.end()) {
-                continue;
-            }
-            response.push_back(static_cast<double>(class_index[cell]));
-        }
-        predictors.push_back(std::move(values));
-        source_rows.push_back(row);
+    const auto data = supervised_rows(table, configuration, *settings.response_column,
+                                      settings.predictor_columns, is_regression);
+    if (!data.error.empty()) {
+        return error_page("CART 单树", "CART Tree", data.error);
     }
-
-    std::vector<std::string> predictor_names;
-    for (const std::size_t column : predictors_cols) {
-        predictor_names.push_back(column_label(table, column));
-    }
+    const auto& predictors = data.predictors;
+    const auto& response = data.response;
+    const auto& source_rows = data.source_rows;
+    const auto& class_labels = data.class_labels;
+    const auto& predictor_names = data.predictor_names;
     datalab::domain::statistics::CartTreeOptions options;
     options.task = is_regression
         ? datalab::domain::statistics::CartTask::regression
@@ -13503,6 +13578,7 @@ OutputPage AnalysisService::cart_tree(
         + "    深度上限 = " + std::to_string(result.max_depth)
         + "    叶数 = " + std::to_string(result.leaf_count);
     page.diagnostics = result.diagnostics;
+    report_supervised_rows(page, data);
     if (result.nodes.empty()) {
         return finalize_page(std::move(page));
     }
@@ -13524,8 +13600,7 @@ OutputPage AnalysisService::cart_tree(
             node.split_variable.has_value()
                 && *node.split_variable < predictor_names.size()
                 ? predictor_names[*node.split_variable] : "*",
-            node.split_threshold.has_value() ? format_number(*node.split_threshold)
-                                            : "*"});
+            node.split_threshold ? split_threshold_text(*node.split_threshold) : "*"});
     }
     page.tables.push_back(std::move(tree));
 
@@ -15055,58 +15130,20 @@ OutputPage AnalysisService::best_subsets_regression(
         return error_page("Best Subsets 回归", "Best Subsets Regression",
                           "请选择响应列与至少一个候选预测列。");
     }
-    const std::size_t response_column =
-        *configuration.best_subsets_regression.response_column;
-    std::vector<double> response;
-    std::vector<std::vector<double>> predictors;
-    std::vector<std::size_t> source_rows;
-    for (std::size_t row = 0; row < table.rows.size(); ++row) {
-        if (std::find(configuration.excluded_rows.cbegin(),
-                      configuration.excluded_rows.cend(), row)
-            != configuration.excluded_rows.cend()) {
-            continue;
-        }
-        if (response_column >= table.rows[row].size()) {
-            continue;
-        }
-        const auto y = parse_numeric_cell(table.rows[row][response_column]);
-        if (!y.has_value()) {
-            continue;
-        }
-        std::vector<double> values;
-        bool valid = true;
-        for (const std::size_t column :
-             configuration.best_subsets_regression.predictor_columns) {
-            if (column >= table.rows[row].size()) {
-                valid = false;
-                break;
-            }
-            const auto parsed = parse_numeric_cell(table.rows[row][column]);
-            if (!parsed.has_value()) {
-                valid = false;
-                break;
-            }
-            values.push_back(*parsed);
-        }
-        if (!valid) {
-            continue;
-        }
-        response.push_back(*y);
-        predictors.push_back(std::move(values));
-        source_rows.push_back(row);
+    const auto& settings = configuration.best_subsets_regression;
+    const auto data = supervised_rows(table, configuration, *settings.response_column,
+                                      settings.predictor_columns, true);
+    if (!data.error.empty()) {
+        return error_page("Best Subsets 回归", "Best Subsets Regression", data.error);
     }
-    std::vector<std::string> labels;
-    for (const std::size_t column :
-         configuration.best_subsets_regression.predictor_columns) {
-        labels.push_back(column_label(table, column));
-    }
+    const auto& labels = data.predictor_names;
+    const auto& source_rows = data.source_rows;
     const auto result = datalab::domain::statistics::fit_best_subsets_regression(
-        response, predictors, labels,
+        data.response, data.predictors, labels,
         configuration.best_subsets_regression.min_predictors,
         configuration.best_subsets_regression.max_predictors,
         configuration.best_subsets_regression.models_per_size,
-        configuration.inference.confidence_level > 0.0
-            ? configuration.inference.confidence_level : 0.95,
+        configuration.inference.confidence_level,
         source_rows);
     OutputPage page;
     page.id = new_id("best_subsets_regression");
@@ -15117,10 +15154,9 @@ OutputPage AnalysisService::best_subsets_regression(
         + "    候选 = " + std::to_string(result.candidate_count)
         + "    每规模模型数 = " + std::to_string(result.models_per_size);
     page.diagnostics = result.diagnostics;
-    if (source_rows.size() < table.rows.size()) {
-        page.diagnostics.push_back({
-            DiagnosticMessage::Severity::warning, "missing_values",
-            "Best Subsets 使用 complete-case，缺失或非法行已排除。"});
+    report_supervised_rows(page, data);
+    if (result.model_summaries.empty()) {
+        return finalize_page(std::move(page));
     }
     StatisticTable summary;
     summary.title = "模型摘要";
@@ -15129,7 +15165,7 @@ OutputPage AnalysisService::best_subsets_regression(
         headers.push_back(label);
     }
     headers.insert(headers.end(),
-                   {"R-sq", "R-sq(adj)", "Mallows Cp", "S"});
+                   {"R-sq", "R-sq(adj)", "Mallows Cp", "S", "R-sq(pred)"});
     summary.headers = headers;
     for (const auto& model : result.model_summaries) {
         std::vector<std::string> row;
@@ -15141,6 +15177,7 @@ OutputPage AnalysisService::best_subsets_regression(
         row.push_back(format_number(model.adjusted_r_squared));
         row.push_back(format_number(model.mallows_cp));
         row.push_back(format_number(model.s));
+        row.push_back(format_number(model.predicted_r_squared));
         summary.rows.push_back(std::move(row));
     }
     page.tables.push_back(std::move(summary));
@@ -15323,92 +15360,26 @@ OutputPage AnalysisService::random_forest(
         return error_page("随机森林", "Random Forest",
                           "请选择响应列与至少一个数值预测列。");
     }
-    const bool is_regression = configuration.random_forest.task == "regression";
-    const std::size_t response_column = *configuration.random_forest.response_column;
-    const auto& predictors_cols = configuration.random_forest.predictor_columns;
-
-    std::vector<std::string> class_labels;
-    std::map<std::string, std::size_t> class_index;
-    if (!is_regression) {
-        for (std::size_t row = 0; row < table.rows.size(); ++row) {
-            if (std::find(configuration.excluded_rows.cbegin(),
-                          configuration.excluded_rows.cend(), row)
-                != configuration.excluded_rows.cend()) {
-                continue;
-            }
-            if (response_column >= table.rows[row].size()) {
-                continue;
-            }
-            const std::string& cell = table.rows[row][response_column];
-            if (is_missing_cell(cell)) {
-                continue;
-            }
-            if (class_index.find(cell) == class_index.end()) {
-                class_index[cell] = class_labels.size();
-                class_labels.push_back(cell);
-            }
-        }
-        if (class_labels.size() < 2) {
-            return error_page("随机森林", "Random Forest",
-                              "分类任务需要至少两个响应类别。");
-        }
+    const auto& settings = configuration.random_forest;
+    const bool is_regression = settings.task == "regression";
+    if (!is_regression && settings.task != "classification") {
+        return error_page("随机森林", "Random Forest", "请选择分类或回归任务。");
     }
-
-    std::vector<std::vector<double>> predictors;
-    std::vector<double> response;
-    std::vector<std::size_t> source_rows;
-    for (std::size_t row = 0; row < table.rows.size(); ++row) {
-        if (std::find(configuration.excluded_rows.cbegin(),
-                      configuration.excluded_rows.cend(), row)
-            != configuration.excluded_rows.cend()) {
-            continue;
-        }
-        if (response_column >= table.rows[row].size()) {
-            continue;
-        }
-        std::vector<double> values;
-        bool valid = true;
-        for (const std::size_t column : predictors_cols) {
-            if (column >= table.rows[row].size()) {
-                valid = false;
-                break;
-            }
-            const auto parsed = parse_numeric_cell(table.rows[row][column]);
-            if (!parsed.has_value()) {
-                valid = false;
-                break;
-            }
-            values.push_back(*parsed);
-        }
-        if (!valid) {
-            continue;
-        }
-        if (is_regression) {
-            const auto parsed = parse_numeric_cell(table.rows[row][response_column]);
-            if (!parsed.has_value()) {
-                continue;
-            }
-            response.push_back(*parsed);
-        } else {
-            const std::string& cell = table.rows[row][response_column];
-            if (is_missing_cell(cell) || class_index.find(cell) == class_index.end()) {
-                continue;
-            }
-            response.push_back(static_cast<double>(class_index[cell]));
-        }
-        predictors.push_back(std::move(values));
-        source_rows.push_back(row);
+    const auto data = supervised_rows(table, configuration, *settings.response_column,
+                                      settings.predictor_columns, is_regression);
+    if (!data.error.empty()) {
+        return error_page("随机森林", "Random Forest", data.error);
     }
-
-    std::vector<std::string> predictor_names;
-    for (const std::size_t column : predictors_cols) {
-        predictor_names.push_back(column_label(table, column));
-    }
+    const auto& predictors = data.predictors;
+    const auto& response = data.response;
+    const auto& source_rows = data.source_rows;
+    const auto& class_labels = data.class_labels;
+    const auto& predictor_names = data.predictor_names;
     datalab::domain::statistics::RandomForestOptions options;
     options.task = is_regression
         ? datalab::domain::statistics::CartTask::regression
         : datalab::domain::statistics::CartTask::classification;
-    options.n_trees = std::max<std::size_t>(1, configuration.random_forest.n_trees);
+    options.n_trees = settings.n_trees;
     options.max_depth = configuration.random_forest.max_depth;
     options.min_leaf = configuration.random_forest.min_leaf;
     options.seed = configuration.random_forest.seed;
@@ -15426,12 +15397,8 @@ OutputPage AnalysisService::random_forest(
         + "    树数 = " + std::to_string(result.n_trees)
         + "    深度上限 = " + std::to_string(result.max_depth);
     page.diagnostics = result.diagnostics;
-    if (source_rows.size() < table.rows.size()) {
-        page.diagnostics.push_back({
-            DiagnosticMessage::Severity::warning, "missing_values",
-            "随机森林使用 complete-case（缺失≠0）；仅排除 excluded_rows，hidden≠excluded。"});
-    }
-    if (result.observation_count == 0) {
+    report_supervised_rows(page, data);
+    if (result.n_trees == 0) {
         return finalize_page(std::move(page));
     }
 
@@ -15440,16 +15407,20 @@ OutputPage AnalysisService::random_forest(
     summary.headers = {"Metric", "Value"};
     summary.rows.push_back({"N", std::to_string(result.observation_count)});
     summary.rows.push_back({"Predictors", std::to_string(result.predictor_count)});
+    summary.rows.push_back({"Features per split", std::to_string(result.features_per_split)});
     summary.rows.push_back({"Trees", std::to_string(result.n_trees)});
     summary.rows.push_back({
         is_regression ? "Train RMSE" : "Train Accuracy",
         format_number(result.train_metric)});
-    if (result.oob_metric.has_value()) {
+    if (options.compute_oob) {
+        summary.rows.push_back({"OOB N", std::to_string(result.oob_evaluated)});
+        summary.rows.push_back({"OOB Coverage (%)", format_number(
+            100.0 * static_cast<double>(result.oob_evaluated) / result.observation_count)});
         summary.rows.push_back({
             is_regression ? "OOB RMSE" : "OOB Accuracy",
-            format_number(*result.oob_metric)});
+            format_optional(result.oob_metric)});
     }
-    summary.rows.push_back({"Top Variable", result.top_variable});
+    summary.rows.push_back({"Top Variable", result.top_variable.empty() ? "*" : result.top_variable});
     summary.rows.push_back({"Disclosure", result.disclosure});
     page.tables.push_back(std::move(summary));
 
@@ -15483,6 +15454,26 @@ OutputPage AnalysisService::random_forest(
         page.tables.push_back(std::move(confusion));
     }
 
+    if (options.compute_oob) {
+        StatisticTable predictions;
+        predictions.title = "Out-of-bag Predictions";
+        predictions.headers = {"原始行", "Observed", "OOB Prediction", "OOB Trees"};
+        const auto display = [&](double value) {
+            return is_regression ? format_number(value) : class_labels[static_cast<std::size_t>(value)];
+        };
+        for (std::size_t i = 0; i < result.valid_rows.size(); ++i) {
+            const auto local = result.valid_rows[i];
+            const auto& prediction = result.oob_predictions[i];
+            const auto source = source_rows[local];
+            const auto id = source < table.row_ids.size() ? table.row_ids[source]
+                                                           : static_cast<RowId>(source + 1);
+            predictions.row_ids.push_back(id);
+            predictions.rows.push_back({
+                std::to_string(id), display(response[local]),
+                prediction ? display(*prediction) : "*", std::to_string(result.oob_counts[i])});
+        }
+        page.tables.push_back(std::move(predictions));
+    }
     domain::RandomForestFacts facts;
     facts.task = configuration.random_forest.task;
     facts.n = result.observation_count;
@@ -19006,16 +18997,7 @@ OutputPage AnalysisService::individuals_moving_range(
         return error_page("I-MR 控制图", "I-MR Chart", "I-MR 至少需要两个数值观测。");
     }
 
-    datalab::domain::statistics::IndividualsMovingRangeOptions options;
-    options.moving_range_length = std::max(2, configuration.control.moving_range_length);
-    if (configuration.control.sigma_method == "median_moving_range") {
-        options.method = datalab::domain::statistics::SigmaEstimateMethod::median_moving_range;
-    } else if (configuration.control.sigma_method == "mssd") {
-        options.method = datalab::domain::statistics::SigmaEstimateMethod::mssd;
-    } else {
-        options.method = datalab::domain::statistics::SigmaEstimateMethod::average_moving_range;
-    }
-    options.use_nelson_estimate = configuration.control.use_nelson_estimate;
+    auto options = individuals_sigma_options(configuration);
     options.special_causes =
         datalab::domain::statistics::special_cause_selection_from_configuration(
             configuration.control.enabled_special_cause_tests,
@@ -20577,7 +20559,7 @@ OutputPage AnalysisService::capability(
     const AnalysisConfiguration& configuration,
     std::vector<double>* capability_indices)
 {
-    const ExtractedNumericColumn extracted =
+    ExtractedNumericColumn extracted =
         extract_numeric_column(table, first_variable(configuration), configuration.excluded_rows);
     if (extracted.values.size() < 2) {
         return error_page("正态过程能力", "Normal Capability Analysis", "过程能力至少需要两个数值观测。");
@@ -20589,6 +20571,9 @@ OutputPage AnalysisService::capability(
 
     const int subgroup_size = configuration.control.subgroup_size.value_or(1);
     datalab::domain::statistics::ProcessCapabilityResult capability_result;
+    std::optional<domain::statistics::ControlChartResult> individuals;
+    auto imr_options = individuals_sigma_options(configuration);
+    imr_options.special_causes = {{1}, "explicit"};
     std::string within_method = "样本标准差";
     std::size_t incomplete_subgroup_count = 0;
     // 组内 σ 的自由度，供 Cp/Cpk 置信区间使用；0 表示沿用 N−1。
@@ -20608,26 +20593,18 @@ OutputPage AnalysisService::capability(
     } else {
         double within_sigma = 0.0;
         if (subgroup_size <= 1) {
-            datalab::domain::statistics::IndividualsMovingRangeOptions options;
-            options.moving_range_length = std::max(2, configuration.control.moving_range_length);
-        options.method = configuration.control.sigma_method == "median_moving_range"
-                ? datalab::domain::statistics::SigmaEstimateMethod::median_moving_range
-                : (configuration.control.sigma_method == "mssd"
-                       ? datalab::domain::statistics::SigmaEstimateMethod::mssd
-                       : datalab::domain::statistics::SigmaEstimateMethod::average_moving_range);
-            options.use_nelson_estimate = configuration.control.use_nelson_estimate;
-            const auto dual =
-                datalab::domain::statistics::ControlCharts::individuals_moving_range_dual(
-                    extracted.values, options);
+            auto dual = domain::statistics::ControlCharts::individuals_moving_range_dual(
+                extracted.values, imr_options);
+            individuals = std::move(dual.primary);
             within_sigma = dual.sigma;
             within_method = individuals_sigma_method_text(dual.sigma_method_label);
             within_degrees_of_freedom =
                 datalab::domain::statistics::capability_within_degrees_of_freedom(
-                    options.method == datalab::domain::statistics::SigmaEstimateMethod::mssd
+                    imr_options.method == datalab::domain::statistics::SigmaEstimateMethod::mssd
                         ? datalab::domain::statistics::WithinSigmaEstimator::mssd
                         : datalab::domain::statistics::WithinSigmaEstimator::moving_range,
                     extracted.values.size(), extracted.values.size(),
-                    options.moving_range_length);
+                    imr_options.moving_range_length);
         } else {
             const RowAlignedSubgroups subgroups = build_row_aligned_subgroups(
                 extracted, static_cast<std::size_t>(subgroup_size));
@@ -20679,19 +20656,48 @@ OutputPage AnalysisService::capability(
                       "组内 σ 按各子组的实际观测数计算。"});
         }
     }
-    datalab::domain::statistics::apply_capability_stability_screen(
-        capability_result, extracted.values);
+    const auto& reason = capability_result.evidence.not_computed_reason;
+    if (reason == "invalid_specification" || reason == "invalid_target"
+        || reason == "invalid_nonnormal_model" || reason == "non_positive_observation") {
+        OutputPage rejected;
+        rejected.id = new_id("cap");
+        rejected.title = "过程能力分析";
+        rejected.method_name = "Capability Analysis";
+        rejected.configuration = configuration;
+        rejected.diagnostics = capability_result.diagnostics;
+        return rejected;
+    }
+    if (configuration.capability_method == "non_normal") {
+        // The positive-support fit has already counted and reported rejected readings.
+        // Match the histogram, stability checks and source rows to its PPM denominator.
+        std::size_t kept = 0;
+        for (std::size_t i = 0; i < extracted.values.size(); ++i) {
+            if (extracted.values[i] > 0.0) {
+                extracted.values[kept] = extracted.values[i];
+                extracted.source_rows[kept++] = extracted.source_rows[i];
+            }
+        }
+        extracted.values.resize(kept);
+        extracted.source_rows.resize(kept);
+    }
+    capability_result.evidence.missing_count = extracted.missing_count;
+    if (subgroup_size <= 1) {
+        if (!individuals) {
+            individuals = domain::statistics::ControlCharts::individuals_moving_range_dual(
+                extracted.values, imr_options).primary;
+        }
+        domain::statistics::apply_individuals_stability_screen(capability_result, *individuals);
+    } else {
+        domain::statistics::apply_capability_stability_screen(capability_result, extracted.values);
+    }
     datalab::domain::statistics::apply_capability_bimodality_screen(
         capability_result, extracted.values);
     datalab::domain::statistics::apply_capability_hartigan_dip_screen(
         capability_result, extracted.values);
     datalab::domain::statistics::apply_capability_mixture_screen(
         capability_result, extracted.values);
-    const double confidence = configuration.inference.confidence_level > 0.0
-            && configuration.inference.confidence_level < 1.0
-        ? configuration.inference.confidence_level : 0.95;
     datalab::domain::statistics::fill_capability_index_intervals(
-        capability_result, confidence);
+        capability_result, configuration.inference.confidence_level);
     OutputPage page = build_capability_content(
         configuration, extracted, capability_result, subgroup_size, within_method);
     if (capability_indices != nullptr) {
@@ -20709,12 +20715,8 @@ OutputPage AnalysisService::capability(
         }
     }
 
-    if (subgroup_size <= 1) {
-        datalab::domain::statistics::IndividualsMovingRangeOptions options;
-        options.moving_range_length = std::max(2, configuration.control.moving_range_length);
-        const auto dual = datalab::domain::statistics::ControlCharts::individuals_moving_range_dual(
-            extracted.values, options);
-        page.plots.push_back(control_plot("I 图", "测量值", dual.primary, extracted.source_rows));
+    if (individuals && !individuals->upper_control_limit.empty()) {
+        page.plots.push_back(control_plot("I 图", "测量值", *individuals, extracted.source_rows));
     }
     page.analysis_command_id = "capability";
     attach_computation_traces(page, "capability");
@@ -20771,11 +20773,8 @@ OutputPage AnalysisService::capability_sixpack(
         secondary = xbar_r.secondary;
         primary_plots.push_back(control_plot("Xbar 图", "子组均值", primary, subgroup_rows));
     } else {
-        datalab::domain::statistics::IndividualsMovingRangeOptions options;
-        options.moving_range_length = std::max(2, configuration.control.moving_range_length);
-        const auto imr =
-            datalab::domain::statistics::ControlCharts::individuals_moving_range_dual(
-                extracted.values, options);
+        const auto imr = domain::statistics::ControlCharts::individuals_moving_range_dual(
+            extracted.values, individuals_sigma_options(configuration));
         primary = imr.primary;
         secondary = imr.secondary;
         primary_plots.push_back(control_plot("I 图", "测量值", primary, extracted.source_rows));

@@ -64,6 +64,8 @@ struct ControlChartResult {
     std::vector<std::string> phase_labels;
     std::vector<RowId> source_rows;
     double sigma_z = 0.0;
+    // Laney: no range exists at the start of a phase. Zero is a valid observed range.
+    std::optional<double> laney_mean_range;
     // 计算控制限所用的过程 σ（目前由 EWMA 填写；0 表示未提供）。
     double process_sigma = 0.0;
     // 第二阶段监控：只有前 estimation_point_count 个点参与估计中心线和 σ，其余点只监控。

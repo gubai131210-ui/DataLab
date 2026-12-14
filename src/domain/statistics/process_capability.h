@@ -151,6 +151,12 @@ void apply_capability_stability_screen(
     ProcessCapabilityResult& result,
     const std::vector<double>& observations);
 
+// Reuse an I chart computed with Rule 1 enabled and the selected within-sigma method.
+struct ControlChartResult;
+void apply_individuals_stability_screen(
+    ProcessCapabilityResult& result,
+    const ControlChartResult& individuals);
+
 // Histogram peak/valley screen for suspected bimodality under a single-distribution
 // capability fit. Suspected → evidence_against; clear ≠ unimodality proof.
 // evidence_type remains formula_reference (not vendor_oracle / golden).

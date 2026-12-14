@@ -196,6 +196,55 @@ void append_trace(OutputPage& page, const ValidatedClassifier& model)
     page.computation_traces.push_back(std::move(tr));
 }
 
+void append_fold_scores(OutputPage& page, const Samples& data,
+                        const domain::statistics::ClassificationValidation& cv)
+{
+    const auto folds = page.configuration.discriminant.folds;
+    const auto classes = data.labels.size();
+    StatisticTable details;
+    details.title = "各折验证结果";
+    details.headers = {"模型", "验证折", "训练行数", "验证行数", "覆盖类别", "误判数", "准确率", "平衡准确率"};
+    bool missing_class = false;
+    for (const auto& model : cv.models) {
+        std::vector<std::size_t> support(folds * classes);
+        std::vector<std::size_t> correct(folds * classes);
+        for (std::size_t i = 0; i < data.classes.size(); ++i) {
+            const auto slot = cv.fold[i] * classes + data.classes[i];
+            ++support[slot];
+            if (model.predictions[i] == data.classes[i]) {
+                ++correct[slot];
+            }
+        }
+        for (std::size_t f = 0; f < folds; ++f) {
+            std::size_t n = 0;
+            std::size_t hits = 0;
+            std::size_t covered = 0;
+            double recall_sum = 0.0;
+            for (std::size_t c = 0; c < classes; ++c) {
+                const auto slot = f * classes + c;
+                if (support[slot] == 0) {
+                    continue;
+                }
+                ++covered;
+                n += support[slot];
+                hits += correct[slot];
+                recall_sum += static_cast<double>(correct[slot]) / support[slot];
+            }
+            missing_class = missing_class || covered < classes;
+            details.rows.push_back({method_name(model.score), std::to_string(f + 1),
+                std::to_string(data.classes.size() - n), std::to_string(n),
+                std::to_string(covered) + "/" + std::to_string(classes),
+                std::to_string(n - hits), n ? percent(static_cast<double>(hits) / n) : "*",
+                covered == classes ? percent(recall_sum / classes) : "*"});
+        }
+    }
+    if (missing_class) {
+        page.diagnostics.push_back({DiagnosticMessage::Severity::info, "cv_partial_fold",
+            "部分验证折没有覆盖全部类别，该折全类别平衡准确率显示为 *。总表按所有折外预测合并计算。"});
+    }
+    page.tables.push_back(std::move(details));
+}
+
 void append_validation(OutputPage& page, const DataTable& table, const Samples& data)
 {
     const auto& cfg = page.configuration.discriminant;
@@ -253,6 +302,7 @@ void append_validation(OutputPage& page, const DataTable& table, const Samples& 
     }
     page.tables.push_back(std::move(summary));
     page.tables.push_back(std::move(classes));
+    append_fold_scores(page, data, cv);
     for (const auto& model : cv.models) {
         append_confusion(page, model, data);
     }

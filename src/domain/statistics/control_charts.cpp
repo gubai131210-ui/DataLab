@@ -210,8 +210,11 @@ void record_window(ControlChartResult& result, int test, std::size_t start, std:
     // 窗口内其余点另存为关联点，供图上高亮，不计入失控点数。
     const std::size_t slot = static_cast<std::size_t>(test - 1);
     result.special_cause_points[slot].push_back(start + count - 1);
-    for (std::size_t index = start; index < start + count; ++index) {
-        result.special_cause_window_points[slot].push_back(index);
+    // Each test visits endpoints in order. Only append the newly covered suffix.
+    auto& points = result.special_cause_window_points[slot];
+    const auto first = points.empty() ? start : std::max(start, points.back() + 1);
+    for (std::size_t index = first; index < start + count; ++index) {
+        points.push_back(index);
     }
 }
 
@@ -334,17 +337,16 @@ void mark_special_cause_tests(
             if (!contiguous_window(result, start, 14)) {
                 continue;
             }
+            // Comparing the three levels avoids underflow of the step product.
             bool alternating = true;
-            for (std::size_t index = start + 1; index < start + 14; ++index) {
-                const double step =
-                    result.plotted_values[index] - result.plotted_values[index - 1];
-                if (index == start + 1) {
-                    alternating = step != 0.0;
-                    continue;
+            for (std::size_t index = start + 2; index < start + 14; ++index) {
+                const double left = result.plotted_values[index - 2];
+                const double middle = result.plotted_values[index - 1];
+                const double right = result.plotted_values[index];
+                if (!((middle > left && middle > right) || (middle < left && middle < right))) {
+                    alternating = false;
+                    break;
                 }
-                const double previous_step =
-                    result.plotted_values[index - 1] - result.plotted_values[index - 2];
-                alternating = alternating && previous_step * step < 0.0;
             }
             if (alternating) {
                 record_window(result, 4, start, 14);
@@ -389,12 +391,6 @@ void mark_special_cause_tests(
             if (outside) {
                 record_window(result, 8, start, 8);
             }
-        }
-    }
-    for (auto* groups : {&result.special_cause_points, &result.special_cause_window_points}) {
-        for (auto& points : *groups) {
-            std::sort(points.begin(), points.end());
-            points.erase(std::unique(points.begin(), points.end()), points.end());
         }
     }
     result.triggered_tests.assign(result.plotted_values.size(), {});
@@ -443,8 +439,12 @@ ControlChartResult laney_chart(
                   "Laney chart count arrays must have equal non-zero length.");
         return result;
     }
-    std::size_t total_count = 0;
-    std::size_t total_denominator = 0;
+    if (!options.phase_labels.empty() && options.phase_labels.size() != counts.size()) {
+        add_error(result.diagnostics, "invalid_phase_labels", "阶段标签数必须与子组数一致。");
+        return result;
+    }
+    long double total_count = 0;
+    long double total_denominator = 0;
     for (std::size_t index = 0; index < counts.size(); ++index) {
         if (denominators[index] == 0 || (proportion_chart && counts[index] > denominators[index])) {
             add_error(result.diagnostics, "invalid_count",
@@ -460,8 +460,8 @@ ControlChartResult laney_chart(
         return result;
     }
     const double center = options.historical_center.value_or(
-        static_cast<double>(total_count) / static_cast<double>(total_denominator));
-    if (!(center >= 0.0) || (proportion_chart && center > 1.0)) {
+        static_cast<double>(total_count / total_denominator));
+    if (!std::isfinite(center) || center < 0.0 || (proportion_chart && center > 1.0)) {
         add_error(result.diagnostics, "invalid_historical_center",
                   "Historical center line is outside the valid range.");
         return result;
@@ -471,35 +471,55 @@ ControlChartResult laney_chart(
     result.lower_control_limit.resize(counts.size());
     result.upper_control_limit.resize(counts.size());
     result.standardized_values.assign(counts.size(), 0.0);
-    result.moving_ranges.assign(counts.size(), 0.0);
+    result.moving_ranges.assign(counts.size(), std::numeric_limits<double>::quiet_NaN());
+    result.point_sigma.resize(counts.size());
+    std::vector<double> moving_ranges;
+    moving_ranges.reserve(counts.size() - 1);
     for (std::size_t index = 0; index < counts.size(); ++index) {
         const double denominator = static_cast<double>(denominators[index]);
         const double value = static_cast<double>(counts[index]) / denominator;
         const double variance = proportion_chart
             ? center * (1.0 - center) / denominator : center / denominator;
-        result.plotted_values.push_back(value);
-        if (variance > 0.0) {
-            result.standardized_values[index] = (value - center) / std::sqrt(variance);
+        if (!(variance > 0.0) || !std::isfinite(variance)) {
+            add_error(result.diagnostics, "undefined_laney_variance", proportion_chart
+                ? "Laney P' 的中心不合格率必须在 0 与 1 之间，当前无法标准化。"
+                : "Laney U' 的中心单位缺陷数必须大于 0，当前无法标准化。");
+            result.plotted_values.clear();
+            return result;
         }
-        if (index > 0) {
+        result.plotted_values.push_back(value);
+        result.point_sigma[index] = std::sqrt(variance);
+        result.standardized_values[index] = (value - center) / result.point_sigma[index];
+        if (index > 0 && (options.phase_labels.empty()
+                          || options.phase_labels[index] == options.phase_labels[index - 1])) {
             result.moving_ranges[index] = std::abs(
                 result.standardized_values[index] - result.standardized_values[index - 1]);
+            moving_ranges.push_back(result.moving_ranges[index]);
         }
     }
-    std::vector<double> moving_ranges(
-        result.moving_ranges.begin() + 1, result.moving_ranges.end());
-    const double average_moving_range = moving_ranges.empty()
-        ? 0.0 : mean(moving_ranges);
-    result.sigma_z = options.historical_sigma_z.value_or(average_moving_range / 1.128);
+    if (moving_ranges.empty() && !options.historical_sigma_z) {
+        add_error(result.diagnostics, "insufficient_laney_ranges",
+                  "估计 Sigma Z 至少需要一对同阶段的相邻子组，或指定历史 Sigma Z。");
+        result.plotted_values.clear();
+        return result;
+    }
+    if (!moving_ranges.empty()) {
+        result.laney_mean_range = mean(moving_ranges);
+    }
+    result.sigma_z = options.historical_sigma_z.value_or(result.laney_mean_range.value_or(0.0) / 1.128);
     if (!(result.sigma_z >= 0.0) || !std::isfinite(result.sigma_z)) {
         add_error(result.diagnostics, "invalid_sigma_z", "Sigma Z must be finite and non-negative.");
+        result.plotted_values.clear();
         return result;
     }
     for (std::size_t index = 0; index < counts.size(); ++index) {
-        const double denominator = static_cast<double>(denominators[index]);
-        const double deviation = proportion_chart
-            ? 3.0 * result.sigma_z * std::sqrt(center * (1.0 - center) / denominator)
-            : 3.0 * result.sigma_z * std::sqrt(center / denominator);
+        result.point_sigma[index] *= result.sigma_z;
+        const double deviation = 3.0 * result.point_sigma[index];
+        if (!std::isfinite(center + deviation)) {
+            add_error(result.diagnostics, "invalid_sigma_z", "控制限超出数值范围，请检查历史参数。");
+            result.plotted_values.clear();
+            return result;
+        }
         result.lower_control_limit[index] = std::max(0.0, center - deviation);
         result.upper_control_limit[index] = proportion_chart
             ? std::min(1.0, center + deviation) : center + deviation;
@@ -1973,8 +1993,18 @@ void apply_special_cause_tests(
     ControlChartKind kind,
     const SpecialCauseSelection& selection)
 {
+    // Reapplying a selection replaces the prior rule messages, not the fit diagnostics.
+    auto& messages = result.diagnostics;
+    messages.erase(std::remove_if(messages.begin(), messages.end(), [](const auto& message) {
+        const auto& code = message.code;
+        return (code.size() == 5 && code.compare(0, 4, "test") == 0
+                && code.back() >= '1' && code.back() <= '8')
+            || code == "test_not_applicable" || code == "cusum_signals_only"
+            || code == "special_cause_policy_all_applicable"
+            || code == "special_cause_policy_minitab_like";
+    }), messages.end());
     const std::vector<int> enabled = resolve_special_cause_tests(
-        selection, kind, &result.diagnostics);
+        selection, kind, &messages);
     mark_special_cause_tests(result, enabled);
 }
 

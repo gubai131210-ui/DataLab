@@ -1,9 +1,10 @@
 #include "domain/statistics/cart_tree.h"
+#include "domain/statistics/measurement_moments.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <map>
+#include <random>
 #include <numeric>
 
 namespace datalab::domain::statistics {
@@ -22,20 +23,56 @@ double gini_impurity(const std::vector<std::size_t>& counts, std::size_t n)
     return impurity;
 }
 
-double sse_impurity(const std::vector<double>& values)
+struct Split {
+    long double gain = 0.0L;
+    std::size_t variable = 0;
+    double threshold = 0.0;
+};
+
+// One sweep per sorted feature. Move one row at a time and score only gaps
+// between distinct readings. Child row vectors are built once, after selection.
+void scan_splits(const std::vector<std::size_t>& ordered, std::size_t variable,
+                 const std::vector<std::vector<double>>& x, const std::vector<double>& y,
+                 const std::vector<std::size_t>& counts, const detail::CenteredScale* center,
+                 std::size_t min_leaf, long double impurity, Split& best)
 {
-    if (values.empty()) {
-        return 0.0;
+    auto right = counts;
+    std::vector<std::size_t> left(counts.size());
+    long double left_sq = 0.0L;
+    long double right_sq = 0.0L;
+    for (const auto count : counts) {
+        right_sq += static_cast<long double>(count) * count;
     }
-    const double mean =
-        std::accumulate(values.cbegin(), values.cend(), 0.0)
-        / static_cast<double>(values.size());
-    double sse = 0.0;
-    for (double value : values) {
-        const double delta = value - mean;
-        sse += delta * delta;
+    const long double parent_sq = right_sq;
+    detail::CompensatedSum left_sum;
+    const auto n = ordered.size();
+    for (std::size_t pos = 1; pos <= n - min_leaf; ++pos) {
+        const auto row = ordered[pos - 1];
+        if (center) {
+            left_sum.add(center->deviation(y[row]));
+        } else {
+            const auto label = static_cast<std::size_t>(y[row]);
+            left_sq += 2.0L * left[label] + 1.0L;
+            right_sq -= 2.0L * right[label] - 1.0L;
+            ++left[label];
+            --right[label];
+        }
+        const double lo = x[row][variable];
+        const double hi = x[ordered[pos]][variable];
+        if (pos < min_leaf || !(lo < hi)) {
+            continue;
+        }
+        // Regression uses the between-child sum of squares in centered units.
+        // Classification uses parent Gini minus the weighted child Gini.
+        const long double gain = center
+            ? left_sum.value() * left_sum.value() * n / pos / (n - pos)
+            : (left_sq / pos + right_sq / (n - pos) - parent_sq / n) / n;
+        if (gain > best.gain && gain > 32.0L * std::numeric_limits<double>::epsilon() * impurity) {
+            const double midpoint = 0.5 * lo + 0.5 * hi;
+            // Adjacent doubles may round their midpoint up to the right value.
+            best = {gain, variable, midpoint >= lo && midpoint < hi ? midpoint : lo};
+        }
     }
-    return sse;
 }
 
 std::size_t majority_class(const std::vector<std::size_t>& counts)
@@ -79,6 +116,12 @@ CartTreeResult fit_cart_tree(
         return result;
     }
 
+    if (options.min_leaf == 0 || options.features_per_split > predictor_count) {
+        result.diagnostics.push_back({
+            DiagnosticMessage::Severity::error, "cart_invalid_split",
+            "最小叶节点样本数须大于零，每次分裂的候选变量数不能超过总变量数。"});
+        return result;
+    }
     std::vector<std::size_t> keep;
     keep.reserve(response.size());
     for (std::size_t row = 0; row < response.size(); ++row) {
@@ -96,9 +139,8 @@ CartTreeResult fit_cart_tree(
             continue;
         }
         if (options.task == CartTask::classification) {
-            const auto class_index = static_cast<std::size_t>(std::llround(response[row]));
-            if (class_index >= class_labels.size()
-                || std::abs(response[row] - static_cast<double>(class_index)) > 1.0e-9) {
+            if (response[row] < 0.0 || response[row] >= static_cast<double>(class_labels.size())
+                || std::trunc(response[row]) != response[row]) {
                 continue;
             }
         }
@@ -106,10 +148,10 @@ CartTreeResult fit_cart_tree(
     }
     result.valid_rows = keep;
     result.observation_count = keep.size();
-    if (keep.size() < options.min_leaf * 2) {
+    if (keep.size() < options.min_leaf) {
         result.diagnostics.push_back({
             DiagnosticMessage::Severity::error, "cart_insufficient_n",
-            "有效观测过少，无法按 min_leaf 分裂。"});
+            "有效观测数小于最小叶节点样本数。"});
         return result;
     }
 
@@ -124,6 +166,11 @@ CartTreeResult fit_cart_tree(
         bool is_left = true;
     };
 
+    std::mt19937 split_rng(options.split_seed);
+    std::vector<std::size_t> variables(predictor_count);
+    std::iota(variables.begin(), variables.end(), 0);
+    const auto mtry = options.features_per_split == 0 ? predictor_count : options.features_per_split;
+    int tree_exponent = 0;
     std::vector<WorkItem> stack;
     stack.push_back({keep, -1, 0, true});
 
@@ -144,109 +191,70 @@ CartTreeResult fit_cart_tree(
             }
         }
 
+        std::vector<std::size_t> counts(class_count);
+        std::optional<detail::CenteredScale> center;
+        long double impurity = 0.0L;
         if (options.task == CartTask::classification) {
-            std::vector<std::size_t> counts(class_count, 0);
             for (std::size_t index : item.indices) {
-                const auto class_index =
-                    static_cast<std::size_t>(std::llround(response[index]));
-                ++counts[class_index];
+                ++counts[static_cast<std::size_t>(response[index])];
             }
-            node.impurity = gini_impurity(counts, item.indices.size());
+            impurity = node.impurity = gini_impurity(counts, node.n);
             const std::size_t predicted = majority_class(counts);
             node.prediction = static_cast<double>(predicted);
-            node.prediction_label =
-                predicted < class_labels.size() ? class_labels[predicted] : "?";
+            node.prediction_label = class_labels[predicted];
         } else {
             std::vector<double> values;
-            values.reserve(item.indices.size());
+            values.reserve(node.n);
             for (std::size_t index : item.indices) {
                 values.push_back(response[index]);
             }
-            node.impurity = sse_impurity(values);
-            node.prediction =
-                std::accumulate(values.cbegin(), values.cend(), 0.0)
-                / static_cast<double>(values.size());
-            node.prediction_label = std::to_string(node.prediction);
+            center = detail::measurement_center(values);
+            if (node.id == 0) {
+                tree_exponent = center->exponent();
+            }
+            detail::CompensatedSum squares;
+            for (const double value : values) {
+                const auto delta = center->deviation(value);
+                squares.add(delta * delta);
+            }
+            impurity = squares.value();
+            node.impurity = detail::restore_moment(impurity, 2 * center->exponent());
+            node.prediction = center->mean();
         }
 
-        bool can_split = item.depth < options.max_depth
-            && item.indices.size() >= options.min_leaf * 2
-            && node.impurity > 1.0e-12;
-
-        std::size_t best_variable = 0;
-        double best_threshold = 0.0;
-        double best_gain = 0.0;
-        std::vector<std::size_t> best_left;
-        std::vector<std::size_t> best_right;
-
-        if (can_split) {
-            for (std::size_t variable = 0; variable < predictor_count; ++variable) {
-                std::vector<std::size_t> ordered = item.indices;
-                std::sort(ordered.begin(), ordered.end(),
-                          [&](std::size_t left, std::size_t right) {
-                              return predictors[left][variable]
-                                  < predictors[right][variable];
-                          });
-                for (std::size_t split = options.min_leaf;
-                     split + options.min_leaf <= ordered.size(); ++split) {
-                    const double left_value = predictors[ordered[split - 1]][variable];
-                    const double right_value = predictors[ordered[split]][variable];
-                    if (!(right_value > left_value)) {
-                        continue;
-                    }
-                    const double threshold = 0.5 * (left_value + right_value);
-                    std::vector<std::size_t> left(ordered.begin(),
-                                                  ordered.begin() + static_cast<std::ptrdiff_t>(split));
-                    std::vector<std::size_t> right(ordered.begin() + static_cast<std::ptrdiff_t>(split),
-                                                   ordered.end());
-                    double child_impurity = 0.0;
-                    if (options.task == CartTask::classification) {
-                        std::vector<std::size_t> left_counts(class_count, 0);
-                        std::vector<std::size_t> right_counts(class_count, 0);
-                        for (std::size_t index : left) {
-                            ++left_counts[static_cast<std::size_t>(
-                                std::llround(response[index]))];
-                        }
-                        for (std::size_t index : right) {
-                            ++right_counts[static_cast<std::size_t>(
-                                std::llround(response[index]))];
-                        }
-                        child_impurity =
-                            (static_cast<double>(left.size())
-                                 * gini_impurity(left_counts, left.size())
-                             + static_cast<double>(right.size())
-                                 * gini_impurity(right_counts, right.size()))
-                            / static_cast<double>(item.indices.size());
-                    } else {
-                        std::vector<double> left_values;
-                        std::vector<double> right_values;
-                        left_values.reserve(left.size());
-                        right_values.reserve(right.size());
-                        for (std::size_t index : left) {
-                            left_values.push_back(response[index]);
-                        }
-                        for (std::size_t index : right) {
-                            right_values.push_back(response[index]);
-                        }
-                        child_impurity = sse_impurity(left_values) + sse_impurity(right_values);
-                    }
-                    const double gain = node.impurity - child_impurity;
-                    if (gain > best_gain) {
-                        best_gain = gain;
-                        best_variable = variable;
-                        best_threshold = threshold;
-                        best_left = std::move(left);
-                        best_right = std::move(right);
-                    }
-                }
+        Split best;
+        if (item.depth < options.max_depth && node.n / 2 >= options.min_leaf && impurity > 0.0L) {
+            if (mtry < predictor_count) {
+                std::shuffle(variables.begin(), variables.end(), split_rng);
+            }
+            auto ordered = item.indices;
+            for (std::size_t j = 0; j < mtry; ++j) {
+                const auto variable = variables[j];
+                std::sort(ordered.begin(), ordered.end(), [&](auto a, auto b) {
+                    const double x = predictors[a][variable];
+                    const double y = predictors[b][variable];
+                    return x == y ? a < b : x < y;
+                });
+                scan_splits(ordered, variable, predictors, response, counts,
+                            center ? &*center : nullptr, options.min_leaf, impurity, best);
             }
         }
-
-        if (best_gain > 1.0e-12 && !best_left.empty() && !best_right.empty()) {
+        if (best.gain > 0.0L) {
+            std::vector<std::size_t> best_left;
+            std::vector<std::size_t> best_right;
+            for (const auto row : item.indices) {
+                auto& child = predictors[row][best.variable] <= best.threshold ? best_left : best_right;
+                child.push_back(row);
+            }
             node.is_leaf = false;
-            node.split_variable = best_variable;
-            node.split_threshold = best_threshold;
-            result.variable_importance[best_variable] += best_gain;
+            node.split_variable = best.variable;
+            node.split_threshold = best.threshold;
+            // Weight Gini by node size. Regression gains already include node size;
+            // put them in common units before computing relative importance.
+            const long double importance = center
+                ? std::ldexp(best.gain, 2 * (center->exponent() - tree_exponent))
+                : best.gain * node.n;
+            result.variable_importance[best.variable] += static_cast<double>(importance);
             result.nodes.push_back(node);
             stack.push_back({std::move(best_right), node.id, item.depth + 1, false});
             stack.push_back({std::move(best_left), node.id, item.depth + 1, true});
@@ -297,7 +305,7 @@ CartTreeResult fit_cart_tree(
         result.confusion.assign(class_count, std::vector<std::size_t>(class_count, 0));
     }
     std::size_t correct = 0;
-    double sse = 0.0;
+    detail::ScaledSquares errors;
     for (std::size_t index : keep) {
         const CartNode& leaf = predict_one(predictors[index]);
         result.fitted[index] = leaf.prediction;
@@ -312,8 +320,7 @@ CartTreeResult fit_cart_tree(
                 ++correct;
             }
         } else {
-            const double delta = response[index] - leaf.prediction;
-            sse += delta * delta;
+            errors.add(static_cast<long double>(response[index]) - leaf.prediction);
         }
     }
     if (options.task == CartTask::classification) {
@@ -323,7 +330,7 @@ CartTreeResult fit_cart_tree(
     } else {
         result.train_metric =
             keep.empty() ? 0.0
-                         : std::sqrt(sse / static_cast<double>(keep.size()));
+                         : errors.root_mean(keep.size());
     }
     result.diagnostics.push_back({
         DiagnosticMessage::Severity::info, "cart_scope",

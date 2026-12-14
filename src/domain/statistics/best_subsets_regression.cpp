@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <set>
+#include <utility>
 #include <vector>
 
 namespace datalab::domain::statistics {
@@ -73,6 +73,24 @@ BestSubsetsRegressionResult fit_best_subsets_regression(
         return result;
     }
     const std::size_t p = predictors.front().size();
+    const auto finite = [](double value) { return std::isfinite(value); };
+    if (!(confidence_level > 0.0 && confidence_level < 1.0)
+        || !std::all_of(response.begin(), response.end(), finite)
+        || std::any_of(predictors.begin(), predictors.end(), [&](const auto& row) {
+            return row.size() != p || !std::all_of(row.begin(), row.end(), finite);
+        })) {
+        result.diagnostics.push_back({
+            DiagnosticMessage::Severity::error, "best_subsets_invalid_data",
+            "请检查置信水平、预测矩阵的列数和数值是否有效。"});
+        return result;
+    }
+    if (std::all_of(response.begin(), response.end(),
+                    [&](double y) { return y == response.front(); })) {
+        result.diagnostics.push_back({
+            DiagnosticMessage::Severity::error, "best_subsets_constant_response",
+            "响应列没有变异，无法用 R² 比较候选模型。"});
+        return result;
+    }
     if (p > kMaxCandidatePredictors) {
         result.diagnostics.push_back({
             DiagnosticMessage::Severity::error, "best_subsets_too_many",
@@ -102,15 +120,31 @@ BestSubsetsRegressionResult fit_best_subsets_regression(
     result.candidate_count = p;
     result.max_predictors = max_predictors;
 
-    std::vector<std::size_t> all_indices(p);
-    for (std::size_t i = 0; i < p; ++i) {
-        all_indices[i] = i;
-    }
+    result.min_predictors = min_predictors;
+    const auto usable = [&](const RegressionResult& fit) {
+        return fit.observations.size() == response.size()
+            && fit.coefficients.size() == fit.predictor_count + 1
+            && std::isfinite(fit.r_squared) && std::isfinite(fit.adjusted_r_squared)
+            && std::isfinite(fit.residual_standard_deviation)
+            && std::isfinite(fit.error_sum_of_squares)
+            && std::none_of(fit.diagnostics.begin(), fit.diagnostics.end(), [](const auto& msg) {
+                return msg.severity == DiagnosticMessage::Severity::error;
+            });
+    };
     const RegressionResult full_model = fit_linear_regression(
         response, predictors, predictor_labels, confidence_level, source_rows);
-    const double full_mse = full_model.error_mean_square;
-    result.full_model_mse = full_mse;
-
+    // Mallows' Cp requires a valid independent estimate of error variance.
+    const double noise_floor = 64.0 * std::numeric_limits<double>::epsilon();
+    if (response.size() > p + 1 && usable(full_model)
+        && full_model.error_mean_square > 0.0 && std::isfinite(full_model.error_mean_square)
+        && full_model.error_sum_of_squares > noise_floor * noise_floor * full_model.total_sum_of_squares) {
+        result.full_model_mse = full_model.error_mean_square;
+    } else {
+        result.diagnostics.push_back({
+            DiagnosticMessage::Severity::warning, "best_subsets_cp_unavailable",
+            "全模型秩亏、误差自由度不足或残差接近零，无法可靠计算 Mallows Cp。"});
+    }
+    std::size_t skipped = 0;
     std::vector<std::vector<BestSubsetsModelSummary>> by_size(max_predictors + 1);
     const std::size_t subset_count = (1U << p) - 1U;
     for (std::size_t mask = 1; mask <= subset_count; ++mask) {
@@ -125,9 +159,16 @@ BestSubsetsRegressionResult fit_best_subsets_regression(
         for (std::size_t index : indices) {
             labels.push_back(predictor_labels[index]);
         }
-        const RegressionResult fit = fit_linear_regression(
-            response, subset_predictors(predictors, indices), labels,
-            confidence_level, source_rows);
+        RegressionResult subset;
+        if (indices.size() < p) {
+            subset = fit_linear_regression(response, subset_predictors(predictors, indices),
+                                           labels, confidence_level, source_rows);
+        }
+        const auto& fit = indices.size() == p ? full_model : subset;
+        if (!usable(fit)) {
+            ++skipped;
+            continue;
+        }
         BestSubsetsModelSummary summary;
         summary.predictor_count = indices.size();
         summary.predictors_in_model.assign(p, false);
@@ -138,30 +179,36 @@ BestSubsetsRegressionResult fit_best_subsets_regression(
         summary.r_squared = fit.r_squared;
         summary.adjusted_r_squared = fit.adjusted_r_squared;
         summary.s = fit.residual_standard_deviation;
+        summary.predicted_r_squared = fit.predicted_r_squared;
         summary.mallows_cp = compute_mallows_cp(
-            fit.error_sum_of_squares, full_mse, response.size(), indices.size());
-        by_size[indices.size()].push_back(summary);
+            fit.error_sum_of_squares, result.full_model_mse.value_or(0.0),
+            response.size(), indices.size());
+        // Keep at most five models per size. Equal scores retain enumeration order.
+        auto& bucket = by_size[indices.size()];
+        const auto position = std::find_if(bucket.begin(), bucket.end(), [&](const auto& other) {
+            return summary.r_squared > other.r_squared;
+        });
+        if (position != bucket.end() || bucket.size() < result.models_per_size) {
+            bucket.insert(position, std::move(summary));
+            if (bucket.size() > result.models_per_size) {
+                bucket.pop_back();
+            }
+        }
     }
-
-    for (std::size_t size = min_predictors; size <= max_predictors; ++size) {
-        auto& bucket = by_size[size];
-        std::sort(bucket.begin(), bucket.end(),
-                  [](const BestSubsetsModelSummary& left,
-                     const BestSubsetsModelSummary& right) {
-                      if (left.r_squared != right.r_squared) {
-                          return left.r_squared > right.r_squared;
-                      }
-                      return left.adjusted_r_squared > right.adjusted_r_squared;
-                  });
-        const std::size_t keep = std::min(result.models_per_size, bucket.size());
-        for (std::size_t index = 0; index < keep; ++index) {
-            result.model_summaries.push_back(bucket[index]);
+    if (skipped > 0) {
+        result.diagnostics.push_back({
+            DiagnosticMessage::Severity::warning, "best_subsets_skipped",
+            "已跳过 " + std::to_string(skipped) + " 个秩亏或无法估计的子集模型。"});
+    }
+    for (auto& bucket : by_size) {
+        for (auto& model : bucket) {
+            result.model_summaries.push_back(std::move(model));
         }
     }
 
     if (result.model_summaries.empty()) {
         result.diagnostics.push_back({
-            DiagnosticMessage::Severity::warning, "best_subsets_empty",
+            DiagnosticMessage::Severity::error, "best_subsets_empty",
             "未找到满足条件的子集模型。"});
         return result;
     }

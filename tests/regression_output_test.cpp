@@ -1,3 +1,4 @@
+#include "domain/statistics/best_subsets_regression.h"
 #include "application/analysis_service.h"
 #include "domain/statistics/regression.h"
 #include <cmath>
@@ -12,6 +13,83 @@ class RegressionOutputTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void pressUsesLeaveOneOutAndRejectsUnitLeverage()
+    {
+        using datalab::domain::statistics::fit_linear_regression;
+        // y=x²: fitted mean 2, leverages .6, .3, .2, .3, .6.
+        const auto fit = fit_linear_regression({4, 1, 0, 1, 4},
+                                               {{-2}, {-1}, {0}, {1}, {2}}, {"X"});
+        const double expected = 50.0 + 2.0 / 0.49 + 6.25;
+        QVERIFY(std::abs(fit.press - expected) < 1.0e-9);
+        QVERIFY(std::abs(fit.predicted_r_squared - (1.0 - expected / 14.0)) < 1.0e-9);
+
+        const auto singular = fit_linear_regression({1, 2, 3, 6}, {{0}, {0}, {0}, {1}}, {"X"});
+        QVERIFY(!std::isfinite(singular.press));
+        QVERIFY(!std::isfinite(singular.predicted_r_squared));
+        QVERIFY(std::any_of(singular.diagnostics.begin(), singular.diagnostics.end(),
+            [](const auto& message) { return message.code == "press_not_estimable"; }));
+    }
+
+    void regressionCountsIncompleteRowsOnlyOnce()
+    {
+        datalab::domain::DataTable table;
+        table.columns = {"Y", "X"};
+        table.rows = {{"1", "1"}, {"*", ""}, {"3", "2"}, {"2", "3"}, {"4", "4"}, {"", ""}};
+        datalab::domain::AnalysisConfiguration config;
+        config.variable_columns = {0, 1};
+        config.excluded_rows = {5};
+        const auto page = datalab::application::AnalysisService::regression(table, config);
+        QCOMPARE(page.method_metadata.valid_count, std::size_t{4});
+        QCOMPARE(page.method_metadata.missing_count, std::size_t{1});
+        config.variable_columns = {0, 0};
+        QVERIFY(datalab::application::AnalysisService::regression(table, config).tables.empty());
+    }
+
+    void subsetsPreserveExplicitExclusionsAndRejectInvalidConfidence()
+    {
+        datalab::domain::DataTable table;
+        table.columns = {"Y", "X"};
+        table.rows = {{"1", "1 "}, {"2", "2"}, {"4", "3"}, {"3", "4"}, {"*", ""}};
+        datalab::domain::AnalysisConfiguration config;
+        config.best_subsets_regression.response_column = 0;
+        config.best_subsets_regression.predictor_columns = {1};
+        config.excluded_rows = {4};
+        const auto valid = datalab::application::AnalysisService::best_subsets_regression(table, config);
+        QVERIFY(valid.facts.best_subsets_regression.has_value());
+        QCOMPARE(valid.facts.best_subsets_regression->n, std::size_t{4});
+        QVERIFY(std::none_of(valid.diagnostics.begin(), valid.diagnostics.end(),
+            [](const auto& message) { return message.code == "missing_values"; }));
+        config.inference.confidence_level = 0.0;
+        const auto invalid = datalab::application::AnalysisService::best_subsets_regression(table, config);
+        QVERIFY(!invalid.facts.best_subsets_regression && invalid.tables.empty());
+        QVERIFY(std::any_of(invalid.diagnostics.begin(), invalid.diagnostics.end(),
+            [](const auto& message) { return message.code == "best_subsets_invalid_data"; }));
+    }
+
+    void subsetsRequireEstimableFitsAndFullModelVariance()
+    {
+        using datalab::domain::statistics::fit_best_subsets_regression;
+        const std::vector<double> y{2.5, 3.5, 5.5, 8.5};
+        const auto orthogonal = fit_best_subsets_regression(
+            y, {{-1, -1}, {-1, 1}, {1, -1}, {1, 1}}, {"A", "B"});
+        QCOMPARE(orthogonal.model_summaries.size(), std::size_t{2});
+        QVERIFY(orthogonal.full_model_mse && std::abs(*orthogonal.full_model_mse - 1.0) < 1e-10);
+        QVERIFY(std::abs(orthogonal.model_summaries[0].mallows_cp - 5.0) < 1e-10);
+        QVERIFY(std::abs(orthogonal.model_summaries[1].mallows_cp - 3.0) < 1e-10);
+
+        const auto singular = fit_best_subsets_regression(
+            y, {{1, 2}, {2, 4}, {3, 6}, {4, 8}}, {"A", "2A"}, 1, 2, 2);
+        QVERIFY(!singular.full_model_mse);
+        QCOMPARE(singular.model_summaries.size(), std::size_t{2});
+        for (const auto& model : singular.model_summaries) {
+            QCOMPARE(model.predictor_count, std::size_t{1});
+            QVERIFY(!std::isfinite(model.mallows_cp));
+        }
+        const auto ragged = fit_best_subsets_regression(
+            y, {{1, 2}, {2}, {3, 6}, {4, 8}}, {"A", "B"});
+        QVERIFY(!ragged.best_overall && ragged.model_summaries.empty());
+    }
+
     void buildsStructuredRegressionContract();
     void classifiesDurbinWatsonZones();
     void buildsResidualPlotPerPredictor();

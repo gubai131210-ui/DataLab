@@ -17,6 +17,7 @@ struct BestSubsetsModelSummary {
     double adjusted_r_squared = 0.0;
     double mallows_cp = 0.0;
     double s = 0.0;
+    double predicted_r_squared = 0.0;
 };
 
 struct BestSubsetsRegressionResult {

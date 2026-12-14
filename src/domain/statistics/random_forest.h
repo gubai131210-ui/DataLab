@@ -18,6 +18,8 @@ struct RandomForestOptions {
     std::size_t min_leaf = 5;
     std::uint32_t seed = 1;
     bool compute_oob = true;
+    // Zero selects floor(sqrt(p)) for classification or max(1, floor(p/3)) for regression.
+    std::size_t features_per_split = 0;
 };
 
 struct RandomForestResult {
@@ -28,9 +30,14 @@ struct RandomForestResult {
     std::size_t max_depth = 0;
     double train_metric = 0.0;  // accuracy or RMSE
     std::optional<double> oob_metric;
+    std::size_t features_per_split = 0;
+    std::size_t oob_evaluated = 0;
+    // Aligned with valid_rows. A row without out-of-bag votes has no prediction.
+    std::vector<std::size_t> oob_counts;
+    std::vector<std::optional<double>> oob_predictions;
     std::string top_variable;
     std::string disclosure =
-        "Bagging CART ensemble; NOT TreeNet / Minitab Random Forests aligned.";
+        "Bootstrap CART with per-node feature sampling. TreeNet and Minitab equivalence is unverified.";
     std::vector<std::size_t> valid_rows;
     std::vector<double> fitted;
     std::vector<std::string> fitted_labels;

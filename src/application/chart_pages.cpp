@@ -521,14 +521,6 @@ OutputPage laney_chart_page(
     options.phase_labels = stages;
     auto chart = spec.compute(data->counts, data->denominators, options);
     chart.source_rows = data->source_rows;
-    if (!stages.empty()) {
-        chart.phase_labels = stages;
-        datalab::domain::statistics::apply_special_cause_tests(
-            chart, datalab::domain::statistics::ControlChartKind::laney,
-            datalab::domain::statistics::special_cause_selection_from_configuration(
-                effective.control.enabled_special_cause_tests,
-                effective.control.special_cause_rule_policy));
-    }
     if (chart.plotted_values.empty()) {
         return error_page(spec.title, spec.method_name, chart.diagnostics.empty()
             ? spec.title + "没有可显示的数据。" : chart.diagnostics.front().message);
@@ -555,9 +547,7 @@ OutputPage laney_chart_page(
             + (historical_center ? "（历史参数）" : "")},
         {"Sigma Z", format_number(chart.sigma_z)
             + (historical_sigma ? "（历史参数）" : "")},
-        {"MR̄(Z)", format_number(chart.moving_ranges.size() > 1
-            ? std::accumulate(chart.moving_ranges.cbegin() + 1, chart.moving_ranges.cend(), 0.0)
-                / static_cast<double>(chart.moving_ranges.size() - 1) : 0.0)},
+        {"MR̄(Z)", format_optional(chart.laney_mean_range)},
         {"有效子组数", std::to_string(chart.plotted_values.size())},
         {"「单点超出 3σ 控制限」触发点数", std::to_string(chart.test1_points.size())}};
     if (spec.include_enabled_tests_row) {

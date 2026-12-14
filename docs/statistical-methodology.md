@@ -321,8 +321,8 @@ UCL_i = ū + 3 * SigmaZ * sqrt(ū/n_i)
 - `Sigma Z ≈ 1`：Laney 控制限与传统 P/U 图接近。
 - `Sigma Z > 1`：过度离散，传统控制限偏窄，易产生过多误报。
 - `Sigma Z < 1`：欠离散，传统控制限偏宽。
-- 若无法估计移动极差（有效子组不足或全部 Z 相同导致 `MR̄ = 0` 且未提供历史
-  Sigma Z），返回明确诊断。
+- 移动极差只取同一阶段的相邻有效子组。阶段首行的 MR 显示为 `*`，不进入平均值。相邻 Z 相等产生的零极差仍计入分母。
+- 没有有效相邻对时，须提供有限且非负的历史 Sigma Z 才能绘图，此时平均极差显示为 `*`。各阶段共用总体中心或指定历史中心。P' 中心为 0 或 1、U' 中心为 0 时无法计算 Z，给出诊断并停止绘图。
 
 ### 输出口径
 
@@ -378,22 +378,37 @@ Laney 输出包含：`p̄/ū`、`Sigma Z`、`MR̄(Z)`、逐子组 `p_i/u_i`、`Z
   `C ± z_{1-α/2} √(1/(9N)+C²/(2ν))`。缺规格侧保持空值。不是 Kushler–Hurwitz 全套。
   见 [`docs/adr/0008-capability-index-confidence-intervals.md`](adr/0008-capability-index-confidence-intervals.md)。
 
+单值数据使用同一套移动极差跨度、组内 σ 估计方法和 Nelson 选项生成能力指数、I 图和 Sixpack 的 I-MR 图。稳定性初筛统计 I 图中超出控制限的点。初筛通过并不能证明过程稳定。
+
 ## Johnson 变换过程能力
 
 Johnson 族与定义域见 [`docs/research/johnson-sarima-lognormal-formulas.md`](research/johnson-sarima-lognormal-formulas.md)。DataLab 用 Chou et al. (1998) 分位匹配，并在变换后用 Anderson–Darling p 值选择 **p 最大且 p > 0.10** 的 SB/SL/SU 变换。找不到合格变换时输出 `johnson_transform_not_found`，不填写伪造 Pp。规格限可变换时，对变换后数据按正态 overall 公式计算 Pp/Ppk；不报告 within Cp/Cpk（`within_not_applicable_after_johnson`）。规格限越出定义域时输出 `johnson_spec_outside_support`。数值是公式参考，不是 Minitab 导出。解释层不得写成「已正态」或「过程合格」。
 
-## 非正态过程能力（Z-score）
+## 非正态过程能力（ISO 百分位法与 Z 值法）
 
-对 Weibull 或 Lognormal 的 CDF `F`：
+Weibull 和对数正态拟合使用有限正观测。非正值剔除数量单独提示。样本均值、样本数、实测 PPM、直方图和稳定性检查均取这批数据。Johnson 和非正态分析保留原始单位的直方图和规格线，避免把变换后的矩或非正态拟合的矩画成正态密度。
+
+默认 ISO 百分位法使用拟合分布的分位数 `Q(p)`。令 `L=Q(0.00135)`、`M=Q(0.5)`、`U=Q(0.99865)`。
 
 ```text
-Z.LSL = Φ⁻¹(F(LSL))
-Z.USL = Φ⁻¹(F(USL))
-Pp    = (Z.USL − Z.LSL) / 6
-PPL   = −Z.LSL / 3
+Pp  = (USL − LSL) / (U − L)
+PPL = (M − LSL) / (M − L)
+PPU = (USL − M) / (U − M)
+Ppk = min(PPL, PPU)
+```
+
+选择 Z 值法时用拟合分布的累积分布函数 `F` 换算到标准正态尺度。
+
+```text
+Z.LSL = −Φ⁻¹(F(LSL))
+Z.USL =  Φ⁻¹(F(USL))
+Pp    = (Z.USL + Z.LSL) / 6
+PPL   = Z.LSL / 3
 PPU   = Z.USL / 3
 Ppk   = min(PPL, PPU)
 ```
+
+单侧规格只计算可用的一侧，Ppk 取该侧的指数。两种方法仅报告整体能力点估计。根据 [NIST 能力指数区间的正态前提](https://www.itl.nist.gov/div898/handbook/pmc/section1/pmc16.htm)，直接拟合非正态分布时不套用 χ² 或 Bissell 区间。上下限列留空并给出说明。
 
 不报告 Cp/Cpk。期望 PPM 由 `F(LSL)` 与 `1−F(USL)` 得到。不做 Gamma 或三参数分布。拟合未拒绝假设不等于已证明过程服从该分布。
 
@@ -480,6 +495,14 @@ Fisher 精确检验。列联表卡方输出 Pearson χ²、似然比 χ²、期�
 
 未预测出某类时，该类精确率显示为横线，召回率和 F1 为零。按批次验证可隔离同批记录，无法替代未来时间段的独立验证。参阅[样本、对照与适用范围](research/classification-validation-2026-12-12.md)。
 
+“各折验证结果”列出每折的训练和验证行数、类别覆盖、错误数与准确率。验证折缺少任一类别时，全类别平衡准确率显示为 `*`。总体指标按所有折外预测合并计算，折大小不同时每条记录仍只占一次权重。
+
+### CART 与随机森林
+
+CART 按特征排序，在相邻不同值之间比较分裂收益。分类按 Gini 下降选切分，回归按误差平方和下降选切分。阈值采用左侧包含等号的规则。两数之间没有可表示的中点时可直接使用左值。预测相同时不强行切分。
+
+随机森林在每个节点独立抽取候选特征。分类默认 `floor(sqrt(p))`，回归默认 `max(1, floor(p/3))`，参考 [R randomForest 的 mtry 设置](https://search.r-project.org/CRAN/refmans/randomForest/html/randomForest.html)。袋外预测仅汇总没有抽到该行的树。没有袋外票数的行显示为 `*`，袋外指标分母取实际覆盖行数。按行抽样无法隔离同批次记录，跨批次应用应另做独立验证。参见[随机森林说明](research/p5_random_forest.md)。
+
 ## 线性回归
 
 DataLab 的线性回归模型包含截距：
@@ -500,6 +523,12 @@ R²(adj) = 1 - [SSE/(n-p-1)]/[SST/(n-1)]
 Durbin-Watson 只按用户输入顺序计算，不静默按时间重排。α=0.05 近似 dL/dU（15≤n≤100，1≤k'≤5）给出判定区；范围外标 `not_computed`。VIF>5 只作为共线性调查提示，不自动删列。
 解释层不得只看 R² 或残差 AD p 值判定模型合格。
 
+### 留一预测和最佳子集
+
+每个响应与候选预测列都有效的行只计一次。各子集共用同一批完整记录。`PRESS = Σ[eᵢ/(1−hᵢᵢ)]²`，`R²(pred) = 1−PRESS/SST`。删除某行会导致秩亏或杠杆值过于接近 1 时，这两项显示为 `*`，保留仍可估计的拟合指标。
+
+同样大小的子集按 R² 降序保留。含截距时 `Mallows Cp = SSE_subset/MSE_full − N + 2(k+1)`，k 为子集预测变量数。全模型秩亏、无误差自由度或残差接近数值舍入误差时，Cp 留空。筛选逻辑参考 [Minitab 最佳子集回归](https://support.minitab.com/en-us/minitab/help-and-how-to/statistical-modeling/regression/how-to/best-subsets-regression/methods-and-formulas/methods-and-formulas/)。同一份数据用于选模和指标估计，最终预测效果仍需独立样本确认。
+
 ## Box-Cox 变换
 
 Box-Cox 仅接受严格正值。令 `G` 为几何均值，标准化变换为：
@@ -513,9 +542,11 @@ DataLab 在 `[-5, 5]` 网格搜索使变换后样本标准差最小的 λ，并�
 常用的 `-2、-1、-0.5、0、0.5、1、2`。输出保留 lambda 搜索序列和变换后数据，
 零值或负值返回诊断而不自动修正。
 
-## 控制图特殊原因 Test 5–8
+## 控制图特殊原因判异规则
 
-除 Test 1–4 外，控制图可按 Minitab 规则启用：
+规则定义参阅 [Minitab 特殊原因检验](https://support.minitab.com/en-us/minitab/help-and-how-to/quality-and-process-improvement/control-charts/supporting-topics/basics/using-tests-for-special-causes/)。Test 4 要求连续 14 点上下交替。每个转折点直接比较相邻值，等值中断，避免微小差值相乘下溢漏判。切换阶段时重新开始计数。同一模式可有多个触发点，窗口中的点仅用于高亮。
+
+支持分区检验的控制图还可启用以下规则。
 
 - Test 5：连续 3 点中至少 2 点位于同侧 2σ 外。
 - Test 6：连续 5 点中至少 4 点位于同侧 1σ 外。

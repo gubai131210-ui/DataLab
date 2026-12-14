@@ -1,13 +1,10 @@
-# P5：随机森林（Bagging CART 窄化）
+# P5 随机森林
 
-> 研究日期：2026-08-23 · 访问 2026-08-23（UTC+8）  
-> Wave-5 W5-1；新增 `random_forest`；`formula_reference ≠ golden`；**披露非 TreeNet / Minitab RF 对齐**。
+2026-12-14 更新。DataLab 使用自研 CART，在每棵树上有放回抽行，在每个可分裂节点上随机抽取候选特征。下列设置用于复核算法，尚未进行 TreeNet 或 Minitab 的逐项数值对照。
 
-## 锁定
+## 默认设置
 
-| 命令 | 交付 |
-|---|---|
-| `random_forest` | Bagging CART：bootstrap 上调用 `fit_cart_tree`；默认分类；n_trees≈50；MDI 重要性；多数表决/均值；可选 OOB |
+默认运行分类任务，训练 50 棵树，最大深度为 5，叶节点最少 5 行。p 为预测变量总数，每个节点的候选数按 [R randomForest 的 mtry 约定](https://search.r-project.org/CRAN/refmans/randomForest/html/randomForest.html) 取值。分类取平方根向下取整，回归取三分之一向下取整且至少为 1。独立运行 CART 时使用全部特征。
 
 ## Primary Sources
 
@@ -22,7 +19,7 @@
 
 | 列 | 含义 |
 |---|---|
-| N / Trees / Train metric / OOB | 样本量、树数、训练指标、可选 OOB |
+| N / Trees / Features per split / Train metric / OOB | 样本量、成功树数、每节点候选特征数、训练指标、袋外指标与覆盖行数 |
 
 ### Variable Importance
 
@@ -36,16 +33,10 @@
 |---|---|
 | Actual \\ Predicted | 训练集混淆计数 |
 
-## DataLab 交付范围
+## 计算和解读
 
-- domain：`random_forest.{h,cpp}`；Facts / Configuration / Service / commands / interp / help
-- 行循环同 `cart_tree`：仅 `excluded_rows`；complete-case；保留 `source_rows`
-- 披露：非 TreeNet / Minitab RF 对齐
-
-## 公式（# source: formula_reference）
-
-Bootstrap 样本上拟合 CART；重要性 = 各树不纯度下降均值；分类多数表决，回归均值。
-
-## 明确不做
-
-- TreeNet® / AutoML / 嵌 Python·sklearn 运行时 / Minitab golden
+1. 先去除排除行和输入不完整的行，保留行号。分类在有效记录上建立类别编码，票数相同时按类别名称顺序选择。
+2. 每棵树从 N 条有效记录中有放回抽取 N 次。节点以 Gini 或误差平方和的下降选择分裂。样本量达到叶节点下限但不足以分成两叶时，允许只含根节点的树。
+3. 分类按多数票预测，回归取树预测均值。训练结果来自全部成功树。第 i 行的袋外预测仅使用从未抽到该行的树。缺少袋外预测的记录不进入袋外准确率或 RMSE 的分母，逐行结果显示 `*`。袋外覆盖率等于有袋外预测的有效行数除以 N。
+4. 分类按节点样本量加权 Gini 下降，回归使用误差平方和下降。每棵有分裂的树先把变量贡献归一化，再对这些树等权平均。全部树都未分裂时不指定主导变量。
+5. 行级袋外评估可能同时包含同一批次的训练和验证记录。上线前应保留独立批次，检查误差是否达到实际要求。候选特征抽样会改变过去只做整列自助聚合时的结果，即使随机种子相同。

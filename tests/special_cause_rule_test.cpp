@@ -40,6 +40,94 @@ private:
     }
 
 private slots:
+    void ruleRecalculationClearsOnlyPriorRuleWarnings()
+    {
+        auto chart = synthetic({4, 0, 1});
+        chart.diagnostics.push_back({datalab::domain::DiagnosticMessage::Severity::info,
+                                     "source_info", "source"});
+        apply_special_cause_tests(chart, ControlChartKind::individuals, {{1}, "explicit"});
+        QVERIFY(!chart.test1_points.empty());
+        apply_special_cause_tests(chart, ControlChartKind::individuals, {{2}, "explicit"});
+        QVERIFY(chart.test1_points.empty() && chart.triggered_tests[0].empty());
+        QCOMPARE(chart.diagnostics.size(), std::size_t{1});
+        QCOMPARE(chart.diagnostics[0].code, std::string("source_info"));
+    }
+
+    void alternatingRuleIsIndependentOfMeasurementUnits()
+    {
+        std::vector<double> readings;
+        for (int i = 0; i < 15; ++i) {
+            readings.push_back(i % 2 ? -1.0e-200 : 1.0e-200);
+        }
+        auto chart = synthetic(readings);
+        apply_special_cause_tests(chart, ControlChartKind::individuals, {{4}, "explicit"});
+        QCOMPARE(chart.special_cause_points[3], (std::vector<std::size_t>{13, 14}));
+        QCOMPARE(chart.special_cause_window_points[3].size(), std::size_t{15});
+        chart.plotted_values[7] = chart.plotted_values[6];
+        apply_special_cause_tests(chart, ControlChartKind::individuals, {{4}, "explicit"});
+        QVERIFY(chart.special_cause_points[3].empty());
+    }
+
+    void laneySigmaUsesOnlyWithinPhasePairs()
+    {
+        datalab::domain::statistics::LaneyChartOptions options;
+        options.phase_labels = {"A", "A", "B", "B"};
+        const auto chart = ControlCharts::laney_p_chart({1, 2, 8, 9}, {10, 10, 10, 10}, options);
+        const double sigma_z = 0.1 / std::sqrt(0.25 / 10.0) / 1.128;
+        QVERIFY(std::abs(chart.sigma_z - sigma_z) < 1.0e-12);
+        options.phase_labels = {"A", "B"};
+        const auto isolated = ControlCharts::laney_u_chart({1, 8}, {10, 10}, options);
+        QVERIFY(isolated.plotted_values.empty());
+        QVERIFY(!isolated.diagnostics.empty());
+        QCOMPARE(isolated.diagnostics.front().code, std::string("insufficient_laney_ranges"));
+        options.historical_sigma_z = 1.25;
+        const auto historical = ControlCharts::laney_u_chart({1, 8}, {10, 10}, options);
+        QCOMPARE(historical.sigma_z, 1.25);
+        QVERIFY(!historical.laney_mean_range.has_value());
+        options.historical_sigma_z = -1.0;
+        const auto invalid = ControlCharts::laney_u_chart({1, 8}, {10, 10}, options);
+        QVERIFY(invalid.plotted_values.empty());
+        QVERIFY(!invalid.diagnostics.empty());
+        QCOMPARE(invalid.diagnostics.front().code, std::string("invalid_sigma_z"));
+    }
+
+    void laneyRejectsUndefinedStandardization()
+    {
+        for (const auto& chart : {
+                 ControlCharts::laney_p_chart({0, 0}, {10, 10}),
+                 ControlCharts::laney_p_chart({10, 10}, {10, 10}),
+                 ControlCharts::laney_u_chart({0, 0}, {10, 10})}) {
+            QVERIFY(chart.plotted_values.empty() && !chart.laney_mean_range);
+            QVERIFY(!chart.diagnostics.empty());
+            QCOMPARE(chart.diagnostics.front().code, std::string("undefined_laney_variance"));
+        }
+    }
+
+    void laneyTableDistinguishesPhaseStartsFromZeroRanges()
+    {
+        datalab::domain::DataTable table;
+        table.columns = {"Defectives", "Inspected", "Stage"};
+        table.rows = {{"1", "10", "A"}, {"1", "10", "A"},
+                      {"8", "10", "B"}, {"10", "10", "B"}};
+        datalab::domain::AnalysisConfiguration config;
+        config.selection.defect_count_column = 0;
+        config.selection.inspected_count_column = 1;
+        config.control.stage_column = 2;
+        const auto page = datalab::application::AnalysisService::laney_p_chart(table, config);
+        QVERIFY(page.tables.size() >= 2);
+        const auto& parameters = page.tables[0].rows;
+        const auto& detail = page.tables[1].rows;
+        QVERIFY(parameters.size() >= 3 && parameters[2].size() >= 2);
+        QCOMPARE(detail.size(), std::size_t{4});
+        for (const auto& row : detail) {
+            QVERIFY(row.size() >= 8);
+        }
+        QCOMPARE(detail[0][7], std::string("*"));
+        QCOMPARE(detail[1][7], std::string("0"));
+        QCOMPARE(detail[2][7], std::string("*"));
+        QVERIFY(std::abs(std::stod(parameters[2][1]) - 0.1 / std::sqrt(0.25 / 10.0)) < 1.0e-6);
+    }
+
     void applicableRulesMatchChartKind();
     void parsesLegacyTextAndNone();
     void defaultAllApplicableUnlessExplicit();

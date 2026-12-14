@@ -7,6 +7,7 @@
 
 #include <QtTest>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -18,6 +19,34 @@ class P3Batch3OrdinalLdaCcfCorrelogramTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void groupedValidationShowsCoverageWithoutInventingRecall()
+    {
+        DataTable table;
+        table.columns = {"Class", "X", "Lot"};
+        table.rows = {{"A", "0", "L1"}, {"A", "0", "L1"}, {"A", "0", "L1"},
+                      {"A", "0", "L2"}, {"B", "10", "L2"},
+                      {"A", "0", "L3"}, {"B", "10", "L3"}};
+        AnalysisConfiguration config;
+        auto& cfg = config.discriminant;
+        cfg.method = "knn";
+        cfg.folds = 3;
+        cfg.neighbors = 1;
+        cfg.response_column = 0;
+        cfg.predictor_columns = {1};
+        cfg.batch_column = 2;
+        const auto page = datalab::application::AnalysisService::discriminant(table, config);
+        QVERIFY(page.facts.discriminant && !page.facts.discriminant->validation.empty());
+        QCOMPARE(page.facts.discriminant->validation.front().balanced_accuracy, 1.0);
+        const auto scores = std::find_if(page.tables.begin(), page.tables.end(),
+            [](const auto& t) { return t.title == "各折验证结果"; });
+        QVERIFY(scores != page.tables.end());
+        QCOMPARE(scores->rows.size(), std::size_t{3});
+        QCOMPARE(scores->rows[0][3], std::string("3"));
+        QCOMPARE(scores->rows[0][4], std::string("1/2"));
+        QCOMPARE(scores->rows[0][7], std::string("*"));
+        QCOMPARE(scores->rows[1][7], std::string("100%"));
+    }
+
     void ordinalRecoversOrderedSignal();
     void ldaSeparatesTwoClasses();
     void classificationValidationUsesHeldOutRows();

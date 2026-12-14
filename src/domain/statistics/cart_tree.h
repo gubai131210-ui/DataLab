@@ -3,6 +3,7 @@
 #include "domain/quality_types.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -18,6 +19,9 @@ struct CartTreeOptions {
     CartTask task = CartTask::classification;
     std::size_t max_depth = 5;
     std::size_t min_leaf = 5;
+    // Zero considers every feature, as required for a standalone CART tree.
+    std::size_t features_per_split = 0;
+    std::uint32_t split_seed = 1;
 };
 
 struct CartNode {

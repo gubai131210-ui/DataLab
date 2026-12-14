@@ -9,6 +9,7 @@
 #include <QtTest>
 
 #include <cmath>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,136 @@ class AlgorithmWave5TrackTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void cartKeepsTinySignalsAndAdjacentSplits()
+    {
+        using namespace datalab::domain::statistics;
+        const double lo = std::nextafter(1.0, 2.0);
+        const double hi = std::nextafter(lo, 2.0);
+        const std::vector<std::vector<double>> x{{lo}, {lo}, {hi}, {hi}};
+        const auto tree = fit_cart_tree(x, {1e-10, 1e-10, 2e-10, 2e-10}, {}, {"X"},
+                                        {CartTask::regression, 1, 2});
+        QCOMPARE(tree.leaf_count, std::size_t{2});
+        QVERIFY(tree.nodes.front().split_threshold);
+        QVERIFY(*tree.nodes.front().split_threshold >= lo && *tree.nodes.front().split_threshold < hi);
+        QCOMPARE(tree.train_metric, 0.0);
+
+        DataTable table;
+        table.columns = {"X", "Y"};
+        table.rows = {{" 1.0000000000000002 ", "1e-10 "}, {"1.0000000000000002", "1e-10"},
+                      {"1.0000000000000004", "2e-10"}, {"1.0000000000000004", "2e-10"}};
+        AnalysisConfiguration config;
+        config.cart_tree.task = "regression";
+        config.cart_tree.response_column = 1;
+        config.cart_tree.predictor_columns = {0};
+        config.cart_tree.min_leaf = 2;
+        const auto page = datalab::application::AnalysisService::cart_tree(table, config);
+        QVERIFY(!page.tables.empty());
+        const auto& nodes = page.tables.front().rows;
+        QCOMPARE(nodes.size(), std::size_t{3});
+        QVERIFY(nodes.front().size() >= 9 && nodes[1].size() >= 7 && nodes[2].size() >= 7);
+        const double reported = std::stod(nodes[0][8]);
+        QVERIFY(reported >= lo && reported < hi);
+        QCOMPARE(std::stod(nodes[1][6]), 1e-10);
+        QCOMPARE(std::stod(nodes[2][6]), 2e-10);
+
+        const auto invalid = fit_cart_tree(x, {0, 0, 1, 1}, {"A", "B"}, {"X"},
+                                           {CartTask::classification, 2, 0});
+        QVERIFY(invalid.nodes.empty() && !invalid.diagnostics.empty());
+    }
+
+    void forestReportsOnlyGenuineOutOfBagPredictions()
+    {
+        using namespace datalab::domain::statistics;
+        std::vector<std::vector<double>> x;
+        std::vector<double> y;
+        for (int i = 1; i <= 16; ++i) {
+            x.emplace_back(6, static_cast<double>(i));
+            y.push_back(i);
+        }
+        // One depth-zero tree predicts its bootstrap mean. Reconstruct membership
+        // independently so that accidentally using in-bag votes fails this check.
+        const auto fit = fit_random_forest(x, y, {}, {},
+            {CartTask::regression, 1, 0, 1, 7, true});
+        QCOMPARE(fit.features_per_split, std::size_t{2});
+        QCOMPARE(fit.oob_counts.size(), y.size());
+        QCOMPARE(fit.oob_predictions.size(), y.size());
+        std::mt19937 generator(7);
+        std::uniform_int_distribution<std::size_t> draw(0, y.size() - 1);
+        std::vector<bool> sampled(y.size());
+        double mean = 0.0;
+        for (std::size_t i = 0; i < y.size(); ++i) {
+            const auto row = draw(generator);
+            sampled[row] = true;
+            mean += y[row] / y.size();
+        }
+        std::size_t count = 0;
+        double sse = 0.0;
+        for (std::size_t i = 0; i < y.size(); ++i) {
+            QCOMPARE(fit.oob_predictions[i].has_value(), !sampled[i]);
+            QCOMPARE(fit.oob_counts[i], sampled[i] ? std::size_t{0} : std::size_t{1});
+            if (!sampled[i]) {
+                ++count;
+                QCOMPARE(*fit.oob_predictions[i], mean);
+                sse += (y[i] - mean) * (y[i] - mean);
+            }
+        }
+        QCOMPARE(fit.oob_evaluated, count);
+        QVERIFY(count > 0 && fit.oob_metric);
+        QVERIFY(std::abs(*fit.oob_metric - std::sqrt(sse / count)) < 1e-12);
+        QVERIFY(fit.top_variable.empty());
+    }
+
+    void forestSamplingIsReproducibleAndImportanceNormalized()
+    {
+        using namespace datalab::domain::statistics;
+        std::vector<std::vector<double>> x;
+        std::vector<double> y;
+        for (int i = 0; i < 32; ++i) {
+            x.emplace_back(4, static_cast<double>(i));
+            y.push_back(i > 15 ? 1 : 0);
+        }
+        const RandomForestOptions options{CartTask::classification, 32, 2, 1, 7, true};
+        const auto fit = fit_random_forest(x, y, {"A", "B"}, {}, options);
+        const auto repeat = fit_random_forest(x, y, {"A", "B"}, {}, options);
+        QCOMPARE(fit.features_per_split, std::size_t{2});
+        QVERIFY(fit.oob_predictions == repeat.oob_predictions);
+        QVERIFY(fit.variable_importance == repeat.variable_importance);
+        double sum = 0.0;
+        std::size_t used = 0;
+        for (const double importance : fit.variable_importance) {
+            sum += importance;
+            used += importance > 0;
+        }
+        QVERIFY(std::abs(sum - 1.0) < 1e-10);
+        QVERIFY(used > 1);
+    }
+
+    void forestRejectsLeakedTargetsAndPhantomClasses()
+    {
+        DataTable table;
+        table.columns = {"class", "x"};
+        table.rows = {{"A", "1"}, {"A", "2"}, {"A", "3"}, {"B", "*"}};
+        AnalysisConfiguration config;
+        auto& rf = config.random_forest;
+        rf.response_column = 0;
+        rf.min_leaf = 1;
+        rf.predictor_columns = {1};
+        using datalab::application::AnalysisService;
+        QVERIFY(!AnalysisService::random_forest(table, config).facts.random_forest);
+        table.rows[3][1] = "4";
+        table.row_ids = {51, 53, 57, 59};
+        rf.predictor_columns = {0, 1};
+        QVERIFY(!AnalysisService::random_forest(table, config).facts.random_forest);
+        rf.predictor_columns = {1};
+        const auto page = AnalysisService::random_forest(table, config);
+        QVERIFY(page.facts.random_forest && !page.tables.empty());
+        QCOMPARE(page.tables.back().title, std::string("Out-of-bag Predictions"));
+        QVERIFY(page.tables.back().row_ids == table.row_ids);
+        rf.compute_oob = false;
+        const auto train = AnalysisService::random_forest(table, config);
+        QVERIFY(train.facts.random_forest && !train.facts.random_forest->oob_metric);
+    }
+
     void randomForestDomainAndDisclosure();
     void randomForestServiceAndSerialize();
     void randomForestCompleteCaseGate();

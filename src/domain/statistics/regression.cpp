@@ -717,14 +717,27 @@ RegressionResult fit_linear_regression(
         observation.dfits = observation.deleted_studentized_residual
             * std::sqrt(std::max(0.0, observation.leverage / one_minus_leverage));
     }
-    result.press = 0.0;
+    // A unit leverage means that deleting this observation destroys the rank.
+    // Replacing 1-h by a small constant would fabricate a leave-one-out prediction.
+    const double missing_press = std::numeric_limits<double>::quiet_NaN();
+    const double leverage_tolerance = 32.0 * std::numeric_limits<double>::epsilon()
+        * static_cast<double>(parameter_count);
+    long double press = 0.0L;
     for (const auto& observation : result.observations) {
-        const double deleted_residual = observation.residual
-            / std::max(1.0e-15, 1.0 - observation.leverage);
-        result.press += deleted_residual * deleted_residual;
+        const double denominator = 1.0 - observation.leverage;
+        if (!(denominator > leverage_tolerance)) {
+            press = missing_press;
+            add_warning(result.diagnostics, "press_not_estimable",
+                        "存在杠杆值接近 1 的观测，删除该行后无法可靠估计模型，PRESS 和预测 R² 留空。");
+            break;
+        }
+        const long double residual = static_cast<long double>(observation.residual) / denominator;
+        press += residual * residual;
     }
+    result.press = std::isfinite(static_cast<double>(press))
+        ? static_cast<double>(press) : missing_press;
     result.predicted_r_squared = result.total_sum_of_squares > 0.0
-        ? 1.0 - result.press / result.total_sum_of_squares : 0.0;
+        ? 1.0 - result.press / result.total_sum_of_squares : missing_press;
 
     // The input row order is the observation order used by Durbin-Watson.
     double successive_difference_sum = 0.0;

@@ -1,8 +1,8 @@
 #include "domain/statistics/random_forest.h"
+#include "domain/statistics/measurement_moments.h"
 
 #include <algorithm>
 #include <cmath>
-#include <map>
 #include <numeric>
 #include <random>
 
@@ -31,12 +31,9 @@ RandomForestResult fit_random_forest(
 {
     RandomForestResult result;
     result.task = options.task;
-    result.n_trees = options.n_trees;
     result.max_depth = options.max_depth;
     result.predictor_names = predictor_names;
     result.class_labels = class_labels;
-    result.disclosure =
-        "Bagging CART ensemble; NOT TreeNet / Minitab Random Forests aligned.";
 
     if (predictors.empty() || predictors.size() != response.size()) {
         result.diagnostics.push_back({
@@ -46,13 +43,19 @@ RandomForestResult fit_random_forest(
     }
     const std::size_t predictor_count = predictors.front().size();
     result.predictor_count = predictor_count;
-    if (predictor_count == 0 || options.n_trees == 0) {
+    if (predictor_count == 0 || options.n_trees == 0 || options.min_leaf == 0
+        || options.features_per_split > predictor_count) {
         result.diagnostics.push_back({
             DiagnosticMessage::Severity::error, "rf_invalid",
-            "至少需要一个预测变量且树数 ≥ 1。"});
+            "预测列数、树数和最小叶节点样本数须为正数，每次抽取的特征数不能超过预测列数。"});
         return result;
     }
 
+    const bool classification = options.task == CartTask::classification;
+    const auto default_count = classification
+        ? static_cast<std::size_t>(std::sqrt(static_cast<double>(predictor_count)))
+        : std::max<std::size_t>(1, predictor_count / 3);
+    result.features_per_split = options.features_per_split == 0 ? default_count : options.features_per_split;
     std::vector<std::size_t> keep;
     keep.reserve(response.size());
     for (std::size_t row = 0; row < response.size(); ++row) {
@@ -70,9 +73,8 @@ RandomForestResult fit_random_forest(
             continue;
         }
         if (options.task == CartTask::classification) {
-            const auto class_index = static_cast<std::size_t>(std::llround(response[row]));
-            if (class_index >= class_labels.size()
-                || std::abs(response[row] - static_cast<double>(class_index)) > 1.0e-9) {
+            if (response[row] < 0.0 || response[row] >= static_cast<double>(class_labels.size())
+                || std::trunc(response[row]) != response[row]) {
                 continue;
             }
         }
@@ -80,13 +82,30 @@ RandomForestResult fit_random_forest(
     }
     result.valid_rows = keep;
     result.observation_count = keep.size();
-    if (keep.size() < options.min_leaf * 2) {
+    if (keep.size() < options.min_leaf) {
         result.diagnostics.push_back({
             DiagnosticMessage::Severity::error, "rf_insufficient_n",
             "有效观测过少，无法拟合随机森林。"});
         return result;
     }
 
+    if (classification && std::all_of(keep.begin(), keep.end(), [&](std::size_t i) {
+            return response[i] == response[keep.front()];
+        })) {
+        result.diagnostics.push_back({
+            DiagnosticMessage::Severity::error, "rf_single_class",
+            "剔除无效行后，分类任务至少需要两个响应类别。"});
+        return result;
+    }
+    // Scale the votes only for aggregation, leaving the bootstrap fits independent.
+    int sum_exponent = 0;
+    if (!classification) {
+        for (const auto i : keep) {
+            int exponent = 0;
+            std::frexp(response[i], &exponent);
+            sum_exponent = std::max(sum_exponent, exponent - 900);
+        }
+    }
     result.variable_importance.assign(predictor_count, 0.0);
     result.fitted.assign(keep.size(), 0.0);
     if (options.task == CartTask::classification) {
@@ -96,25 +115,23 @@ RandomForestResult fit_random_forest(
     }
 
     std::vector<std::vector<std::size_t>> class_votes;
-    std::vector<double> regression_sum;
-    std::vector<std::size_t> vote_count;
+    std::vector<detail::CompensatedSum> regression_sum;
     if (options.task == CartTask::classification) {
         class_votes.assign(keep.size(), std::vector<std::size_t>(class_labels.size(), 0));
     } else {
-        regression_sum.assign(keep.size(), 0.0);
-        vote_count.assign(keep.size(), 0);
+        regression_sum.resize(keep.size());
     }
 
     std::vector<std::vector<std::size_t>> oob_class_votes;
-    std::vector<double> oob_reg_sum;
-    std::vector<std::size_t> oob_count;
+    std::vector<detail::CompensatedSum> oob_reg_sum;
     if (options.compute_oob) {
+        result.oob_counts.assign(keep.size(), 0);
+        result.oob_predictions.resize(keep.size());
         if (options.task == CartTask::classification) {
             oob_class_votes.assign(
                 keep.size(), std::vector<std::size_t>(class_labels.size(), 0));
         } else {
-            oob_reg_sum.assign(keep.size(), 0.0);
-            oob_count.assign(keep.size(), 0);
+            oob_reg_sum.resize(keep.size());
         }
     }
 
@@ -122,8 +139,10 @@ RandomForestResult fit_random_forest(
     tree_options.task = options.task;
     tree_options.max_depth = options.max_depth;
     tree_options.min_leaf = options.min_leaf;
+    tree_options.features_per_split = result.features_per_split;
 
-    std::mt19937 rng(options.seed == 0 ? 1u : options.seed);
+    std::mt19937 rng(options.seed);
+    std::mt19937 split_seeds(options.seed ^ 0x9e3779b9u);
     std::uniform_int_distribution<std::size_t> pick(0, keep.size() - 1);
 
     std::size_t trees_ok = 0;
@@ -147,6 +166,7 @@ RandomForestResult fit_random_forest(
             boot_y.push_back(response[global]);
         }
 
+        tree_options.split_seed = split_seeds();
         const CartTreeResult tree_fit = fit_cart_tree(
             boot_x, boot_y, class_labels, predictor_names, tree_options);
         if (tree_fit.nodes.empty()) {
@@ -165,14 +185,12 @@ RandomForestResult fit_random_forest(
             // Walk tree on full row.
             int node_id = 0;
             double prediction = 0.0;
-            std::string label;
             while (node_id >= 0
                    && static_cast<std::size_t>(node_id) < tree_fit.nodes.size()) {
                 const CartNode& node = tree_fit.nodes[static_cast<std::size_t>(node_id)];
                 if (node.is_leaf || !node.split_variable.has_value()
                     || !node.split_threshold.has_value()) {
                     prediction = node.prediction;
-                    label = node.prediction_label;
                     break;
                 }
                 const std::size_t var = *node.split_variable;
@@ -188,14 +206,14 @@ RandomForestResult fit_random_forest(
                 }
                 if (options.compute_oob && !in_bag[local] && cls < oob_class_votes[local].size()) {
                     ++oob_class_votes[local][cls];
+                    ++result.oob_counts[local];
                 }
-                (void)label;
             } else {
-                regression_sum[local] += prediction;
-                ++vote_count[local];
+                const long double vote = std::ldexp(static_cast<long double>(prediction), -sum_exponent);
+                regression_sum[local].add(vote);
                 if (options.compute_oob && !in_bag[local]) {
-                    oob_reg_sum[local] += prediction;
-                    ++oob_count[local];
+                    oob_reg_sum[local].add(vote);
+                    ++result.oob_counts[local];
                 }
             }
         }
@@ -209,18 +227,22 @@ RandomForestResult fit_random_forest(
     }
     result.n_trees = trees_ok;
 
-    const double inv_trees = 1.0 / static_cast<double>(trees_ok);
-    for (double& importance : result.variable_importance) {
-        importance *= inv_trees;
-    }
-    std::size_t top = 0;
-    for (std::size_t index = 1; index < result.variable_importance.size(); ++index) {
-        if (result.variable_importance[index] > result.variable_importance[top]) {
-            top = index;
+    const double total_importance = std::accumulate(
+        result.variable_importance.begin(), result.variable_importance.end(), 0.0);
+    if (total_importance > 0.0) {
+        for (double& importance : result.variable_importance) {
+            importance /= total_importance;
         }
+        const auto top = static_cast<std::size_t>(std::max_element(
+            result.variable_importance.begin(), result.variable_importance.end())
+            - result.variable_importance.begin());
+        result.top_variable = top < predictor_names.size() ? predictor_names[top]
+                                                           : ("X" + std::to_string(top + 1));
+    } else {
+        result.diagnostics.push_back({
+            DiagnosticMessage::Severity::warning, "rf_no_splits",
+            "所有树都只有根节点，未识别出重要变量。请检查样本量、叶节点限制和特征变异。"});
     }
-    result.top_variable = top < predictor_names.size() ? predictor_names[top]
-                                                       : ("X" + std::to_string(top + 1));
 
     if (options.task == CartTask::classification) {
         std::size_t correct = 0;
@@ -246,14 +268,11 @@ RandomForestResult fit_random_forest(
             std::size_t oob_n = 0;
             std::size_t oob_correct = 0;
             for (std::size_t local = 0; local < keep.size(); ++local) {
-                std::size_t total = 0;
-                for (std::size_t v : oob_class_votes[local]) {
-                    total += v;
-                }
-                if (total == 0) {
+                if (result.oob_counts[local] == 0) {
                     continue;
                 }
                 const std::size_t predicted = majority_index(oob_class_votes[local]);
+                result.oob_predictions[local] = static_cast<double>(predicted);
                 const auto actual =
                     static_cast<std::size_t>(std::llround(response[keep[local]]));
                 ++oob_n;
@@ -261,42 +280,40 @@ RandomForestResult fit_random_forest(
                     ++oob_correct;
                 }
             }
+            result.oob_evaluated = oob_n;
             if (oob_n > 0) {
                 result.oob_metric =
                     static_cast<double>(oob_correct) / static_cast<double>(oob_n);
             }
         }
     } else {
-        double sse = 0.0;
+        detail::ScaledSquares train_errors;
+        detail::ScaledSquares oob_errors;
         for (std::size_t local = 0; local < keep.size(); ++local) {
-            const double pred = vote_count[local] > 0
-                ? regression_sum[local] / static_cast<double>(vote_count[local])
-                : 0.0;
-            result.fitted[local] = pred;
-            const double delta = response[keep[local]] - pred;
-            sse += delta * delta;
+            const long double actual = response[keep[local]];
+            const auto mean = static_cast<double>(
+                std::ldexp(regression_sum[local].value() / trees_ok, sum_exponent));
+            result.fitted[local] = mean;
+            train_errors.add(actual - mean);
+            if (options.compute_oob && result.oob_counts[local] > 0) {
+                const auto oob_mean = static_cast<double>(std::ldexp(
+                    oob_reg_sum[local].value() / result.oob_counts[local], sum_exponent));
+                result.oob_predictions[local] = oob_mean;
+                oob_errors.add(actual - oob_mean);
+                ++result.oob_evaluated;
+            }
         }
-        result.train_metric = std::sqrt(sse / static_cast<double>(keep.size()));
-
-        if (options.compute_oob) {
-            double oob_sse = 0.0;
-            std::size_t oob_n = 0;
-            for (std::size_t local = 0; local < keep.size(); ++local) {
-                if (oob_count[local] == 0) {
-                    continue;
-                }
-                const double pred =
-                    oob_reg_sum[local] / static_cast<double>(oob_count[local]);
-                const double delta = response[keep[local]] - pred;
-                oob_sse += delta * delta;
-                ++oob_n;
-            }
-            if (oob_n > 0) {
-                result.oob_metric = std::sqrt(oob_sse / static_cast<double>(oob_n));
-            }
+        result.train_metric = train_errors.root_mean(keep.size());
+        if (result.oob_evaluated > 0) {
+            result.oob_metric = oob_errors.root_mean(result.oob_evaluated);
         }
     }
-
+    if (options.compute_oob && result.oob_evaluated < keep.size()) {
+        result.diagnostics.push_back({
+            DiagnosticMessage::Severity::warning, "rf_partial_oob",
+            "袋外评分覆盖 " + std::to_string(result.oob_evaluated) + " / "
+                + std::to_string(keep.size()) + " 行。未获袋外预测的行不参与评分，可增加树数。"});
+    }
     result.diagnostics.push_back({
         DiagnosticMessage::Severity::info, "rf_disclosure",
         result.disclosure});
