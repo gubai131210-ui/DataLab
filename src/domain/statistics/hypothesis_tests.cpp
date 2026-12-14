@@ -95,10 +95,9 @@ void fill_confidence_interval(
     if (!(result.standard_error >= 0.0) || !result.p_value.has_value()) {
         return;
     }
-    const double alpha = 1.0 - result.confidence_level;
     const double critical = alternative == TestAlternative::two_sided
-        ? student_t_quantile(1.0 - alpha / 2.0, result.degrees_of_freedom)
-        : student_t_quantile(1.0 - alpha, result.degrees_of_freedom);
+        ? -student_t_quantile((1.0 - result.confidence_level) / 2.0, result.degrees_of_freedom)
+        : student_t_quantile(result.confidence_level, result.degrees_of_freedom);
     if (alternative == TestAlternative::less) {
         result.confidence_upper = result.difference + critical * result.standard_error;
     } else if (alternative == TestAlternative::greater) {
@@ -109,7 +108,7 @@ void fill_confidence_interval(
     }
 }
 
-TTestResult summary(const std::vector<double>& observations)
+TTestResult summary(const std::vector<double>& observations, long double& correction)
 {
     TTestResult result;
     result.count = observations.size();
@@ -118,14 +117,16 @@ TTestResult summary(const std::vector<double>& observations)
                   "t 检验至少需要两个有效观测。");
         return result;
     }
-    const double total = std::accumulate(observations.cbegin(), observations.cend(), 0.0);
-    result.mean = total / static_cast<double>(observations.size());
-    double sum_squared = 0.0;
-    for (const double observation : observations) {
-        sum_squared += (observation - result.mean) * (observation - result.mean);
+    if (!std::all_of(observations.begin(), observations.end(),
+                     [](double x) { return std::isfinite(x); })) {
+        add_error(result.diagnostics, "non_finite_input", "t 检验要求有限观测。");
+        return result;
     }
-    result.sample_standard_deviation = std::sqrt(
-        sum_squared / static_cast<double>(observations.size() - 1));
+    const auto center = detail::measurement_center(observations);
+    const auto parts = center.mean_parts();
+    result.mean = parts.first;
+    correction = parts.second;
+    result.sample_standard_deviation = detail::sample_sigma(observations, center);
     result.standard_error = result.sample_standard_deviation
         / std::sqrt(static_cast<double>(observations.size()));
     return result;
@@ -155,7 +156,11 @@ double student_t_cdf(double value, double degrees_of_freedom)
             ? -std::log1p(std::exp(-log_ratio))
             : log_ratio - std::log1p(std::exp(log_ratio));
         const double a = degrees_of_freedom / 2.0;
-        if (log_x < -36.0) {
+        if (log_ratio > 0.0 && magnitude < 1.0) {
+            // At small |t| the usual beta argument rounds to 1 and erases the tail gap.
+            const double ratio = std::exp(-log_ratio);
+            tail = 0.5 * (1.0 - regularized_beta(ratio / (1.0 + ratio), 0.5, a));
+        } else if (log_x < -36.0) {
             // I_x(a,1/2) ~ x^a/(a B(a,1/2)); x itself may underflow.
             tail = std::exp(-std::log(2.0) + a * log_x - std::log(a)
                 - std::lgamma(a) - std::lgamma(0.5) + std::lgamma(a + 0.5));
@@ -235,7 +240,8 @@ TTestResult one_sample_t_test(
     double confidence_level,
     TestAlternative alternative)
 {
-    TTestResult result = summary(observations);
+    long double correction = 0.0L;
+    TTestResult result = summary(observations, correction);
     result.hypothesized_mean = hypothesized_mean;
     result.confidence_level = confidence_level;
     if (!valid_confidence(confidence_level)) {
@@ -246,17 +252,18 @@ TTestResult one_sample_t_test(
     if (!result.diagnostics.empty()) {
         return result;
     }
-    result.difference = result.mean - hypothesized_mean;
+    if (!std::isfinite(hypothesized_mean)) {
+        add_error(result.diagnostics, "non_finite_input", "假设均值必须为有限数。");
+        return result;
+    }
+    result.difference = static_cast<double>(
+        (static_cast<long double>(result.mean) - hypothesized_mean) + correction);
     result.degrees_of_freedom = static_cast<double>(result.count - 1);
-    if (result.standard_error == 0.0) {
-        if (result.difference == 0.0) {
-            result.t_statistic = 0.0;
-            result.p_value = 1.0;
-        } else {
-            add_error(result.diagnostics, "zero_variance",
-                      "样本标准差为 0，无法计算非零均值差异的 t 检验。");
-            return result;
-        }
+    if (!(result.standard_error > 0.0) || !std::isfinite(result.standard_error)
+        || !std::isfinite(result.difference)) {
+        add_error(result.diagnostics, "zero_variance",
+                  "标准误为零或计算超出数值范围，无法估计 t 检验。");
+        return result;
     } else {
         result.t_statistic = result.difference / result.standard_error;
         const double cdf = student_t_cdf(result.t_statistic, result.degrees_of_freedom);
@@ -298,12 +305,22 @@ ZTestResult one_sample_z_test(
                   "置信水平必须大于 0 且小于 1。");
         return result;
     }
+    if (!std::isfinite(hypothesized_mean)
+        || !std::all_of(observations.begin(), observations.end(),
+                        [](double x) { return std::isfinite(x); })) {
+        add_error(result.diagnostics, "non_finite_input", "Z 检验要求有限观测和假设均值。");
+        return result;
+    }
     result.count = observations.size();
-    result.mean = std::accumulate(observations.begin(), observations.end(), 0.0)
-        / static_cast<double>(observations.size());
-    result.standard_error = known_sigma
-        / std::sqrt(static_cast<double>(observations.size()));
-    result.difference = result.mean - hypothesized_mean;
+    const auto parts = detail::measurement_center(observations).mean_parts();
+    result.mean = parts.first;
+    result.standard_error = known_sigma / std::sqrt(static_cast<double>(result.count));
+    result.difference = static_cast<double>(
+        (static_cast<long double>(result.mean) - hypothesized_mean) + parts.second);
+    if (!(result.standard_error > 0.0) || !std::isfinite(result.difference)) {
+        add_error(result.diagnostics, "invalid_sigma", "均值差或标准误超出数值范围。");
+        return result;
+    }
     result.z_statistic = result.difference / result.standard_error;
     const double cdf = standard_normal_cdf(result.z_statistic);
     if (alternative == TestAlternative::less) {
@@ -314,7 +331,7 @@ ZTestResult one_sample_z_test(
         result.p_value = std::clamp(
             2.0 * standard_normal_cdf(-std::abs(result.z_statistic)), 0.0, 1.0);
     }
-    const double zcrit = standard_normal_quantile(0.5 + confidence_level / 2.0);
+    const double zcrit = -standard_normal_quantile((1.0 - confidence_level) / 2.0);
     if (alternative == TestAlternative::two_sided) {
         result.confidence_lower = result.difference - zcrit * result.standard_error;
         result.confidence_upper = result.difference + zcrit * result.standard_error;
@@ -336,8 +353,10 @@ TwoSampleTTestResult two_sample_t_test(
     VarianceMethod variance_method)
 {
     TwoSampleTTestResult result;
-    result.first = summary(first);
-    result.second = summary(second);
+    long double first_correction = 0.0L;
+    long double second_correction = 0.0L;
+    result.first = summary(first, first_correction);
+    result.second = summary(second, second_correction);
     result.confidence_level = confidence_level;
     result.variance_method = variance_method;
     if (!valid_confidence(confidence_level)) {
@@ -350,40 +369,32 @@ TwoSampleTTestResult two_sample_t_test(
                   "双样本 t 检验的每组至少需要两个有效观测。");
         return result;
     }
-    result.mean_difference = result.first.mean - result.second.mean;
-    const double first_variance = result.first.sample_standard_deviation
-        * result.first.sample_standard_deviation;
-    const double second_variance = result.second.sample_standard_deviation
-        * result.second.sample_standard_deviation;
-    const double first_size = static_cast<double>(first.size());
-    const double second_size = static_cast<double>(second.size());
+    result.mean_difference = static_cast<double>(
+        (static_cast<long double>(result.first.mean) - result.second.mean)
+        + (first_correction - second_correction));
+    const double n1 = static_cast<double>(first.size());
+    const double n2 = static_cast<double>(second.size());
     if (variance_method == VarianceMethod::pooled) {
-        const double pooled_variance = (
-            static_cast<double>(first.size() - 1) * first_variance
-            + static_cast<double>(second.size() - 1) * second_variance)
-            / static_cast<double>(first.size() + second.size() - 2);
-        result.standard_error_difference = std::sqrt(
-            pooled_variance * (1.0 / first_size + 1.0 / second_size));
-        result.degrees_of_freedom = static_cast<double>(first.size() + second.size() - 2);
+        result.degrees_of_freedom = n1 + n2 - 2.0;
+        const double pooled = std::hypot(
+            result.first.sample_standard_deviation * std::sqrt((n1 - 1.0) / result.degrees_of_freedom),
+            result.second.sample_standard_deviation * std::sqrt((n2 - 1.0) / result.degrees_of_freedom));
+        result.standard_error_difference = pooled * std::sqrt(1.0 / n1 + 1.0 / n2);
     } else {
-        const double first_term = first_variance / first_size;
-        const double second_term = second_variance / second_size;
-        result.standard_error_difference = std::sqrt(first_term + second_term);
-        const double denominator = first_term * first_term / (first_size - 1.0)
-            + second_term * second_term / (second_size - 1.0);
-        result.degrees_of_freedom = denominator > 0.0
-            ? (first_term + second_term) * (first_term + second_term) / denominator
-            : 0.0;
-    }
-    if (result.standard_error_difference == 0.0) {
-        if (result.mean_difference == 0.0) {
-            result.t_statistic = 0.0;
-            result.p_value = 1.0;
-        } else {
-            add_error(result.diagnostics, "zero_variance",
-                      "两组方差均为 0 且均值不同，无法计算有限 t 统计量。");
-            return result;
+        const double se = std::hypot(result.first.standard_error, result.second.standard_error);
+        result.standard_error_difference = se;
+        if (se > 0.0 && std::isfinite(se)) {
+            // Welch-Satterthwaite in dimensionless variance shares avoids fourth powers of the units.
+            const double a = result.first.standard_error / se;
+            const double b = result.second.standard_error / se;
+            result.degrees_of_freedom = 1.0 / (a * a * a * a / (n1 - 1.0) + b * b * b * b / (n2 - 1.0));
         }
+    }
+    if (!(result.standard_error_difference > 0.0) || !std::isfinite(result.standard_error_difference)
+        || !std::isfinite(result.mean_difference)) {
+        add_error(result.diagnostics, "zero_variance",
+                  "差值标准误为零或计算超出数值范围，无法估计双样本 t 检验。");
+        return result;
     } else {
         result.t_statistic = result.mean_difference / result.standard_error_difference;
         const double cdf = student_t_cdf(result.t_statistic, result.degrees_of_freedom);
@@ -395,10 +406,9 @@ TwoSampleTTestResult two_sample_t_test(
             result.p_value = two_sided_p_value(result.t_statistic, result.degrees_of_freedom);
         }
     }
-    const double alpha = 1.0 - confidence_level;
     const double critical = alternative == TestAlternative::two_sided
-        ? student_t_quantile(1.0 - alpha / 2.0, result.degrees_of_freedom)
-        : student_t_quantile(1.0 - alpha, result.degrees_of_freedom);
+        ? -student_t_quantile((1.0 - confidence_level) / 2.0, result.degrees_of_freedom)
+        : student_t_quantile(confidence_level, result.degrees_of_freedom);
     if (alternative == TestAlternative::less) {
         result.confidence_upper = result.mean_difference
             + critical * result.standard_error_difference;
@@ -485,6 +495,16 @@ AnovaResult one_way_anova(
     result.between_mean_square = moments.scale.square(ms_between);
     result.error_mean_square = moments.scale.square(ms_within);
     result.residual_standard_deviation = moments.scale.distance(std::sqrt(ms_within));
+    // A double cannot recover decimal differences lost while importing a large offset.
+    const double magnitude = std::abs(result.grand_mean);
+    const double spacing = std::nextafter(magnitude, std::numeric_limits<double>::infinity()) - magnitude;
+    if (result.residual_standard_deviation > 0.0
+        && spacing / result.residual_standard_deviation >= 1.0e-4) {
+        result.diagnostics.push_back({
+            DiagnosticMessage::Severity::warning, "anova_input_resolution",
+            "均值附近的浮点间距已达残差标准差的万分之一。若原始小数位重要，"
+            "请在导入前用原始精度减去共同基准，再核对方差分析结果。"});
+    }
     result.f_statistic = static_cast<double>(ms_between / ms_within);
     result.p_value = f_right_tail(
         result.f_statistic,

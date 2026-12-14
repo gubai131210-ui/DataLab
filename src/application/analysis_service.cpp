@@ -22,6 +22,7 @@
 #include "domain/statistics/normality_test.h"
 #include "domain/statistics/correlation.h"
 #include "domain/statistics/hypothesis_tests.h"
+#include "domain/statistics/normal_distribution.h"
 #include "domain/statistics/inference_extensions.h"
 #include "domain/statistics/regression.h"
 #include "domain/statistics/box_cox.h"
@@ -1583,8 +1584,8 @@ std::pair<double, double> mean_t_interval(
     const double degrees_of_freedom,
     const double confidence_level)
 {
-    const double critical = datalab::domain::statistics::student_t_quantile(
-        0.5 + confidence_level / 2.0, degrees_of_freedom);
+    const double critical = -datalab::domain::statistics::student_t_quantile(
+        (1.0 - confidence_level) / 2.0, degrees_of_freedom);
     return {mean - critical * standard_error, mean + critical * standard_error};
 }
 
@@ -2307,6 +2308,9 @@ OutputPage AnalysisService::one_sample_t(
     if (!configuration.inference.hypothesis_mean.has_value()) {
         return error_page("单样本 t 检验", "One-Sample T", "请指定假设均值。");
     }
+    if (extracted.values.size() < 2) {
+        return error_page("单样本 t 检验", "One-Sample T", "至少需要两个有效数值。");
+    }
     const auto result = datalab::domain::statistics::one_sample_t_test(
         extracted.values,
         *configuration.inference.hypothesis_mean,
@@ -2331,17 +2335,19 @@ OutputPage AnalysisService::one_sample_t(
     }
     page.tables.push_back(t_test_table("单样本 t 检验", result, extracted.name));
     if (result.confidence_lower.has_value() && result.confidence_upper.has_value()) {
+        const double margin = -domain::statistics::student_t_quantile(
+            (1.0 - result.confidence_level) / 2.0, result.degrees_of_freedom) * result.standard_error;
         page.plots.push_back(interval_plot_spec(
             "区间图", extracted.name, extracted.name,
             {extracted.name},
             {result.mean},
-            {*configuration.inference.hypothesis_mean + *result.confidence_lower},
-            {*configuration.inference.hypothesis_mean + *result.confidence_upper},
+            {result.mean - margin},
+            {result.mean + margin},
             {result.count},
             extracted.source_rows.empty()
                 ? std::vector<std::size_t>{}
                 : std::vector<std::size_t>{extracted.source_rows.front()}));
-    } else {
+    } else if (result.confidence_lower || result.confidence_upper) {
         page.diagnostics.push_back({
             DiagnosticMessage::Severity::info,
             "one_sided_interval_not_plotted",
@@ -2385,16 +2391,8 @@ OutputPage AnalysisService::one_sample_z(
         configuration.inference.confidence_level,
         parse_alternative(configuration.inference.alternative));
 
-    double sample_sd = 0.0;
-    if (extracted.values.size() >= 2) {
-        const double mean = result.mean;
-        double ss = 0.0;
-        for (const double value : extracted.values) {
-            const double residual = value - mean;
-            ss += residual * residual;
-        }
-        sample_sd = std::sqrt(ss / static_cast<double>(extracted.values.size() - 1));
-    }
+    const double sample_sd = extracted.values.size() >= 2
+        ? domain::statistics::detail::subgroup_sigma(extracted.values) : 0.0;
 
     OutputPage page;
     page.id = new_id("one_sample_z");
@@ -2433,19 +2431,29 @@ OutputPage AnalysisService::one_sample_z(
     test.headers = {"假设均值", "Z", "P-Value"};
     test.rows.push_back({
         format_number(result.hypothesized_mean),
-        result.count > 0 ? format_number(result.z_statistic) : "*",
+        result.p_value ? format_number(result.z_statistic) : "*",
         result.p_value.has_value() ? format_p_value(*result.p_value) : "*"});
     page.tables.push_back(std::move(test));
 
     StatisticTable ci;
     ci.title = "置信区间";
     ci.headers = {"置信水平", "下限", "上限"};
+    // Compute the mean interval directly. Restoring a huge null mean to
+    // rounded difference endpoints can erase both bounds.
+    double margin = 0.0;
+    if (result.confidence_lower || result.confidence_upper) {
+        const bool two_sided = result.confidence_lower && result.confidence_upper;
+        const double critical = two_sided
+            ? -domain::statistics::standard_normal_quantile((1.0 - result.confidence_level) / 2.0)
+            : domain::statistics::standard_normal_quantile(result.confidence_level);
+        margin = critical * result.standard_error;
+    }
     const std::string lower_text = result.confidence_lower.has_value()
-        ? format_number(*configuration.inference.hypothesis_mean + *result.confidence_lower)
-        : "-∞";
+        ? format_number(result.mean - margin)
+        : (result.p_value ? "-∞" : "*");
     const std::string upper_text = result.confidence_upper.has_value()
-        ? format_number(*configuration.inference.hypothesis_mean + *result.confidence_upper)
-        : "+∞";
+        ? format_number(result.mean + margin)
+        : (result.p_value ? "+∞" : "*");
     ci.rows.push_back({
         format_number(result.confidence_level),
         lower_text,
@@ -2457,13 +2465,13 @@ OutputPage AnalysisService::one_sample_z(
             "区间图", extracted.name, extracted.name,
             {extracted.name},
             {result.mean},
-            {*configuration.inference.hypothesis_mean + *result.confidence_lower},
-            {*configuration.inference.hypothesis_mean + *result.confidence_upper},
+            {result.mean - margin},
+            {result.mean + margin},
             {result.count},
             extracted.source_rows.empty()
                 ? std::vector<std::size_t>{}
                 : std::vector<std::size_t>{extracted.source_rows.front()}));
-    } else {
+    } else if (result.confidence_lower || result.confidence_upper) {
         page.diagnostics.push_back({
             DiagnosticMessage::Severity::info,
             "one_sided_interval_not_plotted",
@@ -2495,13 +2503,19 @@ OutputPage AnalysisService::two_sample_t(
     const DataTable& table,
     const AnalysisConfiguration& configuration)
 {
-    if (configuration.variable_columns.size() < 2) {
+    if (configuration.variable_columns.size() < 2
+        || configuration.variable_columns[0] == configuration.variable_columns[1]
+        || configuration.variable_columns[0] >= table.columns.size()
+        || configuration.variable_columns[1] >= table.columns.size()) {
         return error_page("双样本 t 检验", "Two-Sample T", "请选择两列独立样本变量。");
     }
     const ExtractedNumericColumn first = extract_numeric_column(
         table, configuration.variable_columns[0], configuration.excluded_rows);
     const ExtractedNumericColumn second = extract_numeric_column(
         table, configuration.variable_columns[1], configuration.excluded_rows);
+    if (first.values.size() < 2 || second.values.size() < 2) {
+        return error_page("双样本 t 检验", "Two-Sample T", "每组至少需要两个有效数值。");
+    }
     const auto result = datalab::domain::statistics::two_sample_t_test(
         first.values,
         second.values,
@@ -2537,21 +2551,18 @@ OutputPage AnalysisService::two_sample_t(
     StatisticTable test;
     test.title = "双样本 t 检验";
     test.headers = {"均值差", "SE 差值", "T", "DF", "P-Value", "置信区间"};
-    const std::string interval = result.confidence_lower.has_value()
-        && result.confidence_upper.has_value()
-        ? "[" + format_number(*result.confidence_lower) + ", "
-            + format_number(*result.confidence_upper) + "]" : "*";
+    const auto interval = format_test_interval(result.confidence_lower, result.confidence_upper);
     test.rows.push_back({
         format_number(result.mean_difference),
         format_number(result.standard_error_difference),
-        format_number(result.t_statistic),
-        format_number(result.degrees_of_freedom),
+        result.p_value ? format_number(result.t_statistic) : "*",
+        result.degrees_of_freedom > 0 ? format_number(result.degrees_of_freedom) : "*",
         result.p_value.has_value() ? format_p_value(*result.p_value) : "*",
         interval});
     page.tables.push_back(test);
     if (parse_alternative(configuration.inference.alternative)
             == datalab::domain::statistics::TestAlternative::two_sided
-        && result.first.count >= 2 && result.second.count >= 2) {
+        && result.p_value && result.first.count >= 2 && result.second.count >= 2) {
         const double n1 = static_cast<double>(result.first.count);
         const double n2 = static_cast<double>(result.second.count);
         const double s1 = result.first.sample_standard_deviation;
@@ -2559,14 +2570,13 @@ OutputPage AnalysisService::two_sample_t(
         std::vector<double> lowers;
         std::vector<double> uppers;
         if (result.variance_method == datalab::domain::statistics::VarianceMethod::pooled) {
-            const double pooled_variance =
-                ((n1 - 1.0) * s1 * s1 + (n2 - 1.0) * s2 * s2) / (n1 + n2 - 2.0);
-            const double df = n1 + n2 - 2.0;
+            const double df = result.degrees_of_freedom;
+            const double pooled = result.standard_error_difference / std::sqrt(1.0 / n1 + 1.0 / n2);
             const auto first_ci = mean_t_interval(
-                result.first.mean, std::sqrt(pooled_variance / n1), df,
+                result.first.mean, pooled / std::sqrt(n1), df,
                 configuration.inference.confidence_level);
             const auto second_ci = mean_t_interval(
-                result.second.mean, std::sqrt(pooled_variance / n2), df,
+                result.second.mean, pooled / std::sqrt(n2), df,
                 configuration.inference.confidence_level);
             lowers = {first_ci.first, second_ci.first};
             uppers = {first_ci.second, second_ci.second};
@@ -2594,7 +2604,7 @@ OutputPage AnalysisService::two_sample_t(
             lowers, uppers,
             {result.first.count, result.second.count},
             interval_rows));
-    } else {
+    } else if (result.confidence_lower || result.confidence_upper) {
         page.diagnostics.push_back({
             DiagnosticMessage::Severity::info,
             "one_sided_interval_not_plotted",
@@ -3322,7 +3332,10 @@ OutputPage AnalysisService::paired_t(
     const DataTable& table,
     const AnalysisConfiguration& configuration)
 {
-    if (configuration.variable_columns.size() < 2) {
+    if (configuration.variable_columns.size() < 2
+        || configuration.variable_columns[0] == configuration.variable_columns[1]
+        || configuration.variable_columns[0] >= table.columns.size()
+        || configuration.variable_columns[1] >= table.columns.size()) {
         return error_page("配对 t 检验", "Paired t", "请选择两列配对测量值。");
     }
     const auto first = extract_numeric_column(
@@ -3330,6 +3343,9 @@ OutputPage AnalysisService::paired_t(
     const auto second = extract_numeric_column(
         table, configuration.variable_columns[1], configuration.excluded_rows);
     const auto aligned = align_complete_rows_with_source({first, second});
+    if (aligned.values.size() < 2) {
+        return error_page("配对 t 检验", "Paired t", "至少需要两个完整有效配对。");
+    }
     std::vector<double> first_values;
     std::vector<double> second_values;
     first_values.reserve(aligned.values.size());
@@ -3341,6 +3357,10 @@ OutputPage AnalysisService::paired_t(
     const auto result = datalab::domain::statistics::paired_t_test(
         first_values, second_values, configuration.inference.confidence_level,
         parse_alternative(configuration.inference.alternative));
+    if (result.count < 2) {
+        return error_page("配对 t 检验", "Paired t", result.diagnostics.empty()
+            ? "没有足够的有效配对。" : result.diagnostics.front().message);
+    }
     OutputPage page;
     page.id = new_id("paired_t");
     page.title = "配对 t 检验";
@@ -3352,19 +3372,12 @@ OutputPage AnalysisService::paired_t(
     output.title = "配对差值统计";
     output.headers = {"N", "Mean Difference", "StDev", "SE", "T", "DF",
                       "P-Value", "置信区间"};
-    std::string interval = "*";
-    if (result.confidence_lower.has_value() && result.confidence_upper.has_value()) {
-        interval = "[" + format_number(*result.confidence_lower) + ", "
-            + format_number(*result.confidence_upper) + "]";
-    } else if (result.confidence_lower.has_value()) {
-        interval = "[" + format_number(*result.confidence_lower) + ", +∞)";
-    } else if (result.confidence_upper.has_value()) {
-        interval = "(-∞, " + format_number(*result.confidence_upper) + "]";
-    }
+    const auto interval = format_test_interval(result.confidence_lower, result.confidence_upper);
     output.rows.push_back({
         std::to_string(result.count), format_number(result.mean_difference),
         format_number(result.sample_standard_deviation), format_number(result.standard_error),
-        format_number(result.t_statistic), format_number(result.degrees_of_freedom),
+        result.p_value ? format_number(result.t_statistic) : "*",
+        result.degrees_of_freedom > 0.0 ? format_number(result.degrees_of_freedom) : "*",
         result.p_value.has_value() ? format_p_value(*result.p_value) : "*", interval});
     page.tables.push_back(output);
     PlotSpec plot;
@@ -3387,7 +3400,7 @@ OutputPage AnalysisService::paired_t(
             aligned.source_rows.empty()
                 ? std::vector<std::size_t>{}
                 : std::vector<std::size_t>{aligned.source_rows.front()}));
-    } else {
+    } else if (result.confidence_lower || result.confidence_upper) {
         page.diagnostics.push_back({
             DiagnosticMessage::Severity::info,
             "one_sided_interval_not_plotted",

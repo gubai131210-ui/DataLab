@@ -14,6 +14,186 @@
 class ReliabilityMsaPowerTest final : public QObject {
     Q_OBJECT
 private slots:
+    void inferenceKeepsMeanOffsetsAndWelchUnits()
+    {
+        using namespace datalab::domain::statistics;
+        constexpr double base = 9007199254740992.0;
+        const std::vector<double> x{base, base + 2, base + 4, base + 6};
+        const auto one = one_sample_t_test(x, base + 2);
+        QCOMPARE(one.difference, 1.0);
+        QVERIFY(one.p_value && std::abs(*one.p_value - 0.4950253460597111) < 1e-12);
+        const auto z = one_sample_z_test(x, base + 2, 2.0);
+        QCOMPARE(z.z_statistic, 1.0);
+        QVERIFY(!one_sample_t_test({2, 2, 2}, 2).p_value);
+        const auto original = two_sample_t_test({0, 2, 4, 6}, {2, 6, 8, 10, 14});
+        QVERIFY(original.p_value);
+        for (int exponent : {-600, 600}) {
+            const double u = std::ldexp(1.0, exponent);
+            const auto scaled = two_sample_t_test({0, 2*u, 4*u, 6*u},
+                                                  {2*u, 6*u, 8*u, 10*u, 14*u});
+            QVERIFY(scaled.p_value);
+            QVERIFY(std::abs(*scaled.p_value - *original.p_value) < 1e-12);
+            QVERIFY(std::abs(scaled.degrees_of_freedom - original.degrees_of_freedom) < 1e-12);
+        }
+        const auto anova = one_way_anova({x, {base + 2, base + 4, base + 6, base + 8}});
+        QVERIFY(anova.p_value && std::abs(anova.f_statistic - 1.2) < 1e-12);
+        QVERIFY(std::any_of(anova.diagnostics.begin(), anova.diagnostics.end(),
+            [](const auto& d) { return d.code == "anova_input_resolution"; }));
+    }
+
+    void twoSampleReportsOneSidedBounds()
+    {
+        datalab::domain::DataTable table;
+        table.columns = {"A", "B"};
+        table.rows = {{"1", "2"}, {"2", "4"}, {"5", "6"}, {"8", "7"}};
+        datalab::domain::AnalysisConfiguration config;
+        config.variable_columns = {0, 1};
+        for (const std::string side : {"less", "greater"}) {
+            config.inference.alternative = side;
+            const auto page = datalab::application::AnalysisService::two_sample_t(table, config);
+            QVERIFY(page.tables.size() >= 2 && !page.tables[1].rows.empty());
+            const auto& interval = page.tables[1].rows.front().back();
+            QVERIFY(interval.find(side == "less" ? "-∞" : "+∞") != std::string::npos);
+        }
+        table.rows = {{"5", "4"}, {"", "7"}};
+        QVERIFY(datalab::application::AnalysisService::two_sample_t(table, config).tables.empty());
+        config.inference.hypothesis_mean = 4.0;
+        QVERIFY(datalab::application::AnalysisService::one_sample_t(table, config).tables.empty());
+        table.rows = {{"1", "2"}, {"2", "4"}};
+        config.variable_columns = {0, 0};
+        QVERIFY(datalab::application::AnalysisService::two_sample_t(table, config).tables.empty());
+    }
+
+    void meanPlotsAreIndependentOfNullMean()
+    {
+        using datalab::application::AnalysisService;
+        datalab::domain::DataTable table;
+        table.columns = {"A"};
+        table.rows = {{"1"}, {"2"}, {"3"}};
+        datalab::domain::AnalysisConfiguration config;
+        config.variable_columns = {0};
+        config.inference.hypothesis_mean = 1e18;
+        config.inference.known_sigma = 1.0;
+        const auto t = AnalysisService::one_sample_t(table, config);
+        const auto z = AnalysisService::one_sample_z(table, config);
+        for (const auto* page : {&t, &z}) {
+            const auto& plots = page->plots;
+            const auto plot = std::find_if(plots.begin(), plots.end(),
+                [](const auto& p) { return !p.interval_lower.empty() && !p.interval_upper.empty(); });
+            QVERIFY(plot != plots.end());
+            const double critical = page == &t ? 4.302652729696142 : 1.959963984540054;
+            const double margin = critical / std::sqrt(3.0);
+            QVERIFY(std::abs(plot->interval_lower.front() - (2.0 - margin)) < 1e-9);
+            QVERIFY(std::abs(plot->interval_upper.front() - (2.0 + margin)) < 1e-9);
+        }
+        QVERIFY(z.tables.size() >= 3 && !z.tables[2].rows.empty());
+        const auto& ci = z.tables[2].rows.front();
+        QVERIFY(ci.size() >= 3);
+        QVERIFY(std::abs(std::stod(ci[1]) - 0.8684142659) < 1e-5);
+        QVERIFY(std::abs(std::stod(ci[2]) - 3.1315857341) < 1e-5);
+    }
+
+    void pairedTNeedsEnoughVariation()
+    {
+        using datalab::application::AnalysisService;
+        datalab::domain::DataTable table;
+        table.columns = {"A", "B"};
+        table.rows = {{"5", "4"}, {"6", "5"}};
+        datalab::domain::AnalysisConfiguration config;
+        config.variable_columns = {0, 1};
+        const auto page = AnalysisService::paired_t(table, config);
+        QVERIFY(!page.tables.empty() && !page.tables[0].rows.empty());
+        const auto& row = page.tables[0].rows.front();
+        QVERIFY(row.size() > 6 && row[4] == "*" && row[6] == "*");
+        QVERIFY(std::none_of(page.diagnostics.begin(), page.diagnostics.end(),
+            [](const auto& d) { return d.code == "one_sided_interval_not_plotted"; }));
+        table.rows[1][1].clear();
+        QVERIFY(AnalysisService::paired_t(table, config).tables.empty());
+    }
+
+    void censoredIntervalsAndTerminalFailure()
+    {
+        using namespace datalab::domain::statistics;
+        const std::vector<double> times{1, 2, 3, 4, 5, 6};
+        const std::vector<bool> events{true, true, false, true, true, true};
+        const auto km = kaplan_meier(times, events, 0.99);
+        QCOMPARE(km.points.size(), times.size());
+        QVERIFY(std::abs(km.points[0].confidence_lower - 0.09029476746502037) < 1e-12);
+        QVERIFY(std::abs(km.points[0].confidence_upper - 0.9862715588306676) < 1e-12);
+        const auto rank = log_rank_test(times, events, {0, 0, 1, 1, 0, 1});
+        QCOMPARE(rank.group_two_failures, std::size_t{2});
+        QCOMPARE(rank.group_two_censored, std::size_t{1});
+        QVERIFY(std::abs(rank.p_value - 0.196602247634338) < 1e-12);
+    }
+
+    void logRankWithThreeGroupsAndTies()
+    {
+        using namespace datalab::domain::statistics;
+        const auto result = log_rank_k_groups({1, 1, 2, 2, 3, 3},
+            std::vector<bool>(6, true), {0, 0, 1, 1, 2, 2});
+        // Scores (4/3, 1/3), covariance [[16,-8],[-8,31]] / 45.
+        QCOMPARE(result.df, 2.0);
+        QVERIFY(std::abs(result.chi_square - 20.0 / 3.0) < 1e-12);
+        QVERIFY(std::abs(result.p_value - std::exp(-10.0 / 3.0)) < 1e-12);
+    }
+
+    void logRankNeedsOverlappingRiskSets()
+    {
+        using namespace datalab::domain::statistics;
+        for (const auto& groups : std::vector<std::vector<int>>{{2, 0, 1, 1}, {0, 1, 2, 2}}) {
+            const auto rank = log_rank_k_groups({1, 2, 3, 4},
+                {false, true, false, false}, groups);
+            QVERIFY(std::any_of(rank.diagnostics.begin(), rank.diagnostics.end(),
+                [](const auto& d) { return d.code == "zero_log_rank_variance"; }));
+        }
+    }
+
+    void lifetimeFitsResolveCloseAndTiedFailures()
+    {
+        using namespace datalab::domain::statistics;
+        for (const int exponent : {-600, 0, 600}) {
+            const double unit = std::ldexp(1.0, exponent);
+            const double adjacent = std::nextafter(unit, 2.0 * unit);
+            const auto adjacent_fit = fit_weibull({unit, adjacent}, {true, true});
+            QVERIFY(adjacent_fit.converged && adjacent_fit.scale >= unit && adjacent_fit.scale <= adjacent);
+            const auto ln = fit_lognormal({unit, adjacent}, {true, true});
+            QVERIFY(ln.b50 && *ln.b50 >= unit && *ln.b50 <= adjacent);
+            const auto weibull = fit_weibull({unit, unit * 1.00000001}, {true, true});
+            QVERIFY(weibull.converged);
+            const double t = 0.5 * weibull.shape * std::log1p(1.00000001 - 1.0);
+            QVERIFY(std::abs(t * std::tanh(t) - 1.0) < 1e-12);
+            const auto close = fit_lognormal({unit, unit * 1.00000001}, {true, true});
+            QVERIFY(close.converged);
+            QVERIFY(std::abs(close.scale - std::log1p(1.00000001 - 1.0) / 2) < 1e-20);
+        }
+        QVERIFY(!fit_weibull({10, 10, 10}, {true, true, true}).identifiable);
+        const auto tied = fit_lognormal({10, 10, 10}, {true, true, true});
+        QVERIFY(!tied.identifiable && !tied.converged && !tied.median_life);
+        const auto later = fit_lognormal({10, 10, 12}, {true, true, false});
+        QVERIFY(later.identifiable && later.converged && later.scale > 0.01);
+    }
+
+    void nistCensoredLifetimeFitIsUnitInvariant()
+    {
+        using namespace datalab::domain::statistics;
+        std::vector<double> time{54, 187, 216, 240, 244, 335, 361, 373, 375, 386};
+        time.resize(20, 500);
+        std::vector<bool> events(10, true);
+        events.resize(20, false);
+        const auto lognormal = fit_lognormal(time, events);
+        QVERIFY(std::abs(lognormal.log_likelihood + 75.1962707788844) < 1e-8);
+        for (int exponent : {-600, 0, 600}) {
+            auto scaled = time;
+            for (auto& x : scaled) {
+                x = std::ldexp(x, exponent);
+            }
+            const auto fit = fit_weibull(scaled, events);
+            QVERIFY(fit.converged);
+            QVERIFY(std::abs(fit.shape - 1.72079726) < 1e-7);
+            QVERIFY(std::abs(std::ldexp(fit.scale, -exponent) - 606.527558) < 1e-5);
+        }
+    }
+
     void type1AndStability();
     void kaplanMeierAndLifetimeModels();
     void handlesAllCensoringAndFewFailures();

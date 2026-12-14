@@ -165,12 +165,23 @@ bool gaussian_nb(const Matrix& z, const Indices& y, const Indices& train,
             intercept[c] -= 0.5 * std::log(value);
         }
     }
+    // A density shared by all classes cancels in every posterior ratio.
+    // Retaining a huge common term can round genuinely different scores to a tie.
+    Indices informative;
+    for (std::size_t j = 0; j < p; ++j) {
+        for (std::size_t c = 1; c < counts.size(); ++c) {
+            if (mean[c][j] != mean[0][j] || variance[c][j] != variance[0][j]) {
+                informative.push_back(j);
+                break;
+            }
+        }
+    }
     for (const auto i : test) {
         check_cancelled();
         double best = -std::numeric_limits<double>::infinity();
         for (std::size_t c = 0; c < counts.size(); ++c) {
             double score = intercept[c];
-            for (std::size_t j = 0; j < p; ++j) {
+            for (const auto j : informative) {
                 const double delta = z[i][j] - mean[c][j];
                 score -= 0.5 * delta * delta / variance[c][j];
             }
@@ -204,12 +215,12 @@ public:
     {
         Heap nearest;
         visit(0, order_.size(), 0, x, nearest);
-        if (!std::isfinite(nearest.top().first)) {
+        if (!std::isfinite(nearest.top().distance)) {
             return false;
         }
         std::fill(votes.begin(), votes.end(), 0);
         while (!nearest.empty()) {
-            ++votes[labels[nearest.top().second]];
+            ++votes[labels[nearest.top().row]];
             nearest.pop();
         }
         prediction = static_cast<std::size_t>(
@@ -218,7 +229,22 @@ public:
     }
 
 private:
-    using Neighbor = std::pair<double, std::size_t>;
+    struct Neighbor {
+        double distance;
+        double remainder;
+        std::size_t row;
+
+        bool operator<(const Neighbor& other) const
+        {
+            if (distance != other.distance) {
+                return distance < other.distance;
+            }
+            if (remainder != other.remainder) {
+                return remainder < other.remainder;
+            }
+            return row < other.row;
+        }
+    };
     using Heap = std::priority_queue<Neighbor>;
     static constexpr std::size_t leaf_size = 24;
 
@@ -238,15 +264,28 @@ private:
 
     void consider(std::size_t row, const std::vector<double>& x, Heap& nearest) const
     {
+        // Store the low part as a secondary key. Adding it back to a large
+        // common distance alone can erase the distinction between two neighbours.
         double squared = 0.0;
+        double correction = 0.0;
         for (std::size_t j = 0; j < x.size(); ++j) {
             const double delta = x[j] - z_[row][j];
-            squared += delta * delta;
-            if (nearest.size() == k_ && squared > nearest.top().first) {
+            const double term = delta * delta;
+            const double next = squared + term;
+            if (!std::isfinite(next)) {
+                squared = std::numeric_limits<double>::infinity();
+                correction = 0.0;
+                break;
+            }
+            correction += squared >= term ? (squared - next) + term : (term - next) + squared;
+            squared = next;
+            if (nearest.size() == k_ && squared + correction > nearest.top().distance) {
                 return;
             }
         }
-        const Neighbor candidate{squared, row};
+        const double distance = squared + correction;
+        const double remainder = std::isfinite(distance) ? (squared - distance) + correction : 0.0;
+        const Neighbor candidate{distance, remainder, row};
         if (nearest.size() < k_) {
             nearest.push(candidate);
         } else if (candidate < nearest.top()) {
@@ -272,7 +311,7 @@ private:
         visit(left ? first : mid + 1, left ? mid : end, next, x, nearest);
         consider(row, x, nearest);
         // Equality must explore the opposite side to preserve worksheet-order ties.
-        if (nearest.size() < k_ || delta * delta <= nearest.top().first) {
+        if (nearest.size() < k_ || delta * delta <= nearest.top().distance) {
             visit(left ? mid + 1 : first, left ? end : mid, next, x, nearest);
         }
     }

@@ -314,6 +314,17 @@ bool append_nonnegative_counts(
     return true;
 }
 
+std::string format_test_interval(std::optional<double> lower, std::optional<double> upper)
+{
+    if (lower && upper) {
+        return "[" + format_number(*lower) + ", " + format_number(*upper) + "]";
+    }
+    if (lower) {
+        return "[" + format_number(*lower) + ", +∞)";
+    }
+    return upper ? "(-∞, " + format_number(*upper) + "]" : "*";
+}
+
 StatisticTable t_test_table(
     const std::string& title,
     const domain::statistics::TTestResult& result,
@@ -323,14 +334,7 @@ StatisticTable t_test_table(
     table.title = title;
     table.headers = {"变量", "N", "Mean", "StDev", "SE Mean", "假设均值",
                      "差值", "T", "DF", "P-Value", "置信区间"};
-    const std::string interval = result.confidence_lower.has_value()
-        && result.confidence_upper.has_value()
-        ? "[" + format_number(*result.confidence_lower) + ", "
-            + format_number(*result.confidence_upper) + "]"
-        : result.confidence_lower.has_value()
-            ? "[" + format_number(*result.confidence_lower) + ", +∞)"
-            : result.confidence_upper.has_value()
-                ? "(-∞, " + format_number(*result.confidence_upper) + "]" : "*";
+    const auto interval = format_test_interval(result.confidence_lower, result.confidence_upper);
     table.rows.push_back({
         variable,
         std::to_string(result.count),
@@ -339,7 +343,7 @@ StatisticTable t_test_table(
         format_number(result.standard_error),
         format_number(result.hypothesized_mean),
         format_number(result.difference),
-        format_number(result.t_statistic),
+        result.p_value ? format_number(result.t_statistic) : "*",
         format_number(result.degrees_of_freedom),
         result.p_value.has_value() ? format_p_value(*result.p_value) : "*",
         interval});

@@ -144,7 +144,13 @@ PairedTTestResult paired_t_test(
     differences.reserve(first.size());
     for (std::size_t index = 0; index < first.size(); ++index) {
         if (std::isfinite(first[index]) && std::isfinite(second[index])) {
-            differences.push_back(first[index] - second[index]);
+            const double difference = first[index] - second[index];
+            if (!std::isfinite(difference)) {
+                add_error(result.diagnostics, "difference_overflow",
+                          "配对差值超出数值范围，请统一缩放后重试。");
+                return result;
+            }
+            differences.push_back(difference);
         }
     }
     result.count = differences.size();
@@ -153,54 +159,16 @@ PairedTTestResult paired_t_test(
                   "配对 t 检验至少需要两个完整有效配对。");
         return result;
     }
-    result.mean_difference = std::accumulate(
-        differences.cbegin(), differences.cend(), 0.0)
-        / static_cast<double>(differences.size());
-    double sum_squared = 0.0;
-    for (const double difference : differences) {
-        sum_squared += (difference - result.mean_difference)
-            * (difference - result.mean_difference);
-    }
-    result.sample_standard_deviation = std::sqrt(
-        sum_squared / static_cast<double>(differences.size() - 1));
-    result.standard_error = result.sample_standard_deviation
-        / std::sqrt(static_cast<double>(differences.size()));
-    result.degrees_of_freedom = static_cast<double>(differences.size() - 1);
-    if (result.standard_error == 0.0) {
-        if (result.mean_difference == 0.0) {
-            result.p_value = 1.0;
-        } else {
-            add_error(result.diagnostics, "zero_variance",
-                      "配对差值标准差为 0，无法计算有限 t 统计量。");
-            return result;
-        }
-    } else {
-        result.t_statistic = result.mean_difference / result.standard_error;
-        const double cdf = student_t_cdf(
-            result.t_statistic, result.degrees_of_freedom);
-        result.p_value = alternative == TestAlternative::less
-            ? cdf
-            : alternative == TestAlternative::greater
-                ? 1.0 - cdf
-                : std::clamp(2.0 * (student_t_upper_tail(
-                    std::abs(result.t_statistic), result.degrees_of_freedom)), 0.0, 1.0);
-    }
-    const double alpha = 1.0 - confidence_level;
-    const double critical = alternative == TestAlternative::two_sided
-        ? student_t_quantile(1.0 - alpha / 2.0, result.degrees_of_freedom)
-        : student_t_quantile(1.0 - alpha, result.degrees_of_freedom);
-    if (alternative == TestAlternative::less) {
-        result.confidence_upper = result.mean_difference
-            + critical * result.standard_error;
-    } else if (alternative == TestAlternative::greater) {
-        result.confidence_lower = result.mean_difference
-            - critical * result.standard_error;
-    } else {
-        result.confidence_lower = result.mean_difference
-            - critical * result.standard_error;
-        result.confidence_upper = result.mean_difference
-            + critical * result.standard_error;
-    }
+    const auto test = one_sample_t_test(differences, 0.0, confidence_level, alternative);
+    result.mean_difference = test.mean;
+    result.sample_standard_deviation = test.sample_standard_deviation;
+    result.standard_error = test.standard_error;
+    result.degrees_of_freedom = test.degrees_of_freedom;
+    result.t_statistic = test.t_statistic;
+    result.p_value = test.p_value;
+    result.confidence_lower = test.confidence_lower;
+    result.confidence_upper = test.confidence_upper;
+    result.diagnostics = test.diagnostics;
     return result;
 }
 

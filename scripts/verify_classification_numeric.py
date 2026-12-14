@@ -13,6 +13,7 @@ for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
 
 import numpy as np
 import sklearn
+from sklearn.covariance import EmpiricalCovariance
 from sklearn.datasets import load_iris, load_wine
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.metrics import accuracy_score, balanced_accuracy_score, confusion_matrix, f1_score
@@ -64,9 +65,27 @@ def metrics(ref, method, y, predicted):
             ref[prefix + f"to{b}"] = value
 
 
+class PooledCovariance(EmpiricalCovariance):
+    """Each class contributes its scatter divided by N-C after prior weighting."""
+
+    def __init__(self, n, classes):
+        super().__init__(store_precision=False)
+        self.n = n
+        self.classes = classes
+
+    def fit(self, x, y=None):
+        super().fit(x, y)
+        self.covariance_ *= self.n / (self.n - self.classes)
+        return self
+
+
 def reference(x, y, method, folds, k, batches):
     if method == "lda":
-        model = LinearDiscriminantAnalysis().fit(x, y)
+        # The default SVD estimator uses different divisors across sklearn releases.
+        # Explicitly request the same unbiased pooled covariance as the documented LDA.
+        model = LinearDiscriminantAnalysis(
+            solver="lsqr", covariance_estimator=PooledCovariance(len(y), len(np.unique(y)))
+        ).fit(x, y)
         ref = {"accuracy": model.score(x, y)}
         for i, label in enumerate(model.predict(x)):
             ref[f"prediction{i}"] = int(label)
@@ -120,6 +139,29 @@ def cases():
         x, y = dataset(return_X_y=True)
         yield case(name, x, y)
         yield case(name + "_lda", x, y, "lda")
+    # Leave complete batches out. A large shift in the last batch checks that
+    # validation rows never contribute to the training scaler or class statistics.
+    batches = np.repeat(np.arange(12), 15)
+    labels = np.tile(np.arange(3), 60)
+    simulation = np.random.default_rng(20261214)
+    signals = simulation.normal(size=(len(labels), 4))
+    signals[:, 0] += labels * 1.5
+    signals[:, 1] += batches * 0.3
+    signals[batches == 11, 2] += 80
+    for folds in (3, 4, 6, 12):
+        yield case(f"shifted_batch_{folds}", signals, labels, folds=folds, batches=batches)
+    # The class-conditional distributions of feature 2 coincide. For K=1
+    # either nearest level of feature 2 contains one row of each class, so
+    # feature 1 decides even when squared distances round to the same double.
+    labels = np.array([0, 0, 1, 1] * 2)
+    batches = np.repeat([0, 1], 4)
+    expected = reference(np.array([[0.], [1.], [10.], [11.]] * 2),
+                         labels, "compare", 2, 1, batches)
+    x = np.array([[0., 0.], [1., 2.], [10., 0.], [11., 2.]] * 2)
+    x[:4, 1] += 1e10
+    for i, features in enumerate((x, x[:, ::-1])):
+        yield case(f"common_shift_{i}", features, labels, folds=2, k=1,
+                   batches=batches, ref=expected)
     rng = np.random.default_rng(20261212)
     for i in range(18):
         c = 2 + i % 4

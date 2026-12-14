@@ -1,6 +1,8 @@
 #include "domain/statistics/reliability.h"
 
+#include "domain/statistics/measurement_moments.h"
 #include "domain/statistics/normal_distribution.h"
+#include "domain/statistics/special_functions.h"
 
 #include <algorithm>
 #include <cmath>
@@ -28,47 +30,6 @@ bool valid(const std::vector<double>& t, const std::vector<bool>& e,
         return false;
     }
     return true;
-}
-
-double normal_quantile(double confidence_level)
-{
-    // Acklam's rational approximation is sufficiently accurate for CI output.
-    const double p = 0.5 + confidence_level / 2.0;
-    const double a1 = -39.6968302866538;
-    const double a2 = 220.946098424521;
-    const double a3 = -275.928510446969;
-    const double a4 = 138.357751867269;
-    const double a5 = -30.6647980661472;
-    const double a6 = 2.50662827745924;
-    const double b1 = -54.4760987982241;
-    const double b2 = 161.585836858041;
-    const double b3 = -155.698979859887;
-    const double b4 = 66.8013118877197;
-    const double b5 = -13.2806815528857;
-    const double c1 = -0.00778489400243029;
-    const double c2 = -0.322396458041136;
-    const double c3 = -2.40075827716184;
-    const double c4 = -2.54973253934373;
-    const double c5 = 4.37466414146497;
-    const double c6 = 2.93816398269878;
-    const double d1 = 0.00778469570904146;
-    const double d2 = 0.32246712907004;
-    const double d3 = 2.445134137143;
-    const double d4 = 3.75440866190742;
-    if (p < 0.02425) {
-        const double q = std::sqrt(-2.0 * std::log(p));
-        return -(((((c1 * q + c2) * q + c3) * q + c4) * q + c5) * q + c6) /
-            ((((d1 * q + d2) * q + d3) * q + d4) * q + 1.0);
-    }
-    if (p > 1.0 - 0.02425) {
-        const double q = std::sqrt(-2.0 * std::log(1.0 - p));
-        return (((((c1 * q + c2) * q + c3) * q + c4) * q + c5) * q + c6) /
-            ((((d1 * q + d2) * q + d3) * q + d4) * q + 1.0);
-    }
-    const double q = p - 0.5;
-    const double r = q * q;
-    return (((((a1 * r + a2) * r + a3) * r + a4) * r + a5) * r + a6) * q /
-        (((((b1 * r + b2) * r + b3) * r + b4) * r + b5) * r + 1.0);
 }
 
 bool valid_confidence_level(double level)
@@ -145,21 +106,37 @@ void lifetime_span(const std::vector<double>& times, const std::vector<bool>& ev
                            unique_failures->end());
 }
 
+double log_time_ratio(double time, double maximum, double log_maximum)
+{
+    return time >= maximum * 0.5 ? std::log1p((time - maximum) / maximum)
+                                 : std::log(time) - log_maximum;
+}
+
+double restore_time(double maximum, double log_maximum, long double log_ratio)
+{
+    // Near the maximum, a round trip through log(maximum) can lose more
+    // precision than the separation between two recorded failure times.
+    return std::abs(log_ratio) <= 1.0L
+        ? static_cast<double>(maximum * std::exp(log_ratio))
+        : static_cast<double>(std::exp(log_maximum + log_ratio));
+}
+
 double log_normal_survival(double z)
 {
-    const double cdf = standard_normal_cdf(z);
-    if (cdf < 1.0 - 1.0e-12) {
-        return std::log(std::max(1.0 - cdf, 1.0e-300));
+    if (z < 35.0) {
+        return z < 0.0 ? std::log1p(-standard_normal_cdf(z))
+                       : std::log(standard_normal_upper_tail(z));
     }
-    constexpr double kInvSqrtTwoPi = 0.3989422804014327;
-    const double pdf = kInvSqrtTwoPi * std::exp(-0.5 * z * z);
-    return std::log(std::max(pdf / std::max(z, 1.0), 1.0e-300));
+    // Mills ratio expansion avoids underflow of the normal tail.
+    const double v = 1.0 / (z * z);
+    return -0.5 * z * z - std::log(z) - 0.9189385332046727
+        + std::log1p(v * (-1.0 + v * (3.0 + v * (-15.0 + v * 105.0))));
 }
 
 double lognormal_log_likelihood(
     double location,
     double scale,
-    const std::vector<double>& times,
+    const std::vector<double>& log_offsets,
     const std::vector<bool>& events)
 {
     if (!(scale > 0.0) || !std::isfinite(location) || !std::isfinite(scale)) {
@@ -167,8 +144,9 @@ double lognormal_log_likelihood(
     }
     constexpr double kLogTwoPi = 1.8378770664093453;
     double log_likelihood = 0.0;
-    for (std::size_t index = 0; index < times.size(); ++index) {
-        const double z = (std::log(times[index]) - location) / scale;
+    for (std::size_t index = 0; index < log_offsets.size(); ++index) {
+        const double log_t = log_offsets[index];
+        const double z = (log_t - location) / scale;
         if (events[index]) {
             log_likelihood += -std::log(scale) - 0.5 * kLogTwoPi - 0.5 * z * z;
         } else {
@@ -211,15 +189,7 @@ WeibullResult fit_weibull_core(const std::vector<double>& times,
                                const std::vector<bool>& events)
 {
     WeibullResult r;
-    std::vector<double> failure_times;
-    double failure_log_sum = 0.0;
-    for (std::size_t i = 0; i < times.size(); ++i)
-        if (events[i]) {
-            failure_times.push_back(times[i]);
-            failure_log_sum += std::log(times[i]);
-        }
-    std::sort(failure_times.begin(), failure_times.end());
-    const std::size_t failures = failure_times.size();
+    const auto failures = static_cast<std::size_t>(std::count(events.begin(), events.end(), true));
     if (failures == 0) {
         error(r.diagnostics, "non_identifiable_weibull",
               "全为删失，无法识别 Weibull 参数。");
@@ -240,24 +210,42 @@ WeibullResult fit_weibull_core(const std::vector<double>& times,
             "至少需要两次失效才能解释 Weibull 形状。"});
         return r;
     }
-    auto score = [&](double shape) {
-        double weighted_log_sum = 0.0;
-        double weighted_sum = 0.0;
-        for (double time : times) {
-            const double power = std::pow(time, shape);
-            weighted_sum += power;
-            weighted_log_sum += power * std::log(time);
+    // Work with log(t / max_t). No power of a raw time enters the score or likelihood.
+    const double max_time = *std::max_element(times.begin(), times.end());
+    const double log_max = std::log(max_time);
+    std::vector<double> log_ratios;
+    log_ratios.reserve(times.size());
+    detail::CompensatedSum failure_offsets;
+    for (std::size_t i = 0; i < times.size(); ++i) {
+        const double offset = log_time_ratio(times[i], max_time, log_max);
+        log_ratios.push_back(offset);
+        if (events[i]) {
+            failure_offsets.add(offset);
         }
-        return 1.0 / shape + failure_log_sum / static_cast<double>(failures) -
-            weighted_log_sum / weighted_sum;
+    }
+    const long double mean_offset = failure_offsets.value() / failures;
+    const auto score = [&](double shape) {
+        detail::CompensatedSum weighted_log;
+        detail::CompensatedSum weights;
+        for (const double offset : log_ratios) {
+            const double weight = std::exp(shape * offset);
+            weighted_log.add(weight * offset);
+            weights.add(weight);
+        }
+        return 1.0L / shape + mean_offset - weighted_log.value() / weights.value();
     };
+    // A finite shape exists iff some failure precedes the last observation.
+    // For such data the score decreases to mean_offset < 0 as shape grows.
+    if (!(mean_offset < 0.0L)) {
+        error(r.diagnostics, "non_identifiable_weibull",
+              "失效时刻完全相同且没有更晚的删失，无法识别有限的 Weibull 形状。");
+        r.not_computed_reason = "insufficient_variation";
+        return r;
+    }
     double low = 1.0e-6;
     double high = 1.0;
-    while (score(high) > 0.0 && high < 1.0e6) high *= 2.0;
-    if (score(high) > 0.0) {
-        error(r.diagnostics, "non_identifiable_weibull",
-              "失效时间没有足够变化，无法有限地识别 Weibull 形状。");
-        return r;
+    while (score(high) > 0.0L) {
+        high *= 2.0;
     }
     for (int iteration = 0; iteration < 100; ++iteration) {
         const double mid = std::sqrt(low * high);
@@ -265,15 +253,20 @@ WeibullResult fit_weibull_core(const std::vector<double>& times,
         else high = mid;
     }
     const double shape = std::sqrt(low * high);
-    double sum_power = 0.0;
-    for (double time : times) sum_power += std::pow(time, shape);
-    const double scale = std::pow(sum_power / static_cast<double>(failures),
-                                  1.0 / shape);
-    double log_likelihood = static_cast<double>(failures) *
-        (std::log(shape) - shape * std::log(scale)) +
-        (shape - 1.0) * failure_log_sum;
-    for (double time : times)
-        log_likelihood -= std::pow(time / scale, shape);
+    detail::CompensatedSum powers;
+    for (const double offset : log_ratios) {
+        powers.add(std::exp(shape * offset));
+    }
+    const long double log_scale_ratio = std::log(powers.value() / failures) / shape;
+    const double scale = restore_time(max_time, log_max, log_scale_ratio);
+    if (!(scale > 0.0) || !std::isfinite(scale)) {
+        error(r.diagnostics, "weibull_scale_range", "Weibull 尺度超出可表示范围。");
+        r.not_computed_reason = "weibull_scale_range";
+        return r;
+    }
+    // At the fitted scale, sum((t / scale)^shape) equals the number of failures.
+    const double log_likelihood = static_cast<double>(failures * (
+        std::log(shape) - log_max - mean_offset + shape * (mean_offset - log_scale_ratio) - 1.0L));
     add_model_metrics(shape, scale, times.size(), failures, log_likelihood, r);
     r.evidence.method_version = "2";
     r.evidence.valid_count = times.size();
@@ -287,42 +280,6 @@ WeibullResult fit_weibull_core(const std::vector<double>& times,
         {},
         "报告形状、尺度、删失似然和置信区间；不要把分位寿命当成单件保证寿命。"});
     return r;
-}
-
-double chi_square_right_tail(double value, double degrees_of_freedom)
-{
-    if (!(value >= 0.0) || !(degrees_of_freedom > 0.0)) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
-    const double shape = degrees_of_freedom / 2.0;
-    const double x = value / 2.0;
-    if (x == 0.0) {
-        return 1.0;
-    }
-    double term = 1.0 / shape;
-    double sum = term;
-    for (int index = 1; index < 200; ++index) {
-        term *= x / (shape + index);
-        sum += term;
-        if (std::abs(term) < std::abs(sum) * 1.0e-14) {
-            break;
-        }
-    }
-    if (x < shape + 1.0) {
-        return std::clamp(1.0 - sum * std::exp(-x + shape * std::log(x)
-            - std::lgamma(shape)), 0.0, 1.0);
-    }
-    double continued = 1.0;
-    double factor = 1.0;
-    for (int index = 1; index < 200; ++index) {
-        factor *= (shape - index) / x;
-        continued += factor;
-        if (std::abs(factor) < std::abs(continued) * 1.0e-14) {
-            break;
-        }
-    }
-    return std::clamp(std::exp(-x + shape * std::log(x)
-        - std::lgamma(shape)) * continued, 0.0, 1.0);
 }
 
 bool invert_matrix(std::vector<std::vector<double>> matrix,
@@ -445,6 +402,8 @@ KaplanMeierResult kaplan_meier(const std::vector<double>& times,
     std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
         return times[a] < times[b];
     });
+    // Invert the small tail once. At high coverage 1 - alpha/2 can round to 1.
+    const double z = -standard_normal_quantile((1.0 - confidence_level) / 2.0);
     double survival = 1.0;
     double greenwood_sum = 0.0;
     std::size_t at_risk = times.size();
@@ -477,7 +436,6 @@ KaplanMeierResult kaplan_meier(const std::vector<double>& times,
         double lower = survival;
         double upper = survival;
         if (survival > 0.0 && survival < 1.0 && std::isfinite(greenwood_sum)) {
-            const double z = normal_quantile(confidence_level);
             const double log_log = std::log(-std::log(survival));
             const double log_log_se = std::sqrt(greenwood_sum) /
                 std::abs(std::log(survival));
@@ -526,72 +484,28 @@ LogRankResult log_rank_test(const std::vector<double>& times,
               "Log-rank 检验要求寿命、事件和分组列长度一致。");
         return r;
     }
-    std::size_t group_one = 0;
-    std::size_t group_two = 0;
-    for (std::size_t index = 0; index < times.size(); ++index) {
-        if (!std::isfinite(times[index]) || times[index] <= 0.0
-            || (groups[index] != 0 && groups[index] != 1)) {
-            error(r.diagnostics, "invalid_log_rank_value",
-                  "Log-rank 时间必须为正数，分组必须编码为 0 或 1。");
-            return r;
-        }
-        groups[index] == 0 ? ++group_one : ++group_two;
-    }
-    r.group_one_n = group_one;
-    r.group_two_n = group_two;
-    if (group_one == 0 || group_two == 0) {
-        error(r.diagnostics, "insufficient_log_rank_groups",
-              "Log-rank 检验至少需要两个非空分组。");
+    if (!std::all_of(groups.begin(), groups.end(), [](int g) { return g == 0 || g == 1; })) {
+        error(r.diagnostics, "invalid_log_rank_value", "Log-rank 两组必须编码为 0 或 1。");
         return r;
     }
-    std::vector<double> event_times;
-    for (std::size_t index = 0; index < times.size(); ++index) {
-        if (events[index]) {
-            event_times.push_back(times[index]);
-        }
-    }
-    std::sort(event_times.begin(), event_times.end());
-    event_times.erase(std::unique(event_times.begin(), event_times.end()),
-                      event_times.end());
-    double observed_minus_expected = 0.0;
-    double variance = 0.0;
-    for (const double time : event_times) {
-        std::size_t at_risk_one = 0;
-        std::size_t at_risk_two = 0;
-        std::size_t events_one = 0;
-        std::size_t events_two = 0;
-        for (std::size_t index = 0; index < times.size(); ++index) {
-            if (times[index] >= time) {
-                groups[index] == 0 ? ++at_risk_one : ++at_risk_two;
-            }
-            if (times[index] == time && events[index]) {
-                groups[index] == 0 ? ++events_one : ++events_two;
-            }
-        }
-        const std::size_t total_at_risk = at_risk_one + at_risk_two;
-        const std::size_t total_events = events_one + events_two;
-        if (total_at_risk <= 1 || total_events == 0) {
-            continue;
-        }
-        const double expected_one = static_cast<double>(total_events)
-            * static_cast<double>(at_risk_one) / static_cast<double>(total_at_risk);
-        observed_minus_expected += static_cast<double>(events_one) - expected_one;
-        variance += static_cast<double>(total_events) * at_risk_one
-            * at_risk_two * (total_at_risk - total_events)
-            / (static_cast<double>(total_at_risk) * total_at_risk
-               * (total_at_risk - 1));
-        r.group_one_failures += events_one;
-        r.group_two_failures += events_two;
-    }
-    if (!(variance > 0.0)) {
-        error(r.diagnostics, "zero_log_rank_variance",
-              "分组失效模式没有可估计的 Log-rank 方差。");
+    const auto test = log_rank_k_groups(times, events, groups);
+    r.diagnostics = test.diagnostics;
+    if (test.group_summaries.size() != 2) {
         return r;
     }
-    r.chi_square = observed_minus_expected * observed_minus_expected / variance;
-    r.p_value = std::clamp(std::erfc(std::sqrt(r.chi_square / 2.0)), 0.0, 1.0);
-    r.group_one_censored = r.group_one_n - r.group_one_failures;
-    r.group_two_censored = r.group_two_n - r.group_two_failures;
+    const auto& first = test.group_summaries[0];
+    const auto& second = test.group_summaries[1];
+    r.group_one_n = first.n;
+    r.group_two_n = second.n;
+    r.group_one_failures = first.failures;
+    r.group_two_failures = second.failures;
+    r.group_one_censored = first.censored;
+    r.group_two_censored = second.censored;
+    if (test.df <= 0.0) {
+        return r;
+    }
+    r.chi_square = test.chi_square;
+    r.p_value = test.p_value;
     r.evidence.method_version = "2";
     r.evidence.valid_count = times.size();
     r.rules.push_back({
@@ -621,14 +535,16 @@ LogRankKGroupsResult log_rank_k_groups(const std::vector<double>& times,
         }
         max_group = std::max(max_group, group);
     }
-    const std::size_t group_count = static_cast<std::size_t>(max_group + 1);
-    if (group_count < 2) {
+    const std::size_t group_count = static_cast<std::size_t>(max_group) + 1;
+    if (group_count < 2 || group_count > times.size()) {
         error(r.diagnostics, "insufficient_log_rank_groups",
               "Log-rank 检验至少需要两个非空分组。");
         return r;
     }
     std::vector<std::size_t> group_n(group_count, 0);
     std::vector<std::size_t> group_failures(group_count, 0);
+    std::vector<double> last_time(group_count, 0.0);
+    double first_failure = std::numeric_limits<double>::infinity();
     for (std::size_t index = 0; index < times.size(); ++index) {
         if (!std::isfinite(times[index]) || times[index] <= 0.0) {
             error(r.diagnostics, "invalid_log_rank_value",
@@ -642,7 +558,9 @@ LogRankKGroupsResult log_rank_k_groups(const std::vector<double>& times,
             return r;
         }
         ++group_n[group];
+        last_time[group] = std::max(last_time[group], times[index]);
         if (events[index]) {
+            first_failure = std::min(first_failure, times[index]);
             ++group_failures[group];
         }
     }
@@ -659,60 +577,62 @@ LogRankKGroupsResult log_rank_k_groups(const std::vector<double>& times,
             group_failures[group],
             group_n[group] - group_failures[group]};
     }
-    std::vector<double> event_times;
-    event_times.reserve(times.size());
-    for (std::size_t index = 0; index < times.size(); ++index) {
-        if (events[index]) {
-            event_times.push_back(times[index]);
-        }
+    // An absent group makes the full contrast singular, even when that
+    // group is the omitted reference and roundoff leaves a non-zero pivot.
+    if (*std::min_element(last_time.begin(), last_time.end()) < first_failure) {
+        error(r.diagnostics, "zero_log_rank_variance",
+              "首次失效时并非所有分组都在风险集中，无法进行完整的组间比较。");
+        return r;
     }
-    std::sort(event_times.begin(), event_times.end());
-    event_times.erase(std::unique(event_times.begin(), event_times.end()),
-                      event_times.end());
+    // Include all tied censorings in the risk set, then remove the entire time block.
+    std::vector<std::size_t> order(times.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::sort(order.begin(), order.end(), [&](std::size_t i, std::size_t j) {
+        return times[i] < times[j];
+    });
+    auto at_risk = group_n;
+    std::vector<std::size_t> deaths(group_count);
     const std::size_t compare_groups = group_count - 1;
     std::vector<double> observed_minus_expected(compare_groups, 0.0);
     std::vector<std::vector<double>> variance(
         compare_groups, std::vector<double>(compare_groups, 0.0));
-    for (const double time : event_times) {
-        std::vector<std::size_t> at_risk(group_count, 0);
-        std::vector<std::size_t> deaths(group_count, 0);
-        for (std::size_t index = 0; index < times.size(); ++index) {
-            if (times[index] >= time) {
-                ++at_risk[static_cast<std::size_t>(groups[index])];
-            }
-            if (times[index] == time && events[index]) {
-                ++deaths[static_cast<std::size_t>(groups[index])];
-            }
-        }
-        std::size_t total_at_risk = 0;
+    for (std::size_t pos = 0; pos < order.size();) {
+        const std::size_t total_at_risk = order.size() - pos;
+        const auto begin = pos;
+        std::fill(deaths.begin(), deaths.end(), 0);
         std::size_t total_events = 0;
-        for (std::size_t group = 0; group < group_count; ++group) {
-            total_at_risk += at_risk[group];
-            total_events += deaths[group];
+        while (pos < order.size() && times[order[pos]] == times[order[begin]]) {
+            const auto row = order[pos++];
+            if (events[row]) {
+                ++deaths[static_cast<std::size_t>(groups[row])];
+                ++total_events;
+            }
         }
-        if (total_at_risk <= 1 || total_events == 0) {
-            continue;
-        }
-        const double n = static_cast<double>(total_at_risk);
-        const double d = static_cast<double>(total_events);
-        const double tie_factor =
-            static_cast<double>(total_at_risk - total_events)
-            / static_cast<double>(total_at_risk - 1);
-        for (std::size_t group = 0; group < compare_groups; ++group) {
-            const double expected = d * static_cast<double>(at_risk[group]) / n;
-            observed_minus_expected[group] +=
-                static_cast<double>(deaths[group]) - expected;
-            for (std::size_t other = 0; other < compare_groups; ++other) {
-                if (group == other) {
-                    variance[group][other] += d * static_cast<double>(at_risk[group]) / n
-                        * (1.0 - static_cast<double>(at_risk[group]) / n)
-                        * tie_factor;
-                } else {
-                    variance[group][other] -= d * static_cast<double>(at_risk[group]) / n
-                        * static_cast<double>(at_risk[other]) / n
-                        * tie_factor;
+        if (total_at_risk > 1 && total_events > 0) {
+            const double n = static_cast<double>(total_at_risk);
+            const double d = static_cast<double>(total_events);
+            const double tie_factor =
+                static_cast<double>(total_at_risk - total_events)
+                / static_cast<double>(total_at_risk - 1);
+            for (std::size_t group = 0; group < compare_groups; ++group) {
+                const double expected = d * static_cast<double>(at_risk[group]) / n;
+                observed_minus_expected[group] +=
+                    static_cast<double>(deaths[group]) - expected;
+                for (std::size_t other = 0; other < compare_groups; ++other) {
+                    if (group == other) {
+                        variance[group][other] += d * static_cast<double>(at_risk[group]) / n
+                            * (1.0 - static_cast<double>(at_risk[group]) / n)
+                            * tie_factor;
+                    } else {
+                        variance[group][other] -= d * static_cast<double>(at_risk[group]) / n
+                            * static_cast<double>(at_risk[other]) / n
+                            * tie_factor;
+                    }
                 }
             }
+        }
+        for (auto i = begin; i < pos; ++i) {
+            --at_risk[static_cast<std::size_t>(groups[order[i]])];
         }
     }
     std::vector<std::vector<double>> inverse;
@@ -728,7 +648,7 @@ LogRankKGroupsResult log_rank_k_groups(const std::vector<double>& times,
         return r;
     }
     r.df = static_cast<double>(compare_groups);
-    r.p_value = chi_square_right_tail(r.chi_square, r.df);
+    r.p_value = chi_square_survival(r.chi_square, r.df);
     r.evidence.method_version = "3";
     r.evidence.valid_count = times.size();
     r.rules.push_back({
@@ -953,10 +873,17 @@ LognormalResult fit_lognormal(const std::vector<double>& times,
     if (!valid(times, events, r.diagnostics)) {
         return r;
     }
+    const double max_time = *std::max_element(times.begin(), times.end());
+    const double log_max = std::log(max_time);
+    std::vector<double> log_offsets;
+    log_offsets.reserve(times.size());
     std::vector<double> failure_logs;
-    for (std::size_t index = 0; index < times.size(); ++index) {
-        if (events[index]) {
-            failure_logs.push_back(std::log(times[index]));
+    detail::CompensatedSum log_jacobian;
+    for (std::size_t i = 0; i < times.size(); ++i) {
+        log_offsets.push_back(log_time_ratio(times[i], max_time, log_max));
+        if (events[i]) {
+            failure_logs.push_back(log_offsets.back());
+            log_jacobian.add(std::log(times[i]));
         }
     }
     const std::size_t failures = failure_logs.size();
@@ -981,41 +908,35 @@ LognormalResult fit_lognormal(const std::vector<double>& times,
         return r;
     }
 
-    double location = std::accumulate(failure_logs.cbegin(), failure_logs.cend(), 0.0)
-        / static_cast<double>(failures);
-    double sum_sq = 0.0;
-    for (const double value : failure_logs) {
-        const double delta = value - location;
-        sum_sq += delta * delta;
+    // A later censoring can bound the likelihood even when all failures tie.
+    if (std::all_of(failure_logs.begin(), failure_logs.end(), [](double x) { return x == 0.0; })) {
+        error(r.diagnostics, "non_identifiable_lognormal",
+              "失效时刻完全相同且没有更晚的删失，无法识别有限的对数正态尺度。");
+        r.not_computed_reason = "insufficient_variation";
+        return r;
     }
-    double scale = std::sqrt(std::max(sum_sq / static_cast<double>(failures), 1.0e-12));
-    bool complete = failures == times.size();
-    if (complete) {
-        double all_mean = 0.0;
-        for (const double time : times) {
-            all_mean += std::log(time);
-        }
-        all_mean /= static_cast<double>(times.size());
-        double all_sq = 0.0;
-        for (const double time : times) {
-            const double delta = std::log(time) - all_mean;
-            all_sq += delta * delta;
-        }
-        location = all_mean;
-        scale = std::sqrt(std::max(all_sq / static_cast<double>(times.size()), 1.0e-12));
-    } else {
-        double best = lognormal_log_likelihood(location, scale, times, events);
-        double step = std::max(0.2, 0.25 * scale);
-        for (int iteration = 0; iteration < 80; ++iteration) {
+
+    // Without censoring the population SD of log times is the exact MLE.
+    const auto center = detail::measurement_center(failure_logs);
+    double location = center.mean();
+    double scale = detail::sample_sigma(failure_logs, center)
+        * std::sqrt(static_cast<double>(failures - 1) / static_cast<double>(failures));
+    if (failures < times.size()) {
+        // The latest censoring may be far above tightly clustered failures.
+        double step = std::max(0.25 * scale, -0.1 * location);
+        scale = std::max(scale, step);
+        double best = lognormal_log_likelihood(location, scale, log_offsets, events);
+        bool converged = false;
+        for (int iteration = 0; iteration < 256; ++iteration) {
             bool improved = false;
             const double candidates_location[3] = {
                 location, location - step, location + step};
             const double candidates_scale[3] = {
-                scale, std::max(1.0e-6, scale - step), scale + step};
+                scale, scale - step, scale + step};
             for (const double next_location : candidates_location) {
                 for (const double next_scale : candidates_scale) {
                     const double value = lognormal_log_likelihood(
-                        next_location, next_scale, times, events);
+                        next_location, next_scale, log_offsets, events);
                     if (value > best) {
                         best = value;
                         location = next_location;
@@ -1027,22 +948,34 @@ LognormalResult fit_lognormal(const std::vector<double>& times,
             if (!improved) {
                 step *= 0.5;
             }
-            if (step < 1.0e-8) {
+            r.iterations = iteration + 1;
+            if (step <= scale * 1.0e-8) {
+                converged = std::isfinite(best);
                 break;
             }
-            r.iterations = iteration + 1;
+        }
+        if (!converged) {
+            error(r.diagnostics, "lognormal_not_converged",
+                  "对数正态删失似然未收敛，无法可靠估计分位寿命。");
+            r.not_computed_reason = "not_converged";
+            return r;
         }
     }
 
-    const double log_likelihood = lognormal_log_likelihood(location, scale, times, events);
-    r.location = location;
+    // Only observed failures contribute a density Jacobian in time units.
+    const double log_likelihood = lognormal_log_likelihood(location, scale, log_offsets, events)
+        - log_jacobian.value();
+    const auto quantile = [&](double p) {
+        return restore_time(max_time, log_max, location + scale * standard_normal_quantile(p));
+    };
+    r.location = location + log_max;
     r.scale = scale;
     r.log_likelihood = log_likelihood;
     r.aic = 4.0 - 2.0 * log_likelihood;
     r.bic = std::log(static_cast<double>(times.size())) * 2.0 - 2.0 * log_likelihood;
-    r.b10 = percentile_life_lognormal_impl(location, scale, 10.0);
-    r.b50 = percentile_life_lognormal_impl(location, scale, 50.0);
-    r.b90 = percentile_life_lognormal_impl(location, scale, 90.0);
+    r.b10 = quantile(0.10);
+    r.b50 = quantile(0.50);
+    r.b90 = quantile(0.90);
     r.median_life = r.b50;
     r.failures = failures;
     r.observations = times.size();
