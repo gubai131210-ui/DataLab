@@ -523,6 +523,83 @@ void render_control(QPainter& painter, const QRectF& area, const ChartModel& mod
     }
 }
 
+// Tick positions are based on the visible range, including zoom and pan.
+// Compute differences before interpolation so a large origin cannot absorb
+// the tick spacing. When shifted/scaled, show that operation in the axis title.
+struct ScatterAxis {
+    QString title;
+    double start;
+    double span;
+
+    QString label(int tick, const QFontMetricsF& metrics, double width) const
+    {
+        const auto v = start + span * (tick / 5.0);
+        for (int digits = 4; digits >= 2; --digits) {
+            const auto text = QString::number(std::abs(v) < span * 1e-12 ? 0 : v, 'g', digits);
+            if (metrics.horizontalAdvance(text) <= width) {
+                return text;
+            }
+        }
+        return {};
+    }
+};
+
+ScatterAxis scatter_axis(const QString& title, const QString& fallback, double low, double high)
+{
+    const double span = high - low;
+    if (!std::isfinite(span) || span <= 0) {
+        return {title, low, span};
+    }
+    const double middle = low + span / 2;
+    const double origin = std::abs(middle) > 8 * span ? middle : 0;
+    const double magnitude = std::max(std::abs(low - origin), std::abs(high - origin));
+    const int exponent = magnitude >= 1000 || magnitude < 0.1
+        ? static_cast<int>(std::floor(std::log10(magnitude))) : 0;
+    const double unit = std::pow(10.0, exponent);
+    if ((origin == 0 && exponent == 0) || !std::isfinite(unit) || unit == 0) {
+        return {title, low, span};
+    }
+    QString expression = title.isEmpty() ? fallback : title;
+    if (origin != 0) {
+        expression += (origin < 0 ? QStringLiteral(" + ") : QStringLiteral(" − "))
+            + QString::number(std::abs(origin), 'g', 17);
+    }
+    if (exponent != 0) {
+        expression = QStringLiteral("(%1) / 10^(%2)").arg(expression).arg(exponent);
+    }
+    return {expression, (low - origin) / unit, span / unit};
+}
+
+void draw_scatter_ticks(QPainter& painter, const QRectF& plot, const ScatterAxis& horizontal,
+                        const ScatterAxis& vertical)
+{
+    painter.save();
+    auto font = painter.font();
+    font.setPixelSize(11);
+    painter.setFont(font);
+    const QFontMetricsF metrics(font, painter.device());
+    const double step = plot.width() / 5;
+    const double width = std::min(90.0, step - 4);
+    QString last_x, last_y;
+    for (int tick = 0; tick <= 5; ++tick) {
+        const auto x_text = horizontal.label(tick, metrics, width);
+        const auto y_text = vertical.label(tick, metrics, 30);
+        if (!x_text.isEmpty() && x_text != last_x) {
+            const double x = plot.left() + tick * step;
+            painter.drawText(QRectF(x - width / 2, plot.bottom() + 1, width, 17),
+                             Qt::AlignCenter, x_text);
+            last_x = x_text;
+        }
+        if (!y_text.isEmpty() && y_text != last_y) {
+            const double y = plot.bottom() - tick * plot.height() / 5;
+            painter.drawText(QRectF(plot.left() - 34, y - 8, 30, 16),
+                             Qt::AlignRight | Qt::AlignVCenter, y_text);
+            last_y = y_text;
+        }
+    }
+    painter.restore();
+}
+
 void render_scatter(QPainter& painter, const QRectF& area, const ChartModel& model, bool show_title = true)
 {
     std::vector<double> implicit_x;
@@ -643,13 +720,29 @@ void render_scatter(QPainter& painter, const QRectF& area, const ChartModel& mod
         painter.drawText(QRectF(plot.left(), area.top() + 8.0, plot.width(), 24.0),
                          Qt::AlignCenter, model.title);
     }
-    painter.drawText(QRectF(plot.left(), plot.bottom() + 8.0, plot.width(), 24.0),
-                     Qt::AlignCenter, model.x_axis_title);
+    const bool ticks = show_title && model.kind == ChartKind::Scatter
+        && plot.width() >= 140 && plot.height() >= 90;
+    QString x_title = model.x_axis_title;
+    QString y_title = model.y_axis_title;
+    if (ticks) {
+        const auto x = scatter_axis(x_title, QStringLiteral("X"), mapper.x_min(), mapper.x_max());
+        const auto y = scatter_axis(y_title, QStringLiteral("Y"), mapper.y_min(), mapper.y_max());
+        // Never show scaled numbers if their units would be clipped.
+        const QFontMetricsF metrics(painter.font(), painter.device());
+        if ((x.title == x_title || metrics.horizontalAdvance(x.title) <= plot.width())
+            && (y.title == y_title || metrics.horizontalAdvance(y.title) <= plot.height())) {
+            draw_scatter_ticks(painter, plot, x, y);
+            x_title = x.title;
+            y_title = y.title;
+        }
+    }
+    painter.drawText(QRectF(plot.left(), plot.bottom() + (ticks ? 18.0 : 8.0), plot.width(), 24.0),
+                     Qt::AlignCenter, x_title);
     painter.save();
     painter.translate(area.left() + 16.0, plot.center().y());
     painter.rotate(-90.0);
     painter.drawText(QRectF(-plot.height() / 2.0, -16.0, plot.height(), 24.0),
-                     Qt::AlignCenter, model.y_axis_title);
+                     Qt::AlignCenter, y_title);
     painter.restore();
 }
 

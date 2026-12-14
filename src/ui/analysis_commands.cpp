@@ -210,6 +210,103 @@ AnalysisApplyResult apply_special_cause_selection(
     return {};
 }
 
+std::vector<InputSpec> regularized_inputs()
+{
+    InputSpec method{QStringLiteral("regularized_method"), QStringLiteral("方法"), QStringLiteral("ridge")};
+    method.kind = InputKind::choice;
+    method.choices = {
+        {QStringLiteral("ridge"), QStringLiteral("岭回归 · Ridge")},
+        {QStringLiteral("lasso"), QStringLiteral("Lasso")},
+        {QStringLiteral("elastic_net"), QStringLiteral("弹性网络 · Elastic Net")}};
+    method.help = QStringLiteral("岭回归适合相关预测变量，Lasso 可将系数压到零，弹性网络结合两种惩罚。");
+    InputSpec penalty{QStringLiteral("penalty"), QStringLiteral("正则化强度 λ"), QStringLiteral("0.1")};
+    penalty.kind = InputKind::number;
+    penalty.minimum = 0.000001;
+    penalty.help = QStringLiteral("固定正数，越大收缩越强。以 SSE/(2n) 为损失，岭回归对应 scikit-learn 的 alpha = 训练行数 × λ。");
+    InputSpec ratio{QStringLiteral("l1_ratio"), QStringLiteral("L1 占比"), QStringLiteral("0.5")};
+    ratio.kind = InputKind::number;
+    ratio.minimum = 0;
+    ratio.maximum = 1;
+    ratio.help = QStringLiteral("0 为岭回归，1 为 Lasso。");
+    InputSpec folds{QStringLiteral("regression_folds"), QStringLiteral("验证折数"), QStringLiteral("5")};
+    folds.kind = InputKind::integer;
+    folds.minimum = 2;
+    folds.maximum = 20;
+    folds.help = QStringLiteral("重复测量时请选择批次或零件编号，同一批次整批留出。留空时固定种子打乱行。");
+    return {method, penalty, ratio, folds};
+}
+
+AnalysisApplyResult apply_regularized(
+    AnalysisConfiguration& config, const datalab::application::AnalysisIntent& intent)
+{
+    datalab::domain::RegularizedRegressionConfiguration settings;
+    const auto method = normalize(intent.line_text("regularized_method"));
+    if (!method.empty()) {
+        settings.method = method;
+    }
+    if (settings.method != "ridge" && settings.method != "lasso" && settings.method != "elastic_net") {
+        return apply_error(QStringLiteral("方法无效"), QStringLiteral("请重新选择正则化方法。"),
+                           QStringLiteral("regularized_method"));
+    }
+    const int response = intent.first_role_index("response");
+    const int batch = intent.first_role_index("cv_batch");
+    if (response < 0) {
+        return apply_error(QStringLiteral("未选择响应"), QStringLiteral("请选择一个数值响应列。"),
+                           QStringLiteral("response"));
+    }
+    settings.response_column = static_cast<std::size_t>(response);
+    if (batch == response) {
+        return apply_error(QStringLiteral("批次无效"), QStringLiteral("批次不能与响应相同。"),
+                           QStringLiteral("cv_batch"));
+    }
+    if (batch >= 0) {
+        settings.batch_column = static_cast<std::size_t>(batch);
+    }
+    auto& columns = settings.predictor_columns;
+    for (const int index : intent.role_indices("predictors")) {
+        const auto col = static_cast<std::size_t>(index);
+        if (index < 0 || index == response || index == batch
+            || std::find(columns.begin(), columns.end(), col) != columns.end()) {
+            return apply_error(QStringLiteral("预测列无效"),
+                               QStringLiteral("预测列不能重复，也不能包含响应或批次列。"),
+                               QStringLiteral("predictors"));
+        }
+        columns.push_back(col);
+    }
+    if (columns.empty()) {
+        return apply_error(QStringLiteral("缺少预测变量"), QStringLiteral("请至少选择一个数值预测变量。"),
+                           QStringLiteral("predictors"));
+    }
+    if (!intent.line_text("penalty").empty()) {
+        const auto penalty = intent.line_number("penalty");
+        if (!penalty || !std::isfinite(*penalty) || *penalty <= 0) {
+            return apply_error(QStringLiteral("强度无效"), QStringLiteral("λ 必须是有限正数。"),
+                               QStringLiteral("penalty"));
+        }
+        settings.penalty = *penalty;
+    }
+    if (settings.method == "elastic_net" && !intent.line_text("l1_ratio").empty()) {
+        const auto ratio = intent.line_number("l1_ratio");
+        if (!ratio || !std::isfinite(*ratio) || *ratio < 0 || *ratio > 1) {
+            return apply_error(QStringLiteral("占比无效"), QStringLiteral("L1 占比应在 0 至 1 之间。"),
+                               QStringLiteral("l1_ratio"));
+        }
+        settings.l1_ratio = *ratio;
+    }
+    if (!intent.line_text("regression_folds").empty()) {
+        const auto folds = intent.line_int("regression_folds");
+        if (!folds || *folds < 2 || *folds > 20) {
+            return apply_error(QStringLiteral("折数无效"), QStringLiteral("请输入 2 至 20 的整数。"),
+                               QStringLiteral("regression_folds"));
+        }
+        settings.folds = static_cast<std::size_t>(*folds);
+    }
+    config.analysis_name = "正则化回归";
+    config.chart_type = "regularized_regression";
+    config.regularized_regression = std::move(settings);
+    return {};
+}
+
 std::vector<InputSpec> classification_inputs()
 {
     InputSpec method{QStringLiteral("classification_method"), QStringLiteral("分析方法"),
@@ -3318,6 +3415,22 @@ const std::vector<AnalysisCommand>& all()
             },
             AnalysisService::correlogram,
             QStringLiteral("关系与多元")},
+        {
+            QStringLiteral("regularized_regression"),
+            QStringLiteral("正则化回归（岭回归、Lasso、弹性网络）"),
+            QStringLiteral("正则化回归"),
+            QStringLiteral("统计"),
+            QStringLiteral("regression"),
+            false, true,
+            {{QStringLiteral("response"), QStringLiteral("数值响应"), false, false,
+              {datalab::domain::ColumnType::numeric}},
+             {QStringLiteral("predictors"), QStringLiteral("数值预测变量"), true, false,
+              {datalab::domain::ColumnType::numeric}},
+             {QStringLiteral("cv_batch"), QStringLiteral("批次 / 零件编号"), false, true}},
+            regularized_inputs(),
+            apply_regularized,
+            AnalysisService::regularized_regression,
+            QStringLiteral("回归")},
         {
             QStringLiteral("stepwise_regression"),
             QStringLiteral("逐步回归"),

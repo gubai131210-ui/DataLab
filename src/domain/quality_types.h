@@ -487,6 +487,16 @@ struct CorrelogramConfiguration {
     std::string method = "pearson";
 };
 
+struct RegularizedRegressionConfiguration {
+    std::optional<std::size_t> response_column;
+    std::vector<std::size_t> predictor_columns;
+    std::optional<std::size_t> batch_column;
+    std::string method = "ridge";
+    double penalty = 0.1;
+    double l1_ratio = 0.5;  // Elastic Net only
+    std::size_t folds = 5;
+};
+
 struct StepwiseRegressionConfiguration {
     std::optional<std::size_t> response_column;
     std::vector<std::size_t> predictor_columns;
@@ -962,6 +972,7 @@ struct AnalysisConfiguration {
     DiscriminantConfiguration discriminant;
     CcfConfiguration ccf;
     CorrelogramConfiguration correlogram;
+    RegularizedRegressionConfiguration regularized_regression;
     StepwiseRegressionConfiguration stepwise_regression;
     BestSubsetsRegressionConfiguration best_subsets_regression;
     BatchCapabilityConfiguration batch_capability;
@@ -2111,6 +2122,16 @@ struct ClassificationScore {
     std::size_t errors = 0;
 };
 
+struct RegularizedRegressionFacts {
+    std::size_t n = 0;
+    std::size_t batches = 0;
+    std::size_t nonzero = 0;
+    double training_rmse = 0;
+    double validation_rmse = 0;
+    double validation_mae = 0;
+    std::optional<double> validation_r_squared;
+};
+
 struct DiscriminantFacts {
     std::size_t n = 0;
     std::size_t class_count = 0;
@@ -2992,6 +3013,7 @@ struct InterpretationFacts {
     std::optional<CoxCountingProcessFacts> cox_counting_process;
     std::optional<FineGrayRegressionFacts> fine_gray_regression;
     std::optional<AcceleratedLifeFacts> accelerated_life;
+    std::optional<RegularizedRegressionFacts> regularized_regression;
     std::optional<DiscriminantFacts> discriminant;
     std::optional<CcfFacts> ccf;
     std::optional<CorrelogramFacts> correlogram;

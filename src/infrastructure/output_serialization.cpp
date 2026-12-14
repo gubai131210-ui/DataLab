@@ -1429,6 +1429,18 @@ void write_interpretation_facts(
         ordinal.insert(QStringLiteral("aic"), optional_number(facts.ordinal_logistic->aic));
         serialized.insert(QStringLiteral("ordinal_logistic"), ordinal);
     }
+    if (facts.regularized_regression) {
+        const auto& f = *facts.regularized_regression;
+        QJsonObject value;
+        value.insert(QStringLiteral("n"), static_cast<qint64>(f.n));
+        value.insert(QStringLiteral("batches"), static_cast<qint64>(f.batches));
+        value.insert(QStringLiteral("nonzero"), static_cast<qint64>(f.nonzero));
+        value.insert(QStringLiteral("training_rmse"), f.training_rmse);
+        value.insert(QStringLiteral("validation_rmse"), f.validation_rmse);
+        value.insert(QStringLiteral("validation_mae"), f.validation_mae);
+        value.insert(QStringLiteral("validation_r_squared"), optional_number(f.validation_r_squared));
+        serialized.insert(QStringLiteral("regularized_regression"), value);
+    }
     if (facts.discriminant.has_value()) {
         QJsonObject disc;
         disc.insert(QStringLiteral("n"), static_cast<int>(facts.discriminant->n));
@@ -4329,6 +4341,17 @@ void read_interpretation_facts(
         value.aic = read_optional(ordinal_logistic.value(QStringLiteral("aic")));
         facts.ordinal_logistic = std::move(value);
     }
+    const auto regularized = serialized.value(QStringLiteral("regularized_regression")).toObject();
+    if (!regularized.isEmpty()) {
+        auto& f = facts.regularized_regression.emplace();
+        f.n = read_optional_size(regularized.value(QStringLiteral("n"))).value_or(0);
+        f.batches = read_optional_size(regularized.value(QStringLiteral("batches"))).value_or(0);
+        f.nonzero = read_optional_size(regularized.value(QStringLiteral("nonzero"))).value_or(0);
+        f.training_rmse = regularized.value(QStringLiteral("training_rmse")).toDouble();
+        f.validation_rmse = regularized.value(QStringLiteral("validation_rmse")).toDouble();
+        f.validation_mae = regularized.value(QStringLiteral("validation_mae")).toDouble();
+        f.validation_r_squared = read_optional(regularized.value(QStringLiteral("validation_r_squared")));
+    }
     const QJsonObject discriminant =
         serialized.value(QStringLiteral("discriminant")).toObject();
     if (!discriminant.isEmpty()) {
@@ -6691,6 +6714,18 @@ QJsonObject output_page_to_json(const domain::OutputPage& page)
                   static_cast<qint64>(page.configuration.time_series.validation_horizon));
     object.insert(QStringLiteral("validation_step"),
                   static_cast<qint64>(page.configuration.time_series.validation_step));
+    const auto& regularized = page.configuration.regularized_regression;
+    if (regularized.response_column) {
+        QJsonObject options;
+        options.insert(QStringLiteral("method"), QString::fromStdString(regularized.method));
+        options.insert(QStringLiteral("response"), optional_size(regularized.response_column));
+        options.insert(QStringLiteral("predictors"), size_array(regularized.predictor_columns));
+        options.insert(QStringLiteral("batch"), optional_size(regularized.batch_column));
+        options.insert(QStringLiteral("folds"), static_cast<qint64>(regularized.folds));
+        options.insert(QStringLiteral("penalty"), regularized.penalty);
+        options.insert(QStringLiteral("l1_ratio"), regularized.l1_ratio);
+        object.insert(QStringLiteral("regularized_options"), options);
+    }
     const auto& classification = page.configuration.discriminant;
     if (classification.response_column || classification.method != "lda") {
         QJsonObject options;
@@ -7640,6 +7675,17 @@ domain::OutputPage output_page_from_json(const QJsonObject& object)
     page.configuration.time_series.validation_step =
         static_cast<std::size_t>(object.value(QStringLiteral("validation_step"))
                                       .toInteger(1));
+    const auto regularized = object.value(QStringLiteral("regularized_options")).toObject();
+    if (!regularized.isEmpty()) {
+        auto& cfg = page.configuration.regularized_regression;
+        cfg.method = regularized.value(QStringLiteral("method")).toString().toStdString();
+        cfg.response_column = read_optional_size(regularized.value(QStringLiteral("response")));
+        cfg.batch_column = read_optional_size(regularized.value(QStringLiteral("batch")));
+        cfg.predictor_columns = to_sizes(regularized.value(QStringLiteral("predictors")).toArray());
+        cfg.folds = read_optional_size(regularized.value(QStringLiteral("folds"))).value_or(0);
+        cfg.penalty = regularized.value(QStringLiteral("penalty")).toDouble();
+        cfg.l1_ratio = regularized.value(QStringLiteral("l1_ratio")).toDouble(-1);
+    }
     const auto classification = object.value(QStringLiteral("classification_options")).toObject();
     if (!classification.isEmpty()) {
         auto& cfg = page.configuration.discriminant;

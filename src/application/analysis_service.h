@@ -332,6 +332,10 @@ public:
         const domain::DataTable& table,
         const domain::AnalysisConfiguration& configuration);
 
+    static domain::OutputPage regularized_regression(
+        const domain::DataTable& table,
+        const domain::AnalysisConfiguration& configuration);
+
     static domain::OutputPage stepwise_regression(
         const domain::DataTable& table,
         const domain::AnalysisConfiguration& configuration);

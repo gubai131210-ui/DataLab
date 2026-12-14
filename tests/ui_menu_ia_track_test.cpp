@@ -74,6 +74,7 @@ void UiMenuIaTrackTest::waveAnchorsLandInExpectedGroups()
     const Anchor anchors[] = {
         {"cox_regression", "统计", "可靠性"},
         {"logistic_regression", "统计", "回归"},
+        {"regularized_regression", "统计", "回归"},
         {"stepwise_regression", "统计", "回归"},
         {"nominal_logistic", "统计", "回归"},
         {"bootstrap_two_sample", "统计", "推断 / 仿真"},

@@ -5,6 +5,7 @@
 #include "application/doe_pages.h"
 #include "application/output_builder.h"
 #include "application/welch_page.h"
+#include "application/regularized_regression_page.h"
 #include "application/classification_page.h"
 
 #include "domain/column_extract.h"
@@ -1640,7 +1641,8 @@ OutputPage finalize_page(OutputPage page)
     for (const StatisticTable& table : page.tables) {
         // Factor and class names can be "P", "Cpk" or "Power". These
         // analyses populate their own facts and never need label inference.
-        if (page.facts.anova.has_value() || page.facts.discriminant.has_value()) {
+        if (page.facts.anova.has_value() || page.facts.discriminant.has_value()
+            || page.facts.regularized_regression.has_value()) {
             break;
         }
         for (const std::vector<std::string>& row : table.rows) {
@@ -15010,6 +15012,14 @@ OutputPage AnalysisService::correlogram(
     facts.pair_count = result.pairs.size();
     page.facts.correlogram = facts;
     return finalize_page(std::move(page));
+}
+
+OutputPage AnalysisService::regularized_regression(
+    const DataTable& table,
+    const AnalysisConfiguration& configuration)
+{
+    auto page = make_regularized_regression_page(table, configuration);
+    return page.facts.regularized_regression ? finalize_page(std::move(page)) : std::move(page);
 }
 
 OutputPage AnalysisService::stepwise_regression(

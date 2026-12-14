@@ -1628,6 +1628,21 @@ void InterpretationService::enrich(domain::OutputPage& page)
             + "。系数描述相对参考类别的对数优势证据。");
         limitations.bullets.push_back("非有序 Logistic；非 Minitab golden。");
     }
+    if (page.facts.regularized_regression) {
+        const auto& f = *page.facts.regularized_regression;
+        std::ostringstream text;
+        text.precision(6);
+        text << f.n << " 行各留出一次，验证 RMSE 为 " << f.validation_rmse
+             << "，MAE 为 " << f.validation_mae << "，全量拟合 RMSE 为 " << f.training_rmse << "。";
+        conclusion.bullets.push_back(text.str());
+        if (f.validation_r_squared && *f.validation_r_squared < 0) {
+            conclusion.bullets.push_back("验证 R² 为负，预测误差平方和超过用全部有效响应均值作常数预测的误差平方和。");
+        }
+        advice.bullets.push_back(f.batches
+            ? "比较各折误差，检查模型在哪些批次上偏差较大。用全新批次复核选定的参数。"
+            : "同一零件或批次有重复记录时，请指定批次列，避免相关记录分到训练和验证两侧。");
+        limitations.bullets.push_back("此结果评估固定参数。若据此挑选模型或 λ，请用独立数据再验证。系数受正则化约束，不能据此推断因果。");
+    }
     if (page.facts.discriminant && !page.facts.discriminant->validation.empty()) {
         for (const auto& score : page.facts.discriminant->validation) {
             std::ostringstream text;

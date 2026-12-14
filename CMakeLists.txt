@@ -306,6 +306,8 @@ add_library(datalab_domain STATIC
     src/domain/statistics/classification_cv.h
     src/domain/statistics/ccf.cpp
     src/domain/statistics/ccf.h
+    src/domain/statistics/regularized_regression.cpp
+    src/domain/statistics/regularized_regression.h
     src/domain/statistics/stepwise_regression.cpp
     src/domain/statistics/stepwise_regression.h
     src/domain/statistics/best_subsets_regression.cpp
@@ -374,6 +376,8 @@ add_library(datalab_application STATIC
     src/application/analysis_service.cpp
     src/application/welch_page.cpp
     src/application/welch_page.h
+    src/application/regularized_regression_page.cpp
+    src/application/regularized_regression_page.h
     src/application/classification_page.cpp
     src/application/classification_page.h
     src/application/analysis_service.h
@@ -1053,6 +1057,8 @@ add_datalab_test(algorithm_wave17_track_test tests/algorithm_wave17_track_test.c
 add_datalab_test(algorithm_wave18_track_test tests/algorithm_wave18_track_test.cpp datalab_domain datalab_application datalab_infrastructure)
 add_datalab_test(g9_formula_substitution_track_test tests/g9_formula_substitution_track_test.cpp datalab_domain datalab_application datalab_infrastructure)
 add_datalab_test(g9_show_your_work_deepen_track_test tests/g9_show_your_work_deepen_track_test.cpp datalab_domain datalab_application datalab_infrastructure)
+add_datalab_test(regularized_regression_test tests/regularized_regression_test.cpp datalab_ui)
+set_tests_properties(regularized_regression_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_datalab_test(ui_menu_ia_track_test tests/ui_menu_ia_track_test.cpp datalab_ui)
 add_datalab_test(
     g6_command_wizard_track_test

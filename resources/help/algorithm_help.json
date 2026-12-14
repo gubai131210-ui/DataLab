@@ -14451,6 +14451,97 @@
       }
     },
     {
+      "id": "regularized_regression",
+      "title": "正则化回归",
+      "category": "回归",
+      "menu_path": "统计 > 回归",
+      "aliases": [
+        "regularized_regression",
+        "岭回归",
+        "Ridge",
+        "Lasso",
+        "弹性网络",
+        "Elastic Net"
+      ],
+      "implemented_status": "formula_reference",
+      "purpose": "预测连续响应，评估相关预测变量在新批次上的预测误差。",
+      "method_overview": "岭回归收缩相关变量的系数，Lasso 可令部分系数为零，弹性网络结合两种惩罚。截距不受惩罚。",
+      "input_description": "选一个数值响应和至少一个数值预测变量。重复测量同一零件时，可选零件编号或批次列。请预先设定 λ。",
+      "missing_value_policy": "先排除用户指定的行，再整行跳过缺失批次、缺失或无效数值。批次按单元格文本精确匹配，请统一编号格式。",
+      "calculation_steps": [
+        "有批次时按有效行数从多到少分组，依次放入行数最少的折。同一批次始终一起留出。无批次时固定种子打乱行。",
+        "各折单独用训练行的均值和总体标准差缩放预测变量。训练折内为常数的预测列系数为零。",
+        "合并每行唯一的留出预测计算误差。最后用全部有效行拟合，输出原单位系数和截距。"
+      ],
+      "symbol_definitions": [
+        {
+          "symbol": "n",
+          "meaning": "当前训练行数"
+        },
+        {
+          "symbol": "λ",
+          "meaning": "固定正则化强度，数值越大收缩越强"
+        },
+        {
+          "symbol": "r",
+          "meaning": "L1 占比。岭回归取 0，Lasso 取 1，弹性网络由用户指定"
+        }
+      ],
+      "decision_rules": [
+        "在相同数据和分折下比较折外误差，RMSE 对大误差更敏感。观察各折波动，结合响应单位判断误差。"
+      ],
+      "invalid_input_conditions": "响应、预测和批次列须互不重复。折数为 2 至 20，不能超过有效行数或所选列的有效批次数。每折至少留下 2 行用于训练。未达到求解精度时不输出模型。",
+      "output_description": "折外与全量误差、各折指标、原单位系数、每个标准差对应的系数、最大误差记录和实测对预测散点图。",
+      "output_interpretation": "R² 可为负。响应恒定时 R² 显示 *。全量系数用于描述最终拟合，折外预测来自各自的训练折。",
+      "assumptions_and_boundaries": "响应保留原单位，修改单位后请重新选择 λ。此方法不按时间先后留出。强相关时 Lasso 的非零变量可能随列顺序改变。",
+      "interpretation_limits": "固定参数评估。若根据结果调整 λ 或方法，请另用未参与调参的独立批次验证。系数不代表因果关系。",
+      "formula_blocks": [
+        {
+          "title": "训练目标",
+          "plain_text": "SSE/(2n) + λ [r Σ|βⱼ| + (1−r) Σβⱼ²/2]",
+          "explanation": "β 对应标准化的预测变量。scikit-learn 的 Ridge 取 alpha = nλ，Lasso 和 ElasticNet 取 alpha = λ。",
+          "conditions": "λ > 0，0 ≤ r ≤ 1",
+          "note": "验证误差只使用留出预测。",
+          "lines": [
+            "$\\frac{1}{2n}\\sum_i(y_i-\\hat y_i)^2+\\lambda\\left(r\\sum_j|\\beta_j|+\\frac{1-r}{2}\\sum_j\\beta_j^2\\right)$"
+          ]
+        }
+      ],
+      "reference_links": [
+        {
+          "label": "scikit-learn Ridge",
+          "url": "https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.Ridge.html",
+          "accessed": "2026-12-15",
+          "kind": "reference"
+        },
+        {
+          "label": "scikit-learn Lasso",
+          "url": "https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.Lasso.html",
+          "accessed": "2026-12-15",
+          "kind": "reference"
+        },
+        {
+          "label": "scikit-learn ElasticNet",
+          "url": "https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.ElasticNet.html",
+          "accessed": "2026-12-15",
+          "kind": "reference"
+        }
+      ],
+      "source_documents": [
+        {
+          "label": "公开数据与数值验证",
+          "path": "docs/research/regularized-regression-2026-12-15.md",
+          "section": ""
+        }
+      ],
+      "wiring": {
+        "command_id": "regularized_regression",
+        "service_method": "regularized_regression",
+        "facts_type": "regularized_regression",
+        "primary_test": "regularized_regression_test"
+      }
+    },
+    {
       "id": "stepwise_regression",
       "title": "逐步回归",
       "category": "回归",

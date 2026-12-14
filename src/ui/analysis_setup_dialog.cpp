@@ -1035,6 +1035,15 @@ QWidget* AnalysisSetupDialog::add_input(const analysis_commands::InputSpec& spec
     target_layout->addRow(
         make_field_label(display_label, QStringLiteral(":/icons/settings.svg"), optional, this),
         editor);
+    if (spec.id == QStringLiteral("l1_ratio")) {
+        if (auto* method = findChild<QComboBox*>(QStringLiteral("regularized_method"))) {
+            const auto refresh = [this, editor, method] {
+                roles_layout_->setRowVisible(editor, method->currentData() == QStringLiteral("elastic_net"));
+            };
+            connect(method, &QComboBox::currentIndexChanged, this, refresh);
+            refresh();
+        }
+    }
     if (spec.id == QStringLiteral("classification_method")) {
         auto* method = qobject_cast<QComboBox*>(editor);
         const auto refresh = [this, method] {

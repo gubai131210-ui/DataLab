@@ -14,6 +14,7 @@ class ChartRendererTest final : public QObject {
 
 private slots:
     void renderToPixmapProducesNonEmptyImage();
+    void scatterTicksRemainVisibleOnLargeOffsets();
     void themePresetChangesBackgroundColor();
     void printThemeKeepsLightBackground();
     void unknownPresetFallsBackToDefault();
@@ -50,6 +51,34 @@ void ChartRendererTest::renderToPixmapProducesNonEmptyImage()
     QCOMPARE(pixmap.devicePixelRatio(), 2.0);
     QCOMPARE(pixmap.width(), 1280);
     QCOMPARE(pixmap.height(), 640);
+}
+
+void ChartRendererTest::scatterTicksRemainVisibleOnLargeOffsets()
+{
+    ChartModel model;
+    model.kind = ChartKind::Scatter;
+    model.x_values = {1e12, 1e12 + 0.001, 1e12 + 0.002};
+    model.values = model.x_values;
+    model.show_grid = false;
+    const QSize size(860, 520);
+    const auto image = ChartRenderer::render_to_pixmap(model, size).toImage();
+    const auto plot = build_scatter_plot_context(model, QRectF(QPointF(), size)).plot;
+    const auto ink = [&](QRect area) {
+        for (int y = area.top(); y <= area.bottom(); ++y) {
+            for (int x = area.left(); x <= area.right(); ++x) {
+                if (qGray(image.pixel(x, y)) < 180) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    for (int i = 0; i <= 5; ++i) {
+        const int x = qRound(plot.left() + plot.width() * i / 5);
+        const int y = qRound(plot.bottom() - plot.height() * i / 5);
+        QVERIFY(ink(QRect(x - 34, qRound(plot.bottom()) + 2, 68, 15)));
+        QVERIFY(ink(QRect(qRound(plot.left()) - 34, y - 8, 30, 16)));
+    }
 }
 
 void ChartRendererTest::themePresetChangesBackgroundColor()
