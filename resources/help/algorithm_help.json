@@ -14463,7 +14463,7 @@
         "弹性网络",
         "Elastic Net"
       ],
-      "implemented_status": "formula_reference",
+      "implemented_status": "implemented",
       "purpose": "预测连续响应，评估相关预测变量在新批次上的预测误差。",
       "method_overview": "岭回归收缩相关变量的系数，Lasso 可令部分系数为零，弹性网络结合两种惩罚。截距不受惩罚。",
       "input_description": "选一个数值响应和至少一个数值预测变量。重复测量同一零件时，可选零件编号或批次列。请预先设定 λ。",

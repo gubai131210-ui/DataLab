@@ -259,6 +259,18 @@ domain::OutputPage make_regularized_regression_page(
     facts.validation_rmse = result.pooled.rmse;
     facts.validation_mae = result.pooled.mae;
     facts.validation_r_squared = result.pooled.r_squared;
+    auto& model = facts.fitted_model.emplace();
+    model.method = cfg.method;
+    model.response = table.columns[*cfg.response_column];
+    model.training_rows = facts.n;
+    model.penalty = cfg.penalty;
+    model.l1_ratio = result.l1_ratio;
+    model.response_center = result.model.response_center;
+    model.features.reserve(cfg.predictor_columns.size());
+    for (std::size_t j = 0; j < cfg.predictor_columns.size(); ++j) {
+        model.features.push_back({table.columns[cfg.predictor_columns[j]],
+                                  result.model.feature_centers[j], result.model.coefficients[j]});
+    }
     append_scores(page, result);
     append_coefficients(page, table, result);
     append_predictions(page, table, data, result);

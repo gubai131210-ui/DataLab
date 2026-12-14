@@ -94,8 +94,8 @@ def main() -> int:
     if missing_cols:
         errors.append(f"tutorials missing columns: {sorted(missing_cols)}")
 
-    if len(tutorial_ids) != 184:
-        errors.append(f"tutorial count {len(tutorial_ids)} != 184")
+    if len(tutorial_ids) != len(expected_ids):
+        errors.append(f"tutorial count {len(tutorial_ids)} != {len(expected_ids)}")
     missing = expected_ids - tutorial_ids
     extra = tutorial_ids - expected_ids
     if missing:
@@ -209,7 +209,7 @@ def main() -> int:
         return 1
 
     print(
-        f"PASS: 184 tutorials, {len(dataset_ids)} datasets, catalog learning-center-v2, "
+        f"PASS: {len(tutorial_ids)} tutorials, {len(dataset_ids)} datasets, catalog learning-center-v2, "
         "gold imr_spi_shift, no dangling/banned ids"
     )
     return 0

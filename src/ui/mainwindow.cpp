@@ -17,6 +17,7 @@
 #include "ui/analysis_chart_widget.h"
 #include "ui/command_registry.h"
 #include "ui/output_workspace.h"
+#include "ui/regularized_prediction_dialog.h"
 #include "ui/project_navigator.h"
 #include "ui/worksheet_model.h"
 #include "ui/clipboard_table_parser.h"
@@ -136,6 +137,7 @@
 #include <optional>
 #include <set>
 #include <utility>
+#include <unordered_set>
 #include <vector>
 namespace {
 
@@ -531,6 +533,32 @@ void MainWindow::create_commands()
             target->addSeparator();
         }
         commands_->add_to_menu(target, command.id);
+        if (command.id == QStringLiteral("regularized_regression")) {
+            auto* predict = commands_->add(QStringLiteral("regularized_predict"),
+                                           QStringLiteral("使用回归模型批量预测…"));
+            target->addAction(predict);
+            connect(predict, &QAction::triggered, this, [this] {
+                if (license_restricted_ || !ensure_data()) {
+                    return;
+                }
+                datalab::ui::RegularizedPredictionDialog dialog(
+                    worksheet_model_->table(), excluded_rows(),
+                    output_workspace_->fitted_regression_models(), this);
+                connect(worksheet_model_, &QAbstractItemModel::modelAboutToBeReset,
+                        &dialog, &QDialog::reject);
+                connect(worksheet_model_, &QAbstractItemModel::dataChanged,
+                        &dialog, &QDialog::reject);
+                connect(worksheet_model_, &QAbstractItemModel::rowsAboutToBeInserted,
+                        &dialog, &QDialog::reject);
+                connect(worksheet_model_, &QAbstractItemModel::rowsAboutToBeRemoved,
+                        &dialog, &QDialog::reject);
+                connect(worksheet_model_, &QAbstractItemModel::columnsAboutToBeInserted,
+                        &dialog, &QDialog::reject);
+                connect(worksheet_model_, &QAbstractItemModel::columnsAboutToBeRemoved,
+                        &dialog, &QDialog::reject);
+                dialog.exec();
+            });
+        }
     }
 
     // G6 chrome：命令向导不进入 analysis_commands::all()，挂在「统计」顶层。
@@ -1973,13 +2001,15 @@ datalab::domain::AnalysisConfiguration MainWindow::base_configuration() const
 
 std::vector<std::size_t> MainWindow::excluded_rows() const
 {
+    // 保持首次出现的顺序；去重用哈希集合，行数多时不再是 O(n²)。
     std::vector<std::size_t> rows;
+    std::unordered_set<std::size_t> seen;
     for (const auto& operation : cleaning_operations_) {
         if (operation.operation != "exclude_row") {
             continue;
         }
         for (const std::size_t row : operation.affected_rows) {
-            if (std::find(rows.begin(), rows.end(), row) == rows.end()) {
+            if (seen.insert(row).second) {
                 rows.push_back(row);
             }
         }

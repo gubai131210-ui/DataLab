@@ -306,6 +306,7 @@ add_library(datalab_domain STATIC
     src/domain/statistics/classification_cv.h
     src/domain/statistics/ccf.cpp
     src/domain/statistics/ccf.h
+    src/domain/regularized_model.h
     src/domain/statistics/regularized_regression.cpp
     src/domain/statistics/regularized_regression.h
     src/domain/statistics/stepwise_regression.cpp
@@ -376,6 +377,8 @@ add_library(datalab_application STATIC
     src/application/analysis_service.cpp
     src/application/welch_page.cpp
     src/application/welch_page.h
+    src/application/regularized_prediction.cpp
+    src/application/regularized_prediction.h
     src/application/regularized_regression_page.cpp
     src/application/regularized_regression_page.h
     src/application/classification_page.cpp
@@ -472,6 +475,8 @@ add_library(datalab_infrastructure STATIC
     src/infrastructure/excel_table_importer.h
     src/infrastructure/project_repository.cpp
     src/infrastructure/project_repository.h
+    src/infrastructure/regularized_model_io.cpp
+    src/infrastructure/regularized_model_io.h
     src/infrastructure/output_serialization.cpp
     src/infrastructure/output_serialization.h
     src/infrastructure/table_fingerprint.cpp
@@ -545,6 +550,8 @@ add_library(datalab_ui STATIC
     src/ui/analysis_setup_dialog.h
     src/ui/output_workspace.cpp
     src/ui/output_workspace.h
+    src/ui/regularized_prediction_dialog.cpp
+    src/ui/regularized_prediction_dialog.h
     src/ui/page_renderer.cpp
     src/ui/page_renderer.h
     src/ui/command_registry.cpp

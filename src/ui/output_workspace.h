@@ -23,6 +23,7 @@ public:
     void show_page(const QString& id);
     void clear_pages();
     std::vector<datalab::domain::OutputPage> pages() const;
+    std::vector<datalab::domain::FittedRegularizedModel> fitted_regression_models() const;
     datalab::domain::OutputPage current_page() const;
     bool has_pages() const;
     void set_selected_source_rows(const std::vector<std::size_t>& rows);

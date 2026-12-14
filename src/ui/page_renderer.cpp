@@ -1,4 +1,5 @@
 #include "ui/page_renderer.h"
+#include "ui/regularized_prediction_dialog.h"
 #include "ui/row_visibility_clipboard.h"
 
 #include "ui/analysis_chart_widget.h"
@@ -486,6 +487,16 @@ QWidget* build_page_widget(
     title_font.setBold(true);
     title->setFont(title_font);
     heading->addWidget(title, 1);
+    if (page.facts.regularized_regression && page.facts.regularized_regression->fitted_model) {
+        auto* save = new QPushButton(QStringLiteral("导出模型"), container);
+        save->setObjectName(QStringLiteral("export_regularized_model"));
+        save->setToolTip(QStringLiteral("保存全量拟合参数，在统计 → 回归中对新工作表批量预测。"));
+        QObject::connect(save, &QPushButton::clicked, container, [result, container] {
+            datalab::ui::export_regularized_model(*result->facts.regularized_regression->fitted_model,
+                                                  container);
+        });
+        heading->addWidget(save);
+    }
     if (options.on_formula_substitution) {
         auto* formula = new QPushButton(QStringLiteral("公式代入"), container);
         QObject::connect(formula, &QPushButton::clicked, container,

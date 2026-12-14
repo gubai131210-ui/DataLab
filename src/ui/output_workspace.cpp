@@ -267,6 +267,19 @@ void OutputWorkspace::clear_pages()
     emit pages_changed();
 }
 
+std::vector<datalab::domain::FittedRegularizedModel> OutputWorkspace::fitted_regression_models() const
+{
+    // Copy only the fitted parameters. Plot data can contain millions of rows.
+    std::vector<datalab::domain::FittedRegularizedModel> models;
+    for (const auto& page : pages_) {
+        const auto& facts = page.facts.regularized_regression;
+        if (facts && facts->fitted_model) {
+            models.push_back(*facts->fitted_model);
+        }
+    }
+    return models;
+}
+
 std::vector<datalab::domain::OutputPage> OutputWorkspace::pages() const
 {
     return pages_;

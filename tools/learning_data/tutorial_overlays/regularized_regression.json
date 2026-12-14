@@ -1,0 +1,98 @@
+{
+  "title": "正则化回归",
+  "category": "回归",
+  "menu_path": "统计 > 回归",
+  "implemented_status": "implemented",
+  "used_for": "用固化温度预测剪切强度，比较同一批数据的全量拟合和折外预测。",
+  "not_for": "单一温度样本不能说明其他工艺条件的影响。预测不能代替放行检验。",
+  "scenario": "有 40 行温度和强度记录。先评估留出预测的误差，再将拟合参数用于后续记录。",
+  "click_steps": [
+    "导入温度与强度练习表。打开「统计 → 回归 → 正则化回归」。",
+    "响应选择「剪切强度_N」，预测变量选择「固化温度_C」。不要选序号。本表没有独立批次编号，批次留空。",
+    "先用岭回归，λ 取 0.1，验证折数取 5。运行并比较折外验证与全量拟合的 RMSE。",
+    "从误差表追溯偏差大的行。导出模型后，在新工作表打开「使用回归模型批量预测」，核对单位和列匹配。"
+  ],
+  "dialog_fill": {
+    "response": "剪切强度_N",
+    "predictors": "固化温度_C"
+  },
+  "output_guide": [
+    {
+      "name": "折外验证合计",
+      "meaning": "每一行只用没有见过它的模型来预测。RMSE 与剪切强度的单位相同。"
+    },
+    {
+      "name": "全量拟合系数",
+      "meaning": "最终导出的参数来自全部有效行。对同一训练表重新预测时，结果可以不同于留出预测。"
+    }
+  ],
+  "common_mistakes": [
+    "把序号当成预测变量。",
+    "反复试验 λ 之后，直接把最小的折外误差当作未来批次表现。"
+  ],
+  "related_ids": [
+    "regression"
+  ],
+  "research_sources": [
+    {
+      "label": "scikit-learn Ridge",
+      "url": "https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.Ridge.html",
+      "accessed": "2026-12-15"
+    }
+  ],
+  "glossary": [
+    {
+      "term": "正则化强度 λ",
+      "plain": "控制系数收缩的程度。",
+      "remember": "保持同一响应单位比较。"
+    }
+  ],
+  "dialog_fill_detail": [
+    {
+      "field": "数值响应",
+      "put": "剪切强度_N",
+      "meaning": "待预测的量。"
+    },
+    {
+      "field": "数值预测变量",
+      "put": "固化温度_C",
+      "meaning": "预测时已知的测量值。"
+    }
+  ],
+  "buried_signals": [],
+  "prereq_quiz": [
+    {
+      "q": "序号能用来代替产品批次吗？",
+      "good": "不能",
+      "bad": "能",
+      "why": "序号不标识独立的生产批次。"
+    }
+  ],
+  "self_explain": [
+    {
+      "after": "预测误差",
+      "prompt": "哪一个误差更接近未见记录的预测表现？",
+      "hint": "观察每行在训练时是否被留出。"
+    }
+  ],
+  "fade_levels": [
+    {
+      "level": 0,
+      "student": "按示例拟合岭回归。",
+      "scaffold": "核对列名和单位。"
+    }
+  ],
+  "retrieval_quiz": [
+    {
+      "q": "同一零件重复测量时，如何避免泄漏？",
+      "hint": "把零件编号设为批次。"
+    }
+  ],
+  "misconceptions": [
+    {
+      "wrong": "训练误差低就可以直接上线。",
+      "right": "需要用未参与选择的新批次复核。"
+    }
+  ],
+  "skill_mission": "说明折外验证与全量拟合的区别，并在另一张工作表复用已保存的回归模型。"
+}

@@ -437,9 +437,15 @@ Fit train(const Rows& x, const std::vector<double>& y, const std::vector<std::si
     intercept.add(y0);
     for (std::size_t j = 0; j < p; ++j) {
         const auto slope = sd[j] == 0 ? 0 : beta[j] / sd[j];
+        const double coefficient = checked(slope);
+        // The fitted model and exported model must agree. Do not silently
+        // drop a nonzero effect when converting back to worksheet units.
+        if (beta[j] != 0 && coefficient == 0) {
+            throw std::runtime_error("原单位回归系数过小，无法可靠保存。请调整预测变量或响应的计量单位后重试。");
+        }
         fit.slopes.push_back(slope);
         model.standardized.push_back(checked(beta[j]));
-        model.coefficients.push_back(checked(slope));
+        model.coefficients.push_back(coefficient);
         model.scales.push_back(checked(sd[j]));
         intercept.add(-slope * fit.origin[j]);
         intercept.add(-slope * fit.offset[j]);
@@ -526,6 +532,12 @@ RegularizedRegressionResult regularized_regression(
             if (refit) {
                 result.training = errors.score();
                 result.model = std::move(fit.model);
+                result.model.response_center = RegressionCenter::from_offsets(fit.y_origin, fit.y_offset);
+                result.model.feature_centers.reserve(fit.origin.size());
+                for (std::size_t j = 0; j < fit.origin.size(); ++j) {
+                    result.model.feature_centers.push_back(
+                        RegressionCenter::from_offsets(fit.origin[j], fit.offset[j]));
+                }
             } else {
                 result.validation.push_back(errors.score());
             }

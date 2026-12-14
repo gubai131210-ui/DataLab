@@ -1,15 +1,21 @@
 #include "application/analysis_service.h"
 #include "application/interpretation_service.h"
+#include "application/regularized_prediction.h"
 #include "domain/statistics/analysis_cancellation.h"
 #include "domain/statistics/regularized_regression.h"
 #include "infrastructure/output_serialization.h"
+#include "infrastructure/regularized_model_io.h"
+#include "ui/regularized_prediction_dialog.h"
 #include "ui/analysis_commands.h"
 #include "ui/page_renderer.h"
 #include "ui/analysis_setup_dialog.h"
 
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QFile>
 #include <QJsonDocument>
+#include <QPushButton>
+#include <QTemporaryDir>
 #include <QSpinBox>
 #include <QTableView>
 #include <QTabWidget>
@@ -39,6 +45,9 @@ private slots:
     void rejectsInvalidInputsAndCancels();
     void dialogAndIntent();
     void pageAndSerialization();
+    void reuseFullFitOnNewSheet();
+    void predictionInputAndPrecision();
+    void predictionDialogWorkflow();
     void largeTableUsesEveryPoint();
 };
 
@@ -321,6 +330,12 @@ void RegularizedRegressionTest::pageAndSerialization()
     const auto bytes = QJsonDocument(output_page_to_json(page)).toJson();
     const auto reopened = output_page_from_json(QJsonDocument::fromJson(bytes).object());
     QVERIFY(reopened.facts.regularized_regression);
+    const auto& restored = reopened.facts.regularized_regression->fitted_model;
+    QVERIFY(restored && restored->valid());
+    QCOMPARE(restored->training_rows, 6u);
+    QCOMPARE(restored->features.size(), 2u);
+    QCOMPARE(restored->features.front().slope,
+             page.facts.regularized_regression->fitted_model->features.front().slope);
     QCOMPARE(reopened.facts.regularized_regression->validation_rmse,
              page.facts.regularized_regression->validation_rmse);
     const auto& saved = reopened.configuration.regularized_regression;
@@ -344,6 +359,7 @@ void RegularizedRegressionTest::pageAndSerialization()
     auto* sections = view->findChild<QTabWidget*>("analysis_result_sections");
     auto* tables = view->findChild<QComboBox*>("result_table_selector");
     QVERIFY(sections && tables);
+    QVERIFY(view->findChild<QPushButton*>("export_regularized_model"));
     sections->setCurrentIndex(1);
     tables->setCurrentIndex(2);
     QTableView* grid = nullptr;
@@ -364,6 +380,170 @@ void RegularizedRegressionTest::pageAndSerialization()
     config.regularized_regression.predictor_columns.push_back(3);
     const auto error = cmd->run(table, config);
     QVERIFY(!error.facts.regularized_regression && error.tables.empty() && !error.diagnostics.empty());
+}
+
+void RegularizedRegressionTest::reuseFullFitOnNewSheet()
+{
+    using namespace datalab::application;
+    using namespace datalab::infrastructure;
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    DataTable training;
+    training.columns = {"温度", "强度", "常量", "批次"};
+    // Each held-out batch has a different intercept. Only the full fit has mean 5.
+    training.rows = {{"-1","0","8","secret_A"}, {"1","6","8","secret_A"},
+                     {"-1","2","8","B"}, {"1","8","8","B"},
+                     {"-1","4","8","C"}, {"1","10","8","C"}};
+    AnalysisConfiguration config;
+    auto& cfg = config.regularized_regression;
+    cfg.response_column = 1;
+    cfg.predictor_columns = {0, 2};
+    cfg.batch_column = 3;
+    cfg.penalty = 0.5;
+    cfg.l1_ratio = 0.5;
+    cfg.folds = 3;
+    DataTable fresh;
+    fresh.columns = {"常量", "温度"};
+    fresh.rows = {{"7", "2"}, {"8", "*"}, {"8", "bad"}, {"8", "3"}, {"8"}};
+    fresh.row_ids = {9007199254740993ULL, 8, 17, 325, 19};
+    for (const auto* method : {"ridge", "lasso", "elastic_net"}) {
+        cfg.method = method;
+        const auto page = AnalysisService::regularized_regression(training, config);
+        QVERIFY(page.facts.regularized_regression);
+        const auto& fitted = page.facts.regularized_regression->fitted_model;
+        QVERIFY(fitted && fitted->valid());
+        QString error;
+        const auto path = folder.filePath(QStringLiteral("强度模型.json"));
+        QVERIFY2(save_regularized_model(path, *fitted, error), qPrintable(error));
+        QFile raw(path);
+        QVERIFY(raw.open(QIODevice::ReadOnly));
+        QVERIFY(!raw.readAll().contains("secret_A"));
+        raw.close();
+        const auto model = load_regularized_model(path, error);
+        QVERIFY2(model.has_value(), qPrintable(error));
+        QCOMPARE(model->training_rows, 6u);
+        QCOMPARE(model->response, std::string("强度"));
+        const auto columns = match_prediction_columns(*model, fresh.columns);
+        QVERIFY(prediction_input_error(*model, columns, fresh.columns.size()).empty());
+        const double slope = cfg.method == "ridge" ? 2.0 : cfg.method == "lasso" ? 2.5 : 2.2;
+        std::vector<PredictionRow> rows;
+        for (std::size_t i = 0; i < fresh.rows.size(); ++i) {
+            rows.push_back(predict_regularized_row(*model, columns, fresh, i, i == 3));
+            QCOMPARE(rows.back().label, fresh.row_ids[i]);
+        }
+        QVERIFY(rows[0].status == PredictionStatus::predicted);
+        QCOMPARE(rows[0].prediction, 5 + 2 * slope);
+        QVERIFY(rows[1].status == PredictionStatus::missing);
+        QVERIFY(rows[2].status == PredictionStatus::invalid);
+        QVERIFY(rows[3].status == PredictionStatus::excluded);
+        QVERIFY(rows[4].status == PredictionStatus::missing);
+        const auto csv = folder.filePath(QStringLiteral("批量预测.csv"));
+        QVERIFY2(save_prediction_csv(csv, rows, error), qPrintable(error));
+        QFile file(csv);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto bytes = file.readAll();
+        QVERIFY(bytes.startsWith("\xEF\xBB\xBF工作表位置,行号,预测值,状态\r\n1,9007199254740993,"));
+        QVERIFY(bytes.contains("2,8,,缺少数值\r\n3,17,,无效数值\r\n4,325,,已排除\r\n5,19,,缺少数值\r\n"));
+        QVERIFY(!bytes.contains("bad"));
+    }
+}
+
+void RegularizedRegressionTest::predictionInputAndPrecision()
+{
+    using namespace datalab::application;
+    using namespace datalab::infrastructure;
+    RegularizedRegressionConfiguration cfg;
+    cfg.penalty = 0.5;
+    cfg.folds = 3;
+    const auto tiny = regularized_regression(
+        {{-1e300}, {1e300}, {-1e300}, {1e300}, {-1e300}, {1e300}},
+        {-1e-30, 1e-30, -1e-30, 1e-30, -1e-30, 1e-30}, {0, 0, 1, 1, 2, 2}, cfg);
+    QVERIFY(!tiny.error.empty());
+    QVERIFY(tiny.model.coefficients.empty());
+    // The true center is halfway between two consecutive doubles near 1e12.
+    const auto center = RegressionCenter::from_offsets(1e12, 1.0 / 16384);
+    FittedRegularizedModel model{"ridge", "Y", 6, 0.5, 0, {}, {{"A", center, 16384}, {"B", {}, 1}}};
+    DataTable sheet;
+    sheet.columns = {"A", "A", "B"};
+    sheet.rows = {{"0", "1000000000000", "0"}, {"0", "1e308", "0"}};
+    auto columns = match_prediction_columns(model, sheet.columns);
+    QVERIFY(!columns[0] && columns[1] && *columns[1] == 2);
+    QVERIFY(!prediction_input_error(model, columns, 3).empty());
+    QVERIFY(!prediction_input_error(model, {2, 2}, 3).empty());
+    QVERIFY(!prediction_input_error(model, {1, 3}, 3).empty());
+    columns[0] = 1;
+    QVERIFY(prediction_input_error(model, columns, 3).empty());
+    auto json = regularized_model_json(model);
+    const auto copy = parse_regularized_model(QJsonDocument::fromJson(QJsonDocument(json).toJson()).object());
+    QVERIFY(copy);
+    const auto row = predict_regularized_row(*copy, columns, sheet, 0, false);
+    QVERIFY(row.status == PredictionStatus::predicted);
+    QCOMPARE(row.prediction, -1.0);
+    QCOMPARE(row.label, 1u);
+    QVERIFY(predict_regularized_row(*copy, columns, sheet, 1, false).status == PredictionStatus::overflow);
+    json.insert(QStringLiteral("version"), 2);
+    QVERIFY(!parse_regularized_model(json));
+    json = regularized_model_json(model);
+    json.insert(QStringLiteral("l1_ratio"), 1);
+    QVERIFY(!parse_regularized_model(json));
+    json = regularized_model_json(model);
+    json.remove(QStringLiteral("response_center"));
+    QVERIFY(!parse_regularized_model(json));
+    model.features[1].name = "A";
+    const auto duplicate = match_prediction_columns(model, {"A", "B"});
+    QVERIFY(!duplicate[0] && !duplicate[1]);
+    model.features[1].slope = std::numeric_limits<double>::infinity();
+    QVERIFY(regularized_model_json(model).isEmpty());
+}
+
+void RegularizedRegressionTest::predictionDialogWorkflow()
+{
+    DataTable sheet;
+    sheet.columns = {"X"};
+    sheet.rows = {{"1"}, {"10"}, {"-2"}};
+    FittedRegularizedModel model{"ridge", "Y", 6, 0.5, 0, {5, 0}, {{"X", {}, 2}}};
+    auto unmatched = model;
+    unmatched.features[0].name = "Z";
+    datalab::ui::RegularizedPredictionDialog dialog(sheet, {1}, {unmatched, model});
+    dialog.show();
+    auto* selector = dialog.findChild<QComboBox*>("prediction_model");
+    auto* run = dialog.findChild<QPushButton*>("run_prediction");
+    auto* back = dialog.findChild<QPushButton*>("back_to_mapping");
+    auto* save = dialog.findChild<QPushButton*>("save_predictions");
+    auto* results = dialog.findChild<QTableView*>("prediction_results");
+    QVERIFY(selector && run && back && save && results);
+    QVERIFY(run->isEnabled());
+    run->click();
+    back->click();
+    QCOMPARE(results->model()->rowCount(), 0);
+    QVERIFY(save->isHidden());
+    run->click();
+    auto* preview = results->model();
+    QTRY_COMPARE(preview->rowCount(), 3);
+    QCOMPARE(preview->index(0, 2).data().toString(), QStringLiteral("7"));
+    QCOMPARE(preview->index(1, 2).data().toString(), QString());
+    QCOMPARE(preview->index(1, 3).data().toString(), QStringLiteral("已排除"));
+    QCOMPARE(preview->index(2, 2).data().toString(), QStringLiteral("1"));
+    QVERIFY(save->isEnabled());
+    back->click();
+    selector->setCurrentIndex(0);
+    QVERIFY(!run->isEnabled());
+    QCOMPARE(preview->rowCount(), 0);
+    QVERIFY(save->isHidden() && !save->isEnabled());
+
+    datalab::ui::RegularizedPredictionDialog skipped(sheet, {0, 1, 1, 2, 7}, {model});
+    auto* check = skipped.findChild<QPushButton*>("run_prediction");
+    auto* exportStatus = skipped.findChild<QPushButton*>("save_predictions");
+    auto* statuses = skipped.findChild<QTableView*>("prediction_results");
+    QVERIFY(check && exportStatus && statuses);
+    QVERIFY(check->isEnabled());
+    check->click();
+    QTRY_COMPARE(statuses->model()->rowCount(), 3);
+    QVERIFY(exportStatus->isEnabled());
+    for (int i = 0; i < 3; ++i) {
+        QVERIFY(statuses->model()->index(i, 2).data().toString().isEmpty());
+        QCOMPARE(statuses->model()->index(i, 3).data().toString(), QStringLiteral("已排除"));
+    }
 }
 
 void RegularizedRegressionTest::largeTableUsesEveryPoint()

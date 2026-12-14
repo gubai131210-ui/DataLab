@@ -83,6 +83,16 @@
       ],
       "why": "同一单变量形状课；禁止扩到 density/ecdf/violin，禁止 I-MR 失控集",
       "buried_ok": true
+    },
+    {
+      "family_id": "regr_temp_strength",
+      "dataset_id": "regr_temp_strength",
+      "command_ids": [
+        "regression",
+        "regularized_regression"
+      ],
+      "why": "两种回归练习共用同一温度与强度工作表。",
+      "buried_ok": true
     }
   ],
   "datasets": {
@@ -5384,6 +5394,31 @@
         "variables": "厚度_um"
       },
       "import_worksheet_name": "demo_zone_chart_runs",
+      "no_import_reason": null
+    },
+    {
+      "command_id": "control_chart_oc",
+      "title": "控制图 OC / ARL 曲线",
+      "menu_path": "质量工具",
+      "implemented_status": "formula_reference",
+      "requires_data": false,
+      "dataset_id": null,
+      "role_map": {},
+      "import_worksheet_name": null,
+      "no_import_reason": "使用理论参数，不需要工作表。"
+    },
+    {
+      "command_id": "regularized_regression",
+      "title": "正则化回归",
+      "menu_path": "统计",
+      "implemented_status": "implemented",
+      "requires_data": true,
+      "dataset_id": "regr_temp_strength",
+      "role_map": {
+        "response": "剪切强度_N",
+        "predictors": "固化温度_C"
+      },
+      "import_worksheet_name": "demo_regr_temp_strength",
       "no_import_reason": null
     }
   ]

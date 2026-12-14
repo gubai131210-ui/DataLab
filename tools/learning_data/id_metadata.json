@@ -1,5 +1,5 @@
 {
-  "union_count": 184,
+  "union_count": 186,
   "entries": [
     {
       "id": "accelerated_life",
@@ -4490,6 +4490,59 @@
         "purpose": "用控制图监视过程：区域图。",
         "output_description": "控制图、参数表、逐点/逐子组表（含 source_row 与失败测试集合）。",
         "interpretation_limits": "解释层只陈述统计证据、假设状态和不可计算原因，不写过程合格、量具通过、分布已证明、规格已满足或必须删点。"
+      }
+    },
+    {
+      "id": "control_chart_oc",
+      "command": {
+        "id": "control_chart_oc",
+        "menu_label": "控制图 OC / ARL 曲线",
+        "dialog_title": "控制图 OC / ARL 曲线",
+        "menu_path": "质量工具",
+        "requires_data": false,
+        "roles": []
+      },
+      "help": {
+        "title": "控制图 OC / ARL 曲线",
+        "category": "质量工具",
+        "menu_path": "质量工具 > 质量图 / 规划",
+        "implemented_status": "formula_reference",
+        "purpose": "在选定子组大小和控制限宽度下，看 Xbar、P 或 C 图对过程变化有多灵敏：过程变了以后一个点不报警的概率 β，以及平均要画多少个点才报警（ARL）。",
+        "output_description": "控制限与受控时的误报表、OC 与 ARL 表、OC 曲线图、ARL 曲线图。",
+        "interpretation_limits": "实际启用多条规则、参数由样本估计或数据自相关时，ARL 会和这里的值不同。"
+      }
+    },
+    {
+      "id": "regularized_regression",
+      "command": {
+        "id": "regularized_regression",
+        "menu_label": "正则化回归",
+        "dialog_title": "正则化回归",
+        "menu_path": "统计",
+        "requires_data": true,
+        "roles": [
+          {
+            "id": "response",
+            "label": "数值响应"
+          },
+          {
+            "id": "predictors",
+            "label": "数值预测变量"
+          },
+          {
+            "id": "cv_batch",
+            "label": "批次 / 零件编号"
+          }
+        ]
+      },
+      "help": {
+        "title": "正则化回归",
+        "category": "回归",
+        "menu_path": "统计 > 回归",
+        "implemented_status": "implemented",
+        "purpose": "预测连续响应，评估相关预测变量在新批次上的预测误差。",
+        "output_description": "折外与全量误差、各折指标、原单位系数、每个标准差对应的系数、最大误差记录和实测对预测散点图。",
+        "interpretation_limits": "固定参数评估。若根据结果调整 λ 或方法，请另用未参与调参的独立批次验证。系数不代表因果关系。"
       }
     }
   ]

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "domain/regularized_model.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -2130,6 +2132,7 @@ struct RegularizedRegressionFacts {
     double validation_rmse = 0;
     double validation_mae = 0;
     std::optional<double> validation_r_squared;
+    std::optional<FittedRegularizedModel> fitted_model;
 };
 
 struct DiscriminantFacts {

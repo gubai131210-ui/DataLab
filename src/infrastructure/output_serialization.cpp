@@ -1,4 +1,5 @@
 #include "infrastructure/output_serialization.h"
+#include "infrastructure/regularized_model_io.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -1439,6 +1440,9 @@ void write_interpretation_facts(
         value.insert(QStringLiteral("validation_rmse"), f.validation_rmse);
         value.insert(QStringLiteral("validation_mae"), f.validation_mae);
         value.insert(QStringLiteral("validation_r_squared"), optional_number(f.validation_r_squared));
+        if (f.fitted_model) {
+            value.insert(QStringLiteral("model"), regularized_model_json(*f.fitted_model));
+        }
         serialized.insert(QStringLiteral("regularized_regression"), value);
     }
     if (facts.discriminant.has_value()) {
@@ -4351,6 +4355,7 @@ void read_interpretation_facts(
         f.validation_rmse = regularized.value(QStringLiteral("validation_rmse")).toDouble();
         f.validation_mae = regularized.value(QStringLiteral("validation_mae")).toDouble();
         f.validation_r_squared = read_optional(regularized.value(QStringLiteral("validation_r_squared")));
+        f.fitted_model = parse_regularized_model(regularized.value(QStringLiteral("model")).toObject());
     }
     const QJsonObject discriminant =
         serialized.value(QStringLiteral("discriminant")).toObject();

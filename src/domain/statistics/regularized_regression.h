@@ -5,6 +5,8 @@
 namespace datalab::domain::statistics {
 
 struct RegularizedModel {
+    RegressionCenter response_center;
+    std::vector<RegressionCenter> feature_centers;
     double intercept = 0;
     std::vector<double> coefficients;
     std::vector<double> standardized;  // response units per training SD

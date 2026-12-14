@@ -10594,6 +10594,10 @@ void localize_visible_diagnostics(
             diagnostic.message = domain::resolve_report_text(
                 "diag.cap.ci_df_used_sample_n", language, missing_out)
                                      .text;
+        } else if (diagnostic.code == "nonnormal_ci_unavailable") {
+            diagnostic.message =
+                "A nonnormal fit provides point estimates only. Chi-square and Bissell "
+                "intervals for the normal model do not apply.";
         } else if (diagnostic.code == "capability_ci_not_computed") {
             diagnostic.message = domain::resolve_report_text(
                 "diag.cap.ci_not_computed", language, missing_out)

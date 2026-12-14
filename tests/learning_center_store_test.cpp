@@ -124,7 +124,7 @@ void LearningCenterStoreTest::loadsAllTutorials()
     QString error;
     const auto tutorials = LearningTutorialCatalog::load_all(&error);
     QVERIFY2(error.isEmpty(), qPrintable(error));
-    QCOMPARE(static_cast<int>(tutorials.size()), 185);
+    QCOMPARE(static_cast<int>(tutorials.size()), 186);
 
     const QStringList banned{
         QStringLiteral("smt_paste_height"),
@@ -183,7 +183,7 @@ void LearningCenterStoreTest::tutorialIdsMatchCommandAndHelpUnion()
     for (const AlgorithmHelpEntry& entry : help_catalog.entries) {
         union_ids.insert(entry.id);
     }
-    QCOMPARE(union_ids.size(), 185);
+    QCOMPARE(union_ids.size(), 186);
 
     QString error;
     const auto tutorials = LearningTutorialCatalog::load_all(&error);
@@ -196,6 +196,15 @@ void LearningCenterStoreTest::tutorialIdsMatchCommandAndHelpUnion()
         tutorial_ids.insert(tutorial.command_id);
     }
     QCOMPARE(tutorial_ids, union_ids);
+    bool has_prediction_lesson = false;
+    for (const auto& tutorial : tutorials) {
+        if (tutorial.command_id == QStringLiteral("regularized_regression")) {
+            QVERIFY(tutorial.dataset_id.has_value());
+            QCOMPARE(*tutorial.dataset_id, QStringLiteral("regr_temp_strength"));
+            has_prediction_lesson = true;
+        }
+    }
+    QVERIFY(has_prediction_lesson);
 }
 
 void LearningCenterStoreTest::allDatasetColumnsMatchDeclaredRowCounts()
