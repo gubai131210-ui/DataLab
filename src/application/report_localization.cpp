@@ -1,4 +1,5 @@
 #include "application/report_localization.h"
+#include "application/model_report_text.h"
 
 #include <algorithm>
 #include <cctype>
@@ -6237,7 +6238,7 @@ void localize_visibility_limitation_bullets(
                     std::string after = body.substr(nmark + std::string("，项数=").size());
                     std::string count;
                     std::string terms;
-                    const auto semi = after.find('；');
+                    const auto semi = after.find("；");
                     if (semi == std::string::npos) {
                         count = after;
                     } else {
@@ -10518,7 +10519,7 @@ void localize_visible_diagnostics(
                         const std::string p_val = rest.substr(0, reps_pos);
                         const std::string reps_rest = rest.substr(
                             reps_pos + mc_suffix.size());
-                        const auto reps_end = reps_rest.find('）');
+                        const auto reps_end = reps_rest.find("）");
                         if (reps_end != std::string::npos) {
                             const std::string reps = reps_rest.substr(0, reps_end);
                             mc_part = replace_all_tokens(
@@ -10594,6 +10595,12 @@ void localize_visible_diagnostics(
             diagnostic.message = domain::resolve_report_text(
                 "diag.cap.ci_df_used_sample_n", language, missing_out)
                                      .text;
+        } else if (diagnostic.code == "regularized_missing") {
+            const bool one = diagnostic.message.rfind("已跳过 1 行", 0) == 0;
+            diagnostic.message = replace_token(diagnostic.message, "已跳过 ", "Skipped ");
+            diagnostic.message = replace_token(diagnostic.message, " 行响应、预测值或批次缺失或无效的记录。",
+                one ? " row with a missing or invalid response, predictor or batch ID."
+                    : " rows with missing or invalid responses, predictors or batch IDs.");
         } else if (diagnostic.code == "nonnormal_ci_unavailable") {
             diagnostic.message =
                 "A nonnormal fit provides point estimates only. Chi-square and Bissell "
@@ -11524,6 +11531,7 @@ ReportLocalizationResult localize_report_document(const domain::ReportDocument& 
         document.profile.template_kind, language, &result.missing_translations);
 
     for (domain::ReportPageView& page : result.document.pages) {
+        if (report_language_is_english(language)) localize_model_report(page);
         localize_page_title(
             page.source_page.title, language, &result.missing_translations);
         // InterpretationService copies warning/error messages into its limitations.
@@ -11569,6 +11577,12 @@ ReportLocalizationResult localize_report_document(const domain::ReportDocument& 
         }
         localize_visibility_limitation_bullets(
             page.visible_interpretation, language, &result.missing_translations);
+        // These reports already localized generated cells by position. Generic
+        // table replacements could otherwise translate actual batch or variable names.
+        if (report_language_is_english(language)
+            && (page.source_page.facts.regularized_regression || page.source_page.facts.oc_curve)) {
+            continue;
+        }
         // Do not rewrite source_page.interpretation body wholesale — visible layer only
         // for tables/diagnostics; interpretation headings still localized on visible copy.
         localize_visible_tables(

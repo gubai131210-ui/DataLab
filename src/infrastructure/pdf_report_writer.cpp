@@ -98,6 +98,8 @@ bool write_with_document(
 {
     std::vector<domain::MissingTranslation> missing;
     const std::string lang = document.profile.locale.language_tag;
+    const bool english = lang == "en" || lang.rfind("en-", 0) == 0;
+    const QString separator = english ? QStringLiteral(": ") : QStringLiteral("：");
 
     const auto families = QFontDatabase::families();
     if (families.isEmpty()) {
@@ -222,17 +224,17 @@ bool write_with_document(
     draw_header();
     draw_wrapped(tr_report("report.title", lang, &missing), title_font);
     draw_wrapped(
-        tr_report("report.template", lang, &missing) + QStringLiteral("：")
+        tr_report("report.template", lang, &missing) + separator
             + template_display_name(document.profile.template_kind, lang, &missing)
             + QStringLiteral("    ")
-            + tr_report("report.language", lang, &missing) + QStringLiteral("：")
+            + tr_report("report.language", lang, &missing) + separator
             + QString::fromStdString(document.profile.locale.language_tag)
             + QStringLiteral("    ")
-            + tr_report("report.evidence_level", lang, &missing) + QStringLiteral("：")
+            + tr_report("report.evidence_level", lang, &missing) + separator
             + evidence_level_text(document.profile, lang, &missing),
         body_font);
     draw_wrapped(
-        tr_report("report.generated_at", lang, &missing) + QStringLiteral("：")
+        tr_report("report.generated_at", lang, &missing) + separator
             + QString::fromStdString(domain::format_report_datetime_utc(
                   document.provenance.generated_at_utc.empty()
                       ? QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString()
@@ -240,27 +242,27 @@ bool write_with_document(
                   document.profile.locale)),
         body_font);
     draw_wrapped(
-        tr_report("report.source", lang, &missing) + QStringLiteral("：")
+        tr_report("report.source", lang, &missing) + separator
             + QString::fromStdString(
                 document.provenance.source_path.empty() ? document.provenance.source_dataset_id
                                                         : document.provenance.source_path),
         body_font);
     draw_wrapped(
-        tr_report("report.source_kind", lang, &missing) + QStringLiteral("：")
+        tr_report("report.source_kind", lang, &missing) + separator
             + QString::fromStdString(document.provenance.source_kind)
             + QStringLiteral("    N=")
             + QString::number(static_cast<qulonglong>(document.provenance.row_count_n))
             + QStringLiteral("    ")
-            + tr_report("report.filter", lang, &missing) + QStringLiteral("：")
+            + tr_report("report.filter", lang, &missing) + separator
             + (document.provenance.filter_summary.empty()
                    ? tr_report("report.filter.none", lang, &missing)
                    : QString::fromStdString(document.provenance.filter_summary)),
         body_font);
     draw_wrapped(
-        tr_report("report.software_version", lang, &missing) + QStringLiteral("：")
+        tr_report("report.software_version", lang, &missing) + separator
             + QString::fromStdString(document.provenance.software_version)
             + QStringLiteral("    ")
-            + tr_report("report.algorithm_version", lang, &missing) + QStringLiteral("：")
+            + tr_report("report.algorithm_version", lang, &missing) + separator
             + (document.provenance.algorithm_version.empty()
                    ? tr_report("report.unrecorded", lang, &missing)
                    : QString::fromStdString(document.provenance.algorithm_version)),
@@ -268,7 +270,7 @@ bool write_with_document(
 
     if (document.profile.include_import_plan) {
         draw_wrapped(
-            tr_report("report.import_plan", lang, &missing) + QStringLiteral("：")
+            tr_report("report.import_plan", lang, &missing) + separator
                 + (document.provenance.import_plan_summary.empty()
                        ? tr_report("report.import_plan.worksheet_fallback", lang, &missing)
                        : QString::fromStdString(document.provenance.import_plan_summary)),
@@ -276,11 +278,11 @@ bool write_with_document(
     }
     if (document.profile.include_source_hashes) {
         draw_wrapped(
-            tr_report("report.input_hash", lang, &missing) + QStringLiteral("：")
+            tr_report("report.input_hash", lang, &missing) + separator
                 + QString::fromStdString(document.provenance.input_snapshot_hash),
             body_font);
         draw_wrapped(
-            tr_report("report.facts_hash", lang, &missing) + QStringLiteral("：")
+            tr_report("report.facts_hash", lang, &missing) + separator
                 + QString::fromStdString(document.provenance.facts_hash),
             body_font);
     }
@@ -300,14 +302,15 @@ bool write_with_document(
         draw_wrapped(QString::fromStdString(page.title), heading_font);
         if (page_view.show_parameter_summary) {
             draw_wrapped(
-                QString::fromStdString(page.method_name + "    " + page.parameter_summary),
+                QString::fromStdString(page.parameter_summary.rfind(page.method_name + "    ", 0) == 0
+                    ? page.parameter_summary : page.method_name + "    " + page.parameter_summary),
                 body_font);
         } else {
             draw_wrapped(QString::fromStdString(page.method_name), body_font);
         }
         if (page_view.show_method_metadata) {
             draw_wrapped(
-                tr_report("report.method_metadata", lang, &missing) + QStringLiteral("：")
+                tr_report("report.method_metadata", lang, &missing) + separator
                     + QString::fromStdString(page.method_metadata.algorithm) + QStringLiteral(" @ ")
                     + QString::fromStdString(page.method_metadata.version),
                 body_font);
@@ -315,7 +318,8 @@ bool write_with_document(
 
         for (const auto& section : page_view.visible_interpretation) {
             draw_wrapped(
-                QStringLiteral("【") + QString::fromStdString(section.heading) + QStringLiteral("】"),
+                english ? QString::fromStdString(section.heading)
+                        : QStringLiteral("【") + QString::fromStdString(section.heading) + QStringLiteral("】"),
                 QFont(family, 11, QFont::Bold));
             for (const auto& bullet : section.bullets) {
                 draw_wrapped(QStringLiteral("• ") + QString::fromStdString(bullet), body_font, 8.0);
@@ -323,7 +327,8 @@ bool write_with_document(
         }
 
         for (const auto& table_block : page_view.visible_tables) {
-            draw_wrapped(QString::fromStdString(table_block.title), QFont(family, 11, QFont::Bold));
+            const QString table_title = QString::fromStdString(table_block.title);
+            const QFont table_font(family, 11, QFont::Bold);
             const QFont header_font(family, 8, QFont::Bold);
             const QFont cell_font(family, 8);
             QFontMetrics cell_metrics(cell_font, &writer);
@@ -362,6 +367,25 @@ bool write_with_document(
                 painter.end();
                 return false;
             }
+            // Prefer a whole table for short summaries. In a longer table keep
+            // the last row and its explanatory notes together where possible.
+            const QFont note_font(family, 9);
+            double notes_height = 0.0;
+            for (const auto& note : table_block.footnotes) {
+                if (!note.empty()) {
+                    notes_height += cursor.measure_text(QString::fromStdString(note), note_font, &writer, 8.0);
+                }
+            }
+            const bool reserve_notes = !row_heights.empty()
+                && header_height + row_heights.back() + notes_height <= page_rect.height();
+            const double first_row = row_heights.empty() ? 0.0 : row_heights.front();
+            const double start_height = cursor.measure_text(table_title, table_font, &writer, 0.0)
+                + header_height + first_row;
+            double full_height = start_height - first_row + notes_height;
+            for (const double row_height : row_heights) full_height += row_height;
+            if (notes_height > 0.0 && full_height <= page_rect.height()) ensure_space(full_height);
+            else if (start_height <= page_rect.height()) ensure_space(start_height);
+            draw_wrapped(table_title, table_font);
             const auto paint_header_row = [&] {
                 painter.setPen(Qt::black);
                 painter.setFont(header_font);
@@ -383,7 +407,10 @@ bool write_with_document(
             ReportPainter::paint_paginated_table(
                 table_block.rows.size(),
                 header_height,
-                [&](std::size_t row_index) { return row_heights[row_index]; },
+                [&](std::size_t row_index) {
+                    return row_heights[row_index]
+                        + (reserve_notes && row_index + 1 == row_heights.size() ? notes_height : 0.0);
+                },
                 [&](double needed) { return cursor.needs_page_break(needed); },
                 [&] { new_page(); },
                 paint_header_row,
@@ -406,6 +433,11 @@ bool write_with_document(
                     }
                     cursor.advance(row_height);
                 });
+            for (const auto& footnote : table_block.footnotes) {
+                if (!footnote.empty()) {
+                    draw_wrapped(QString::fromStdString(footnote), note_font, 8.0);
+                }
+            }
         }
         if (page_view.truncated_table_row_count > 0) {
             draw_wrapped(
@@ -436,7 +468,7 @@ bool write_with_document(
                         + tr_report("report.anomaly_rows", lang, &missing) + QStringLiteral("=")
                         + (row_ids.isEmpty() ? tr_report("report.no_row_id", lang, &missing)
                                              : row_ids.join(QLatin1Char(',')))
-                        + QStringLiteral("：") + QString::fromStdString(rule.message),
+                        + separator + QString::fromStdString(rule.message),
                     body_font,
                     8.0);
             }

@@ -408,6 +408,8 @@ add_library(datalab_application STATIC
     src/application/report_assembly_service.h
     src/application/report_export_service.cpp
     src/application/report_export_service.h
+    src/application/model_report_text.cpp
+    src/application/model_report_text.h
     src/application/report_localization.cpp
     src/application/report_localization.h
     src/application/command_recommendation_engine.cpp
@@ -574,6 +576,7 @@ add_library(datalab_ui STATIC
     src/ui/report_preview_dialog.h
     src/ui/report_template_dialog.cpp
     src/ui/report_template_dialog.h
+    src/ui/chart_presentation.h
     src/ui/graph_properties_panel.cpp
     src/ui/graph_properties_panel.h
     src/ui/chart_axis_bound_editor.h

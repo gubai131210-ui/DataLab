@@ -36,6 +36,7 @@ signals:
     void page_title_changed(const QString& id, const QString& title);
     void page_closed(const QString& id);
     void pages_changed();
+    void chart_edited();
     void copy_chart_requested();
     void formula_substitution_requested(const datalab::domain::OutputPage& page);
     void source_link_unavailable(const QString& message);

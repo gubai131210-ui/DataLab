@@ -1,6 +1,6 @@
 #pragma once
 
-#include "reporting/chart_model.h"
+#include "ui/chart_presentation.h"
 
 #include <QWidget>
 
@@ -17,6 +17,8 @@ class QListWidget;
 class QPushButton;
 class QSpinBox;
 class QTimer;
+class QTabBar;
+class QScrollArea;
 
 class GraphPropertiesPanel final : public QWidget {
     Q_OBJECT
@@ -25,7 +27,11 @@ public:
     explicit GraphPropertiesPanel(const ChartModel& model, QWidget* parent = nullptr);
 
     ChartModel model() const;
+    bool flush_pending();
+    void set_history_available(bool undo, bool redo);
     void set_model(const ChartModel& model);
+    bool resetting_axes() const { return resetting_axes_; }
+    void reset_for_chart(const ChartModel& model);
     // Refresh controls without replacing the current edit session's baseline.
     void refresh_model(const ChartModel& model);
     void set_selected_path(const QString& path);
@@ -40,21 +46,47 @@ public:
 signals:
     void model_changed(const ChartModel& model);
     void close_requested();
+    void undo_requested();
+    void redo_requested();
+    void advanced_requested();
 
 private:
     void apply_changes();
+    void select_section(int section);
+    void load_object();
+    void select_row(int row);
+    void copy_format();
+    void paste_format();
+    void reset_axes();
     void schedule_apply();
     void restore_defaults();
     void revert_changes();
     void refresh_reference_visibility();
     void rebuild_object_list();
     void load_series_editors();
+    void load_axis_bounds();
     void refresh_visibility_banner();
     std::optional<std::size_t> selected_series_index() const;
 
-    ChartModel defaults_;
+    ChartPresentation defaults_;
     ChartModel model_;
-    ChartModel original_;
+    ChartPresentation original_;
+    QTabBar* sections_ = nullptr;
+    QScrollArea* scroll_ = nullptr;
+    QGroupBox* general_group_ = nullptr;
+    QGroupBox* appearance_group_ = nullptr;
+    QGroupBox* scale_group_ = nullptr;
+    QGroupBox* reference_group_ = nullptr;
+    QWidget* object_group_ = nullptr;
+    QLabel* feedback_ = nullptr;
+    QPushButton* undo_ = nullptr;
+    QPushButton* redo_ = nullptr;
+    QDoubleSpinBox* point_size_ = nullptr;
+    QCheckBox* series_visible_ = nullptr;
+    int editing_row_ = 0;
+    bool invalid_range_ = false;
+    bool series_dirty_ = false;
+    bool resetting_axes_ = false;
     bool refreshing_ = false;
     QLabel* selection_path_ = nullptr;
     QLabel* visibility_banner_ = nullptr;

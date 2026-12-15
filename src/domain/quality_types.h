@@ -497,6 +497,7 @@ struct RegularizedRegressionConfiguration {
     double penalty = 0.1;
     double l1_ratio = 0.5;  // Elastic Net only
     std::size_t folds = 5;
+    std::string tuning = "fixed";  // fixed, auto (one family), compare (all three)
 };
 
 struct StepwiseRegressionConfiguration {

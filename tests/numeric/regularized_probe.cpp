@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-int main()
+int main(int argc, char** argv)
 {
     using namespace datalab::domain;
     std::ios::sync_with_stdio(false);
@@ -33,6 +33,7 @@ int main()
     if (!std::cin) {
         return 2;
     }
+    if (argc == 2) cfg.tuning = argv[1];
     const auto result = statistics::regularized_regression(x, y, groups, cfg);
     if (!result.error.empty()) {
         std::cerr << result.error;
@@ -43,6 +44,18 @@ int main()
         std::cout << s.count << ' ' << s.rmse << ' ' << s.mae << ' '
                   << s.r_squared.value_or(std::numeric_limits<double>::quiet_NaN()) << '\n';
     };
+    if (cfg.tuning != "fixed") {
+        const auto choice = [](const auto& c) {
+            std::cout << c.method << ' ' << c.penalty << ' ' << c.l1_ratio << ' '
+                      << c.inner_rmse << ' ' << c.inner_folds << '\n';
+        };
+        choice(result.chosen);
+        for (const auto& c : result.fold_choices) choice(c);
+        for (const auto& c : result.comparison) {
+            choice(c.full_data_choice);
+            score(c.held_out);
+        }
+    }
     score(result.pooled);
     score(result.training);
     for (const auto& s : result.validation) {

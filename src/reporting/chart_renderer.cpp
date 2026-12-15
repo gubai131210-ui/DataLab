@@ -29,6 +29,11 @@ namespace {
 using datalab::reporting::chart_series_is_visible;
 using datalab::reporting::chart_series_opacity;
 
+bool english_chart(const ChartModel& model)
+{
+    return model.language_tag == "en" || model.language_tag.rfind("en-", 0) == 0;
+}
+
 QString no_displayable_data_text(const ChartModel& model)
 {
     const std::string language_tag =
@@ -257,8 +262,11 @@ void draw_title_and_axes(
     if (!model.subtitle.isEmpty()) {
         painter.setFont(QFont(QStringLiteral("Microsoft YaHei"),
                                std::max(6, model.axis_font_size - 1)));
-        painter.drawText(QRectF(area.left(), area.top() + 24.0, area.width(), 18.0),
-                         Qt::AlignCenter, model.subtitle);
+        const bool shared = model.kind == ChartKind::Control && model.show_legend;
+        const double width = shared ? std::max(0.0, area.width() * 0.40 - 14.0) : area.width();
+        const auto metrics = QFontMetricsF(painter.font(), painter.device());
+        painter.drawText(QRectF(area.left() + (shared ? 8.0 : 0.0), area.top() + 24.0, width, 18.0),
+                         Qt::AlignCenter, metrics.elidedText(model.subtitle, Qt::ElideRight, width));
     }
     painter.setFont(QFont(QStringLiteral("Microsoft YaHei"), model.axis_font_size));
     painter.drawText(QRectF(plot.left(), area.bottom() - 34.0, plot.width(), 20.0),
@@ -476,8 +484,8 @@ void render_control(QPainter& painter, const QRectF& area, const ChartModel& mod
             const std::size_t row = i < model.source_rows.size() ? model.source_rows[i] + 1 : i + 1;
             const QString label = special_cause_test > 0
                 ? QStringLiteral("%1 (%2)").arg(static_cast<qulonglong>(row))
-                    .arg(QString::fromStdString(
-                        datalab::domain::statistics::special_cause_rule_display_name(
+                    .arg(english_chart(model) ? QStringLiteral("Test %1").arg(special_cause_test)
+                        : QString::fromStdString(datalab::domain::statistics::special_cause_rule_display_name(
                             special_cause_test)))
                 : QString::number(static_cast<qulonglong>(row));
             painter.drawText(point + QPointF(4.0, -4.0), label);
@@ -490,7 +498,9 @@ void render_control(QPainter& painter, const QRectF& area, const ChartModel& mod
     if (!model.show_legend) {
         return;
     }
-    const QRectF legend(area.right() - 260.0, area.top() + 28.0, 245.0, 18.0);
+    const auto available = area.width() * (model.subtitle.isEmpty() ? 1.0 : 0.60);
+    const auto legend_width = std::min(340.0, std::max(0.0, available - 30.0));
+    const QRectF legend(area.right() - legend_width - 15.0, area.top() + 25.0, legend_width, 18.0);
     painter.setFont(QFont(QStringLiteral("Microsoft YaHei"), model.legend_font_size));
     double legend_x = legend.left();
     const auto draw_legend_item = [&](const QString& label, const QColor& color) {
@@ -500,16 +510,17 @@ void render_control(QPainter& painter, const QRectF& area, const ChartModel& mod
         painter.setPen(color);
         painter.drawText(QRectF(legend_x, legend.top(), legend.right() - legend_x, 18.0),
                          Qt::AlignLeft, QStringLiteral("— ") + label);
-        legend_x += 76.0;
+        legend_x += QFontMetricsF(painter.font(), painter.device()).horizontalAdvance(
+            QStringLiteral("— ") + label) + 12.0;
     };
     if (chart_series_is_visible(model.value_style)) {
-        draw_legend_item(QStringLiteral("观测值"), QColor(model.value_style.color));
+        draw_legend_item((english_chart(model) ? QStringLiteral("Observed") : QStringLiteral("观测值")), QColor(model.value_style.color));
     }
     if (model.center_style.visible) {
         draw_legend_item(model.center_style.label, QColor(model.center_style.color));
     }
     if (model.lower_style.visible || model.upper_style.visible) {
-        draw_legend_item(QStringLiteral("控制限"), QColor(model.lower_style.color));
+        draw_legend_item((english_chart(model) ? QStringLiteral("Control limits") : QStringLiteral("控制限")), QColor(model.lower_style.color));
     }
     double legend_y = legend.bottom() + 2.0;
     for (const ChartSeries& series : model.series) {
@@ -717,8 +728,51 @@ void render_scatter(QPainter& painter, const QRectF& area, const ChartModel& mod
     painter.restore();
     painter.setPen(theme_colors(model).text);
     if (show_title) {
-        painter.drawText(QRectF(plot.left(), area.top() + 8.0, plot.width(), 24.0),
-                         Qt::AlignCenter, model.title);
+        const bool subtitle = !model.subtitle.isEmpty();
+        const double available = plot.top() - area.top();
+        const double heading = subtitle ? available * 0.60 : available;
+        const auto label = [&](const QRectF& rect, const QString& text, QFont font) {
+            if (QFontMetricsF(font, painter.device()).height() > rect.height()) {
+                font.setPixelSize(std::max(1, static_cast<int>(rect.height() * 0.76)));
+            }
+            painter.setFont(font);
+            const QFontMetricsF fm(font, painter.device());
+            painter.drawText(rect, Qt::AlignCenter, fm.elidedText(text, Qt::ElideRight, rect.width()));
+        };
+        label(QRectF(plot.left(), area.top(), plot.width(), heading),
+              model.title, QFont(QStringLiteral("Microsoft YaHei"), model.title_font_size, QFont::Bold));
+        if (subtitle) {
+            label(QRectF(plot.left(), area.top() + heading, plot.width(), available - heading),
+                  model.subtitle, QFont(QStringLiteral("Microsoft YaHei"), std::max(6, model.axis_font_size - 1)));
+        }
+        if (model.show_legend && !model.series.empty()) {
+            painter.setFont(QFont(QStringLiteral("Microsoft YaHei"), model.legend_font_size));
+            const QFontMetricsF metrics(painter.font(), painter.device());
+            const double left = plot.right() + 10.0;
+            const double width = area.right() - left - 20.0;
+            const double line_height = metrics.height() + 5.0;
+            double top = plot.top();
+            for (const auto& series : model.series) {
+                if (!chart_series_is_visible(series.style) || series.label.isEmpty() || series.values.empty()) continue;
+                if (width <= 0 || top + line_height > plot.bottom()) break;
+                const double mid = top + line_height * 0.5;
+                const auto color = series_color(series);
+                if (series.style.line_width > 0) {
+                    painter.setPen(QPen(color, series.style.line_width, qt_line_style(series.style.line_style)));
+                    painter.drawLine(QPointF(left, mid), QPointF(left + 14.0, mid));
+                }
+                if (series.show_points) {
+                    painter.setPen(color);
+                    painter.setBrush(color);
+                    draw_point(painter, QPointF(left + 7.0, mid), series.style.point_style, 3.0);
+                }
+                painter.setPen(theme_colors(model).text);
+                painter.drawText(QRectF(left + 19.0, top, width, line_height), Qt::AlignLeft | Qt::AlignVCenter,
+                                 metrics.elidedText(series.label, Qt::ElideRight, width));
+                top += line_height;
+            }
+        }
+        painter.setFont(QFont(QStringLiteral("Microsoft YaHei"), model.axis_font_size));
     }
     const bool ticks = show_title && model.kind == ChartKind::Scatter
         && plot.width() >= 140 && plot.height() >= 90;
@@ -828,7 +882,7 @@ void render_probability(QPainter& painter, const QRectF& area, const ChartModel&
                          mapper.to_pixel(x_max, intercept + slope * x_max));
     }
     painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor("#1565c0"));
+    painter.setBrush(QColor(model.value_style.color));
     for (std::size_t index = 0; index < model.values.size(); ++index) {
         if (!chart_series_is_visible(model.value_style) || !std::isfinite(model.x_values[index]) || !std::isfinite(model.values[index])) continue;
         const QPointF point = mapper.to_pixel(model.x_values[index], model.values[index]);
@@ -837,7 +891,7 @@ void render_probability(QPainter& painter, const QRectF& area, const ChartModel&
             != model.view.selected_points.cend();
         const bool hovered = model.view.hovered_point.has_value()
             && *model.view.hovered_point == index;
-        painter.setBrush(selected ? QColor("#ff9800") : QColor("#1565c0"));
+        painter.setBrush(selected ? QColor("#ff9800") : QColor(model.value_style.color));
         draw_point(painter, point, model.value_style.point_style, model.value_style.point_size + (selected ? 1.5 : 0.0));
         if (hovered) {
             painter.setBrush(Qt::NoBrush);
@@ -1216,14 +1270,14 @@ void render_pareto(QPainter& painter, const QRectF& area, const ChartModel& mode
     painter.drawText(QRectF(-plot.height() / 2.0, -10.0, plot.height(), 20.0),
                      Qt::AlignCenter,
                      model.y_axis_title.isEmpty()
-                         ? QStringLiteral("计数") : model.y_axis_title);
+                         ? (english_chart(model) ? QStringLiteral("Count") : QStringLiteral("计数")) : model.y_axis_title);
     painter.restore();
     if (show_cumulative) {
         painter.save();
         painter.translate(area.right() - 12.0, plot.center().y());
         painter.rotate(90.0);
         painter.drawText(QRectF(-plot.height() / 2.0, -10.0, plot.height(), 20.0),
-                         Qt::AlignCenter, QStringLiteral("百分比"));
+                         Qt::AlignCenter, (english_chart(model) ? QStringLiteral("Percent") : QStringLiteral("百分比")));
         painter.restore();
     }
 
@@ -1307,9 +1361,9 @@ void render_pareto(QPainter& painter, const QRectF& area, const ChartModel& mode
     constexpr double kRowHeight = 16.0;
     painter.setFont(QFont(QStringLiteral("Microsoft YaHei"), 8));
     const QStringList row_labels = {
-        QStringLiteral("Count"),
-        QStringLiteral("百分比"),
-        QStringLiteral("累积 %")};
+        (english_chart(model) ? QStringLiteral("Count") : QStringLiteral("计数")),
+        (english_chart(model) ? QStringLiteral("Percent") : QStringLiteral("百分比")),
+        (english_chart(model) ? QStringLiteral("Cum. %") : QStringLiteral("累积 %"))};
     for (int row = 0; row < row_labels.size(); ++row) {
         painter.setPen(theme_colors(model).text);
         painter.drawText(

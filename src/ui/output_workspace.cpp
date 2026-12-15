@@ -173,6 +173,7 @@ void OutputWorkspace::add_page(const datalab::domain::OutputPage& page)
             if (index >= 0 && static_cast<std::size_t>(index) < pages_.size()
                 && plot_index < pages_[index].plots.size()) {
                 pages_[index].plots[plot_index] = plot_from_chart_model(model);
+                emit chart_edited();
             }
         };
     options.on_rows_selected = [this, scroll, lifetime](const std::vector<std::size_t>& rows) {

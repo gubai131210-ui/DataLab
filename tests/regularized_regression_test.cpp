@@ -44,6 +44,8 @@ private slots:
     void constantResponseAndValidation();
     void rejectsInvalidInputsAndCancels();
     void dialogAndIntent();
+    void nestedChoiceNeverTrainsOnOuterTestRows();
+    void tuningRoundTripAndExport();
     void pageAndSerialization();
     void reuseFullFitOnNewSheet();
     void predictionInputAndPrecision();
@@ -234,6 +236,96 @@ void RegularizedRegressionTest::rejectsInvalidInputsAndCancels()
     QVERIFY_EXCEPTION_THROWN(regularized_regression(x, y, {}, cfg), statistics::AnalysisCancelled);
 }
 
+void RegularizedRegressionTest::nestedChoiceNeverTrainsOnOuterTestRows()
+{
+    Rows x;
+    Vector y;
+    std::vector<std::size_t> groups;
+    for (int i = 0; i < 36; ++i) {
+        x.push_back({double(i % 9), double(i % 7), 7.0});
+        y.push_back(3 * x.back()[0] + 0.25 * x.back()[1] + (i % 3) * 0.05);
+        groups.push_back(i / 3);
+    }
+    RegularizedRegressionConfiguration cfg;
+    cfg.tuning = "compare";
+    cfg.folds = 4;
+    const auto first = regularized_regression(x, y, groups, cfg);
+    QVERIFY2(first.error.empty(), first.error.c_str());
+    QCOMPARE(first.comparison.size(), 3u);
+    QCOMPARE(first.fold_choices.size(), 4u);
+    for (const auto& entry : first.comparison) {
+        QCOMPARE(entry.held_out.count, y.size());
+        QCOMPARE(entry.full_data_choice.inner_folds, 3u);
+    }
+    for (std::size_t i = 0; i < y.size(); ++i) {
+        if (first.fold[i] == 0) y[i] += 10000;
+    }
+    const auto changed = regularized_regression(x, y, groups, cfg);
+    QVERIFY2(changed.error.empty(), changed.error.c_str());
+    QCOMPARE(first.fold, changed.fold);
+    QCOMPARE(first.fold_choices[0].method, changed.fold_choices[0].method);
+    QCOMPARE(first.fold_choices[0].penalty, changed.fold_choices[0].penalty);
+    QCOMPARE(first.fold_choices[0].l1_ratio, changed.fold_choices[0].l1_ratio);
+    QCOMPARE(first.fold_choices[0].inner_rmse, changed.fold_choices[0].inner_rmse);
+    for (std::size_t i = 0; i < y.size(); ++i) {
+        if (first.fold[i] == 0) QCOMPARE(first.predictions[i], changed.predictions[i]);
+    }
+    cfg.tuning = "auto";
+    cfg.method = "lasso";
+    const auto single = regularized_regression(x, y, {}, cfg);
+    QVERIFY2(single.error.empty(), single.error.c_str());
+    QCOMPARE(single.chosen.method, cfg.method);
+    QCOMPARE(single.comparison.size(), 1u);
+    QCOMPARE(single.comparison.front().held_out.rmse, single.pooled.rmse);
+    cfg.folds = 2;
+    std::fill(groups.begin(), groups.begin() + 18, 0);
+    std::fill(groups.begin() + 18, groups.end(), 1);
+    QVERIFY(!regularized_regression(x, y, groups, cfg).error.empty());
+    cfg.tuning = "fixed";
+    QVERIFY(regularized_regression(x, y, groups, cfg).error.empty());
+}
+
+void RegularizedRegressionTest::tuningRoundTripAndExport()
+{
+    DataTable t;
+    t.columns = {"X", "Y"};
+    for (int i = 0; i < 24; ++i) {
+        t.rows.push_back({std::to_string(i), std::to_string(2 * i + 5)});
+    }
+    const auto* cmd = analysis_commands::find(QStringLiteral("regularized_regression"));
+    QVERIFY(cmd);
+    datalab::application::AnalysisIntent intent;
+    intent.roles = {{"response", {1}}, {"predictors", {0}}};
+    intent.inputs = {{"regularized_tuning", "compare"}, {"penalty", "0.1"}};
+    AnalysisConfiguration cfg;
+    QVERIFY(cmd->apply(cfg, intent).valid);
+    const auto page = cmd->run(t, cfg);
+    using namespace datalab::infrastructure;
+    const auto copy = output_page_from_json(QJsonDocument::fromJson(
+        QJsonDocument(output_page_to_json(page)).toJson()).object());
+    QCOMPARE(copy.configuration.regularized_regression.tuning, std::string("compare"));
+    QCOMPARE(copy.configuration.regularized_regression.penalty, 0.1);
+    QVERIFY(copy.facts.regularized_regression);
+    const auto& model = copy.facts.regularized_regression->fitted_model;
+    QVERIFY(model && model->valid());
+    QCOMPARE(model->penalty, 0.001);
+    QCOMPARE(copy.tables.size(), 5u);
+    QCOMPARE(copy.tables[1].rows.size(), 3u);
+    QCOMPARE(copy.tables[2].rows.size(), 6u);
+    const auto rerun = cmd->run(t, copy.configuration);
+    QCOMPARE(rerun.plots.front().values, copy.plots.front().values);
+    QCOMPARE(rerun.tables[2].rows, copy.tables[2].rows);
+    cfg.regularized_regression.tuning = "fixed";
+    cfg.regularized_regression.method = model->method;
+    cfg.regularized_regression.penalty = model->penalty;
+    cfg.regularized_regression.l1_ratio = model->l1_ratio;
+    const auto fixed = cmd->run(t, cfg);
+    QCOMPARE(fixed.facts.regularized_regression->fitted_model->features[0].slope,
+             model->features[0].slope);
+    intent.inputs["regularized_tuning"] = "unknown";
+    QVERIFY(!cmd->apply(cfg, intent).valid);
+}
+
 void RegularizedRegressionTest::dialogAndIntent()
 {
     const auto* cmd = analysis_commands::find(QStringLiteral("regularized_regression"));
@@ -263,6 +355,14 @@ void RegularizedRegressionTest::dialogAndIntent()
     dialog.restore(saved);
     QVERIFY(!ratio->isHidden());
     QCOMPARE(ratio->value(), 0.35);
+    auto* tuning = dialog.findChild<QComboBox*>("regularized_tuning");
+    QVERIFY(tuning);
+    tuning->setCurrentIndex(tuning->findData("compare"));
+    QVERIFY(method->isHidden() && ratio->isHidden());
+    tuning->setCurrentIndex(tuning->findData("auto"));
+    QVERIFY(!method->isHidden() && ratio->isHidden());
+    tuning->setCurrentIndex(tuning->findData("fixed"));
+    QVERIFY(!method->isHidden() && !ratio->isHidden());
 
     datalab::application::AnalysisIntent intent;
     intent.roles = {{"response", {0}}, {"predictors", {1}}, {"cv_batch", {2}}};

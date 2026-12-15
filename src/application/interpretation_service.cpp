@@ -1641,7 +1641,9 @@ void InterpretationService::enrich(domain::OutputPage& page)
         advice.bullets.push_back(f.batches
             ? "比较各折误差，检查模型在哪些批次上偏差较大。用全新批次复核选定的参数。"
             : "同一零件或批次有重复记录时，请指定批次列，避免相关记录分到训练和验证两侧。");
-        limitations.bullets.push_back("此结果评估固定参数。若据此挑选模型或 λ，请用独立数据再验证。系数受正则化约束，不能据此推断因果。");
+        limitations.bullets.push_back(page.configuration.regularized_regression.tuning == "fixed"
+            ? "此结果评估固定参数。若据此挑选模型或 λ，请用独立数据再验证。系数受正则化约束，不能据此推断因果。"
+            : "外层评估整个选择流程。最终参数在全部有效行上重新选择。上线前请用独立批次复核，系数不代表因果。");
     }
     if (page.facts.discriminant && !page.facts.discriminant->validation.empty()) {
         for (const auto& score : page.facts.discriminant->validation) {

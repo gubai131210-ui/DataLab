@@ -15,6 +15,9 @@ class GraphPropertiesPanelTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void invalidBoundsRetainLastValidRange();
+    void formatBrushPreservesResults();
+    void seriesEditsStayOnSelectedObject();
     void controlPanelShowsReferenceObjects();
     void scatterPanelHidesReferenceObjects();
     void panelHasScrollableContentAndFixedActions();
@@ -196,6 +199,98 @@ void GraphPropertiesPanelTest::writesAutoScaleAndFontSizes()
     title_font->setValue(16);
     QCOMPARE(panel.model().title_font_size, 16);
     QCOMPARE(panel.model().theme_preset, QStringLiteral("default"));
+}
+
+void GraphPropertiesPanelTest::invalidBoundsRetainLastValidRange()
+{
+    auto m = make_model(ChartKind::Scatter);
+    m.x_min = 2;
+    m.x_max = 4;
+    GraphPropertiesPanel panel(m);
+    panel.set_selected_path(QStringLiteral("坐标轴"));
+    auto* low = panel.findChild<QDoubleSpinBox*>("x_min");
+    auto* high = panel.findChild<QDoubleSpinBox*>("x_max");
+    auto* feedback = panel.findChild<QLabel*>("chart_feedback");
+    auto* clear = panel.findChild<QPushButton*>("automatic_axes");
+    QVERIFY(low && high && feedback && clear);
+    int writes = 0;
+    connect(&panel, &GraphPropertiesPanel::model_changed, [&] { ++writes; });
+    low->setValue(9);
+    QVERIFY(!panel.flush_pending());
+    QCOMPARE(writes, 0);
+    QVERIFY(!feedback->isHidden());
+    QCOMPARE(*panel.model().x_min, 2.0);
+    QCOMPARE(high->value(), 4.0);
+    high->setValue(12);
+    QCOMPARE(*panel.model().x_min, 9.0);
+    QCOMPARE(*panel.model().x_max, 12.0);
+    clear->click();
+    QVERIFY(!panel.model().x_min && !panel.model().x_max);
+}
+
+void GraphPropertiesPanelTest::formatBrushPreservesResults()
+{
+    auto a = make_model(ChartKind::Scatter);
+    a.title_font_size = 19;
+    a.value_style.color = QStringLiteral("#168493");
+    a.show_grid = false;
+    a.x_min = -45;
+    auto b = make_model(ChartKind::Control);
+    b.title = QStringLiteral("第二批");
+    b.x_min = 0.25;
+    b.values = {6, 7, 9};
+    b.value_style.visible = false;
+    b.upper_style.visible = false;
+    GraphPropertiesPanel from(a), to(b);
+    auto* copy = from.findChild<QPushButton*>("copy_chart_format");
+    auto* paste = to.findChild<QPushButton*>("paste_chart_format");
+    QVERIFY(copy && paste);
+    copy->click();
+    paste->click();
+    const auto result = to.model();
+    QCOMPARE(result.title_font_size, 19);
+    QCOMPARE(result.value_style.color, a.value_style.color);
+    QVERIFY(!result.show_grid && !result.value_style.visible && !result.upper_style.visible);
+    QCOMPARE(result.title, b.title);
+    QCOMPARE(result.values, b.values);
+    QCOMPARE(result.upper, b.upper);
+    QCOMPARE(*result.x_min, 0.25);
+
+    b.value_style.point_style = ChartPointStyle::None;
+    b.value_style.opacity = 0;
+    to.set_model(b);
+    to.findChild<QPushButton*>("copy_chart_format")->click();
+    from.findChild<QPushButton*>("paste_chart_format")->click();
+    QCOMPARE(from.model().value_style.point_style, a.value_style.point_style);
+    QCOMPARE(from.model().value_style.opacity, a.value_style.opacity);
+}
+
+void GraphPropertiesPanelTest::seriesEditsStayOnSelectedObject()
+{
+    auto m = make_model(ChartKind::Control);
+    m.series.resize(2);
+    m.series[0].label = m.series[1].label = QStringLiteral("批次");
+    m.series[1].style.point_style = ChartPointStyle::Square;
+    m.series[1].show_points = false;
+    GraphPropertiesPanel panel(m);
+    panel.show();
+    panel.set_selected_series(1);
+    auto* width = panel.findChild<QDoubleSpinBox*>("series_line_width");
+    auto* size = panel.findChild<QDoubleSpinBox*>("series_point_size");
+    QVERIFY(width && size);
+    width->setValue(4);
+    size->setValue(7);
+    panel.set_selected_series(0);
+    QVERIFY(panel.flush_pending());
+    QCOMPARE(panel.model().series[1].style.line_width, 4.0);
+    QCOMPARE(panel.model().series[1].style.point_size, 7.0);
+    QVERIFY(!panel.model().series[1].show_points);
+    QCOMPARE(panel.model().series[1].style.point_style, ChartPointStyle::Square);
+    QCOMPARE(panel.model().series[0].style.line_width, m.series[0].style.line_width);
+    panel.set_selected_path(QStringLiteral("图形 > 数据点 1"));
+    width->setValue(3);
+    QCOMPARE(panel.model().value_style.line_width, 3.0);
+    QCOMPARE(panel.model().series[1].style.line_width, 4.0);
 }
 
 QTEST_MAIN(GraphPropertiesPanelTest)

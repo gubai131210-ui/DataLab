@@ -33,8 +33,10 @@
 #include <QPen>
 #include <QPixmap>
 #include <QScreen>
+#include <QResizeEvent>
 #include <QStringList>
 #include <QToolTip>
+#include <QToolButton>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -90,6 +92,16 @@ AnalysisChartWidget::AnalysisChartWidget(QWidget* parent)
     surface_->setAttribute(Qt::WA_OpaquePaintEvent);
     surface_->installEventFilter(this);
     layout->addWidget(surface_, 1);
+    auto* quick_edit = new QToolButton(surface_);
+    quick_edit->setObjectName(QStringLiteral("chart_edit"));
+    quick_edit->setText(QStringLiteral("编辑图形"));
+    quick_edit->setToolTip(QStringLiteral("双击数据点、系列或坐标轴可直接编辑对应对象。"));
+    quick_edit->setStyleSheet(QStringLiteral(
+        "QToolButton { border:1px solid #bdced4; border-radius:4px; padding:3px 6px;"
+        " background:#f5fafa; color:#155b65; } QToolButton:hover { background:#d7eeee; }"));
+    quick_edit->adjustSize();
+    quick_edit->hide();
+    connect(quick_edit, &QToolButton::clicked, this, &AnalysisChartWidget::edit_graph);
     tooltip_timer_.setSingleShot(true);
     tooltip_timer_.setInterval(180);
     connect(&tooltip_timer_, &QTimer::timeout, this, [this]() {
@@ -124,8 +136,9 @@ void AnalysisChartWidget::set_model(const ChartModel& model)
     panning_ = selecting_ = space_pressed_ = false;
     pressed_hit_.reset();
     navigation_before_drag_.reset();
-    if (panel_ != nullptr && panel_->isVisible()) {
-        panel_->set_model(model_);
+    if (panel_) {
+        panel_->reset_for_chart(model_);
+        update_history_buttons();
     }
     request_chart_update();
 }
@@ -144,8 +157,77 @@ void AnalysisChartWidget::apply_model_change(const ChartModel& model, const bool
     if (panel_ != nullptr && panel_->isVisible()) {
         panel_->refresh_model(model_);
     }
+    update_history_buttons();
     emit display_properties_changed(model_);
     request_chart_update();
+}
+
+void AnalysisChartWidget::update_history_buttons()
+{
+    if (panel_) {
+        panel_->set_history_available(!undo_history_.empty(), !redo_history_.empty());
+    }
+}
+
+void AnalysisChartWidget::apply_panel_edit(const ChartModel& edited)
+{
+    undo_history_.emplace_back(ChartPresentation(model_));
+    if (undo_history_.size() > kMaxChartUndoHistory) undo_history_.erase(undo_history_.begin());
+    redo_history_.clear();
+    ChartPresentation next(edited);
+    // The user may have zoomed on the canvas since opening the panel.
+    const bool fit = (panel_ && panel_->resetting_axes())
+        || next.x_min != model_.x_min || next.x_max != model_.x_max
+        || next.y_min != model_.y_min || next.y_max != model_.y_max;
+    next.zoom = fit ? 1.0 : model_.view.zoom_factor;
+    next.pan = fit ? QPointF{} : model_.view.pan_offset;
+    next.pan_reference = fit ? QSizeF{} : model_.view.pan_reference_size;
+    apply_presentation(next);
+}
+
+void AnalysisChartWidget::apply_presentation(const ChartPresentation& settings)
+{
+    settings.apply(model_);
+    clear_hover();
+    // Do not rewrite an in-progress title or replace the user's text selection.
+    if (applying_history_ && panel_ && !panel_->isHidden()) panel_->refresh_model(model_);
+    update_history_buttons();
+    emit display_properties_changed(model_);
+    request_chart_update();
+}
+
+void AnalysisChartWidget::edit_at(const QPoint& point)
+{
+    selecting_ = false;
+    pressed_hit_.reset();
+    const auto hit = hit_test(point);
+    if (hit) {
+        enter_edit_mode(chart_interaction::element_path(model_, chart_interaction::element_for_hit(*hit)));
+        if (hit->series_index && panel_) panel_->set_selected_series(*hit->series_index);
+        return;
+    }
+    const auto context = build_chart_plot_context(model_, plot_bounds());
+    // Axis labels live outside the data region, the heading above it.
+    const bool axis = context.valid && (point.y() > context.plot.bottom()
+        || (point.x() < context.plot.left() && point.y() >= context.plot.top()));
+    enter_edit_mode(axis ? QStringLiteral("坐标轴") : QStringLiteral("图形"));
+}
+
+void AnalysisChartWidget::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    layout_editor();
+}
+
+void AnalysisChartWidget::layout_editor()
+{
+    if (!panel_) return;
+    auto* row = static_cast<QHBoxLayout*>(layout());
+    const bool narrow = !panel_->isHidden() && width() < 680;
+    row->setDirection(narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    panel_->setMaximumWidth(narrow ? QWIDGETSIZE_MAX : 365);
+    panel_->setMinimumHeight(narrow ? 310 : 0);
+    surface_->setMinimumHeight(narrow ? 215 : 0);
 }
 
 void AnalysisChartWidget::undo_chart_edit()
@@ -157,6 +239,9 @@ void AnalysisChartWidget::undo_chart_edit()
     if (const auto* navigation = std::get_if<NavigationState>(&previous)) {
         redo_history_.push_back(navigation_state());
         restore_navigation(*navigation);
+    } else if (const auto* settings = std::get_if<ChartPresentation>(&previous)) {
+        redo_history_.emplace_back(ChartPresentation(model_));
+        apply_presentation(*settings);
     } else {
         redo_history_.push_back(model_);
         apply_model_change(std::get<ChartModel>(previous), false);
@@ -174,6 +259,9 @@ void AnalysisChartWidget::redo_chart_edit()
     if (const auto* navigation = std::get_if<NavigationState>(&next)) {
         undo_history_.push_back(navigation_state());
         restore_navigation(*navigation);
+    } else if (const auto* settings = std::get_if<ChartPresentation>(&next)) {
+        undo_history_.emplace_back(ChartPresentation(model_));
+        apply_presentation(*settings);
     } else {
         undo_history_.push_back(model_);
         apply_model_change(std::get<ChartModel>(next), false);
@@ -195,6 +283,7 @@ void AnalysisChartWidget::restore_navigation(const NavigationState& state)
     model_.y_min = state.y_min; model_.y_max = state.y_max;
     clear_hover();
     if (panel_ != nullptr && panel_->isVisible()) panel_->refresh_model(model_);
+    update_history_buttons();
     emit display_properties_changed(model_);
     request_chart_update();
 }
@@ -211,6 +300,7 @@ void AnalysisChartWidget::record_navigation_change(const NavigationState& before
     }
     clear_hover();
     if (panel_ != nullptr && panel_->isVisible()) panel_->refresh_model(model_);
+    update_history_buttons();
     emit display_properties_changed(model_);
     request_chart_update();
 }
@@ -257,6 +347,11 @@ void AnalysisChartWidget::set_row_visibility_summary(
 
 bool AnalysisChartWidget::eventFilter(QObject* watched, QEvent* event)
 {
+    if (watched == surface_ && panel_ && !panel_->isHidden()
+        && (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::Wheel
+            || event->type() == QEvent::ContextMenu || event->type() == QEvent::KeyPress)) {
+        if (!panel_->flush_pending()) return true;
+    }
     if (watched != surface_) {
         return QWidget::eventFilter(watched, event);
     }
@@ -282,6 +377,18 @@ bool AnalysisChartWidget::eventFilter(QObject* watched, QEvent* event)
     case QEvent::MouseButtonRelease:
         mouseReleaseEvent(static_cast<QMouseEvent*>(event));
         return true;
+    case QEvent::MouseButtonDblClick: {
+        const auto* mouse = static_cast<QMouseEvent*>(event);
+        if (mouse->button() == Qt::LeftButton) edit_at(mouse->position().toPoint());
+        return true;
+    }
+    case QEvent::Enter:
+    case QEvent::Resize:
+        if (auto* button = surface_->findChild<QToolButton*>(QStringLiteral("chart_edit"))) {
+            button->move(std::max(0, surface_->width() - button->width() - 8), 6);
+            button->setVisible(surface_->underMouse() && (!panel_ || panel_->isHidden()));
+        }
+        return false;
     case QEvent::KeyPress:
         keyPressEvent(static_cast<QKeyEvent*>(event));
         return event->isAccepted();
@@ -292,6 +399,9 @@ bool AnalysisChartWidget::eventFilter(QObject* watched, QEvent* event)
         wheelEvent(static_cast<QWheelEvent*>(event));
         return event->isAccepted();
     case QEvent::Leave:
+        if (auto* button = surface_->findChild<QToolButton*>(QStringLiteral("chart_edit"))) {
+            button->hide();
+        }
         clear_hover();
         request_chart_update();
         return false;
@@ -522,6 +632,7 @@ void AnalysisChartWidget::edit_graph()
 
 void AnalysisChartWidget::open_full_editor()
 {
+    if (panel_ && !panel_->isHidden() && !panel_->flush_pending()) return;
     GraphPropertiesDialog dialog(model_, this);
     if (dialog.exec() == QDialog::Accepted) {
         apply_model_change(dialog.model(), true);
@@ -533,13 +644,18 @@ void AnalysisChartWidget::enter_edit_mode(const QString& path)
     if (layout() == nullptr) {
         return;
     }
+    if (panel_ && !panel_->isHidden()) {
+        if (!path.isEmpty()) panel_->set_selected_path(path);
+        return;
+    }
     if (panel_ == nullptr) {
         panel_ = new GraphPropertiesPanel(model_, this);
         layout()->addWidget(panel_);
         connect(panel_, &GraphPropertiesPanel::model_changed, this,
-                [this](const ChartModel& model) {
-                    apply_model_change(model, true);
-                });
+                &AnalysisChartWidget::apply_panel_edit);
+        connect(panel_, &GraphPropertiesPanel::undo_requested, this, &AnalysisChartWidget::undo_chart_edit);
+        connect(panel_, &GraphPropertiesPanel::redo_requested, this, &AnalysisChartWidget::redo_chart_edit);
+        connect(panel_, &GraphPropertiesPanel::advanced_requested, this, &AnalysisChartWidget::open_full_editor);
         connect(panel_, &GraphPropertiesPanel::close_requested, this,
                 [this]() { leave_edit_mode(); });
         connect(this, &AnalysisChartWidget::element_selected, this,
@@ -548,15 +664,15 @@ void AnalysisChartWidget::enter_edit_mode(const QString& path)
                         panel_->set_selected_path(selected);
                     }
                 });
-        panel_->set_model(model_);
-        panel_->set_row_visibility_summary(
-            excluded_count_, hidden_count_, analysis_n_, display_n_);
     } else {
         panel_->set_model(model_);
-        panel_->set_row_visibility_summary(
-            excluded_count_, hidden_count_, analysis_n_, display_n_);
     }
+    panel_->set_row_visibility_summary(
+        excluded_count_, hidden_count_, analysis_n_, display_n_);
     panel_->show();
+    layout_editor();
+    update_history_buttons();
+    if (auto* button = surface_->findChild<QToolButton*>(QStringLiteral("chart_edit"))) button->hide();
     if (!path.isEmpty()) {
         panel_->set_selected_path(path);
     }
@@ -567,6 +683,7 @@ void AnalysisChartWidget::leave_edit_mode()
 {
     if (panel_ != nullptr) {
         panel_->hide();
+        layout_editor();
     }
     request_chart_update();
 }

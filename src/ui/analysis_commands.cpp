@@ -212,6 +212,13 @@ AnalysisApplyResult apply_special_cause_selection(
 
 std::vector<InputSpec> regularized_inputs()
 {
+    InputSpec tuning{QStringLiteral("regularized_tuning"), QStringLiteral("参数选择"), QStringLiteral("fixed")};
+    tuning.kind = InputKind::choice;
+    tuning.choices = {
+        {QStringLiteral("fixed"), QStringLiteral("固定参数")},
+        {QStringLiteral("auto"), QStringLiteral("单一模型 · 自动调参")},
+        {QStringLiteral("compare"), QStringLiteral("三模型对比 · 自动调参")}};
+    tuning.help = QStringLiteral("外层留出评估，内层最多 3 折选最小 RMSE。试用输入 λ 的 0.01、0.1、1、10、100 倍，弹性网络另试 0.25、0.5、0.75。分组时每个训练集至少需要两个批次。");
     InputSpec method{QStringLiteral("regularized_method"), QStringLiteral("方法"), QStringLiteral("ridge")};
     method.kind = InputKind::choice;
     method.choices = {
@@ -222,7 +229,7 @@ std::vector<InputSpec> regularized_inputs()
     InputSpec penalty{QStringLiteral("penalty"), QStringLiteral("正则化强度 λ"), QStringLiteral("0.1")};
     penalty.kind = InputKind::number;
     penalty.minimum = 0.000001;
-    penalty.help = QStringLiteral("固定正数，越大收缩越强。以 SSE/(2n) 为损失，岭回归对应 scikit-learn 的 alpha = 训练行数 × λ。");
+    penalty.help = QStringLiteral("固定模式使用该正数，自动模式以它为搜索中心。岭回归对应 scikit-learn 的 alpha = 训练行数 × λ。");
     InputSpec ratio{QStringLiteral("l1_ratio"), QStringLiteral("L1 占比"), QStringLiteral("0.5")};
     ratio.kind = InputKind::number;
     ratio.minimum = 0;
@@ -233,14 +240,21 @@ std::vector<InputSpec> regularized_inputs()
     folds.minimum = 2;
     folds.maximum = 20;
     folds.help = QStringLiteral("重复测量时请选择批次或零件编号，同一批次整批留出。留空时固定种子打乱行。");
-    return {method, penalty, ratio, folds};
+    return {tuning, method, penalty, ratio, folds};
 }
 
 AnalysisApplyResult apply_regularized(
     AnalysisConfiguration& config, const datalab::application::AnalysisIntent& intent)
 {
     datalab::domain::RegularizedRegressionConfiguration settings;
-    const auto method = normalize(intent.line_text("regularized_method"));
+    const auto tuning = normalize(intent.line_text("regularized_tuning"));
+    if (!tuning.empty()) settings.tuning = tuning;
+    if (settings.tuning != "fixed" && settings.tuning != "auto" && settings.tuning != "compare") {
+        return apply_error(QStringLiteral("参数选择无效"), QStringLiteral("请选择固定参数、自动调参或三模型对比。"),
+                           QStringLiteral("regularized_tuning"));
+    }
+    const auto method = settings.tuning == "compare" ? std::string("ridge")
+        : normalize(intent.line_text("regularized_method"));
     if (!method.empty()) {
         settings.method = method;
     }
@@ -285,7 +299,7 @@ AnalysisApplyResult apply_regularized(
         }
         settings.penalty = *penalty;
     }
-    if (settings.method == "elastic_net" && !intent.line_text("l1_ratio").empty()) {
+    if (settings.tuning == "fixed" && settings.method == "elastic_net" && !intent.line_text("l1_ratio").empty()) {
         const auto ratio = intent.line_number("l1_ratio");
         if (!ratio || !std::isfinite(*ratio) || *ratio < 0 || *ratio > 1) {
             return apply_error(QStringLiteral("占比无效"), QStringLiteral("L1 占比应在 0 至 1 之间。"),

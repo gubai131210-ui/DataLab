@@ -429,7 +429,167 @@ void assert_visible_layer_no_english_catalog_leaks(
 class ReportExportPhase2Test final : public QObject {
     Q_OBJECT
 
+    static ReportDocument localize_slice(const DataTable& table, const OutputPage& page,
+                                         const char* language_tag)
+    {
+        ReportAssemblyOptions options;
+        options.generated_at_utc = "2026-08-22T12:00:00Z";
+        options.software_version = "DataLab";
+        auto profile = make_report_profile(ReportTemplateKind::engineer);
+        profile.locale.language_tag = language_tag;
+        return localize_report_document(build_report_document(table, {page}, profile, options)).document;
+    }
+
 private slots:
+    void discrete_oc_english()
+    {
+        DataTable table;
+        table.name = "Example";
+        table.columns = {"Batch"};
+        table.rows = {{"1"}};
+        auto profile = make_report_profile(ReportTemplateKind::engineer);
+        profile.locale.language_tag = "en-US";
+        ReportAssemblyOptions options;
+        for (std::string kind : {"p", "c"}) {
+            AnalysisConfiguration cfg;
+            cfg.inference.oc_chart_kind = kind;
+            cfg.inference.oc_subgroup_sizes = {5, 10};
+            cfg.inference.oc_in_control_value = kind == "p" ? 0.05 : 2.0;
+            auto result = AnalysisService::control_chart_oc(table, cfg);
+            InterpretationService::enrich(result);
+            const auto doc = localize_report_document(
+                build_report_document(table, {result}, profile, options)).document;
+            QCOMPARE(doc.pages.size(), 1u);
+            const auto& page = doc.pages.front();
+            assert_visible_layer_no_cjk(page, "discrete OC");
+            QCOMPARE(page.visible_tables.size(), 2u);
+            for (const auto& t : page.visible_tables) {
+                for (const auto& line : t.footnotes) QVERIFY2(!contains_cjk(line), line.c_str());
+                for (const auto& row : t.rows) {
+                    for (const auto& cell : row) QVERIFY2(!contains_cjk(cell), cell.c_str());
+                }
+            }
+            for (const auto& plot : page.visible_plots) {
+                QVERIFY(!contains_cjk(plot.x_axis_title));
+                QVERIFY(!contains_cjk(plot.y_axis_title));
+                for (const auto& series : plot.series) QVERIFY(!contains_cjk(series.label));
+            }
+        }
+    }
+
+    void model_and_oc_pdf_data()
+    {
+        QTest::addColumn<int>("templateKind");
+        QTest::addColumn<QString>("language");
+        for (auto kind : {ReportTemplateKind::customer, ReportTemplateKind::engineer,
+                          ReportTemplateKind::audit}) {
+            for (const auto* lang : {"zh-CN", "en-US"}) {
+                const auto id = report_template_kind_id(kind) + "-" + lang;
+                QTest::newRow(id.c_str()) << static_cast<int>(kind) << QString::fromLatin1(lang);
+            }
+        }
+    }
+
+    void model_and_oc_pdf()
+    {
+        QFETCH(int, templateKind);
+        QFETCH(QString, language);
+        DataTable t;
+        t.name = "Demo";
+        t.columns = {"Temperature", "Strength", "Batch"};
+        for (int i = 0; i < 30; ++i) {
+            t.rows.push_back({std::to_string(15 + i % 11), std::to_string(35 + 2 * (i % 11) + i % 3),
+                              std::to_string(i / 5)});
+        }
+        t.rows.push_back({"*", "43", "4"});
+        AnalysisConfiguration cfg;
+        auto& model = cfg.regularized_regression;
+        model.response_column = 1;
+        model.predictor_columns = {0};
+        model.batch_column = 2;
+        model.folds = 3;
+        model.tuning = "compare";
+        auto result = AnalysisService::regularized_regression(t, cfg);
+        QCOMPARE(result.tables.size(), 5u);
+        cfg.inference.oc_chart_kind = "xbar";
+        cfg.inference.oc_subgroup_sizes = {3, 5};
+        auto oc = AnalysisService::control_chart_oc(t, cfg);
+        QCOMPARE(oc.tables.size(), 2u);
+        QCOMPARE(oc.plots.size(), 2u);
+        QCOMPARE(oc.plots.front().y_min.value_or(-1), 0.0);
+        QCOMPARE(oc.plots.front().y_max.value_or(-1), 1.0);
+        QVERIFY(!oc.plots.back().y_max);
+        for (const auto& curve : oc.plots) {
+            QCOMPARE(curve.series.size(), 2u);
+            QVERIFY(curve.values.empty());
+            QVERIFY(!curve.series.front().values.empty());
+        }
+        InterpretationService::enrich(result);
+        InterpretationService::enrich(oc);
+
+        ReportAssemblyOptions options;
+        options.generated_at_utc = "2026-12-15T00:00:00Z";
+        options.software_version = "DataLab";
+        auto profile = make_report_profile(static_cast<ReportTemplateKind>(templateKind));
+        profile.locale.language_tag = language.toStdString();
+        const auto original = build_report_document(t, {result, oc}, profile, options);
+        const auto doc = localize_report_document(original).document;
+        QCOMPARE(doc.pages.size(), 2u);
+        QCOMPARE(original.pages.front().source_page.title, result.title);
+        if (language == "en-US" && profile.include_statistic_tables) {
+            const std::string user_label = "中心 λ 固定种子打乱行 个批次";
+            t.columns[2] = user_label;
+            auto renamed = AnalysisService::regularized_regression(t, cfg);
+            const auto other = localize_report_document(build_report_document(t, {renamed}, profile, options));
+            const auto& summary = other.document.pages.front().source_page.parameter_summary;
+            QVERIFY(summary.find(user_label) != std::string::npos);
+            QVERIFY(summary.find("Search center") != std::string::npos);
+            t.columns[2] = "Batch";
+        }
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto name = QStringLiteral("DataLab-%1.pdf").arg(QString::fromLatin1(QTest::currentDataTag()));
+        const auto path = dir.filePath(name);
+        auto manifest = build_export_manifest(doc, make_report_export_paths(path.toStdString()));
+        manifest.consistency_status = "ok";
+        const auto exported = export_report_package(path, doc, manifest);
+        QVERIFY(exported.ok);
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto capture = qEnvironmentVariable("DATALAB_PDF_CAPTURE");
+        if (!capture.isEmpty()) {
+            QFile sample(capture + "/" + name);
+            QVERIFY(sample.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            const auto raw = file.readAll();
+            QCOMPARE(sample.write(raw), raw.size());
+            QVERIFY(file.seek(0));
+        }
+        const auto pdf = inspect_pdf(file);
+        QVERIFY(!pdf.pages.isEmpty());
+        const bool english = language == "en-US";
+        if (english) {
+            for (const auto& page : doc.pages) {
+                assert_visible_layer_no_cjk(page, "regression / OC");
+                for (const auto& table : page.visible_tables) {
+                    for (const auto& line : table.footnotes) QVERIFY2(!contains_cjk(line), line.c_str());
+                    for (const auto& row : table.rows) {
+                        for (const auto& cell : row) QVERIFY2(!contains_cjk(cell), cell.c_str());
+                    }
+                }
+            }
+            for (const auto& text : pdf.pages) {
+                QVERIFY2(!contains_cjk(text.toStdString()), qPrintable(text.left(400)));
+            }
+        }
+        if (profile.include_statistic_tables) {
+            QVERIFY(pdf.contains(english ? "same outer folds" : "各方法共用外层留出行"));
+            QVERIFY(pdf.contains(english ? "strictly outside" : "超出按严格大于"));
+            QVERIFY(pdf.contains(english ? "Xbar chart OC curve" : "Xbar 图 的 OC 曲线"));
+        } else {
+            QVERIFY(!pdf.contains(english ? "same outer folds" : "各方法共用外层留出行"));
+        }
+    }
+
     void manifest_matches_document_identity_fields()
     {
         const ReportDocument document = sample_document();
@@ -1122,6 +1282,48 @@ private slots:
         QVERIFY2(
             bytes.contains("id=cap-phase2:dataset"),
             "stable evidence_id must remain in PDF for audit traceability");
+    }
+
+    void english_control_and_pareto_labels()
+    {
+        auto page = sample_page();
+        datalab::domain::PlotSpec control;
+        control.kind = datalab::domain::PlotKind::control;
+        control.title = "I Chart";
+        control.values = {10, 15, 11};
+        control.special_cause_points = {{1}};
+        control.center = {11, 11, 11};
+        control.lower = {8, 8, 8};
+        control.upper = {14, 14, 14};
+        datalab::domain::PlotSpec pareto;
+        pareto.kind = datalab::domain::PlotKind::pareto;
+        pareto.title = "Pareto";
+        pareto.categories = {"A", "B", "C"};
+        pareto.category_values = {5, 3, 2};
+        pareto.cumulative_percent = {50, 80, 100};
+        page.plots = {control, pareto};
+        auto profile = make_report_profile(ReportTemplateKind::engineer);
+        profile.locale.language_tag = "en-US";
+        ReportAssemblyOptions options;
+        const auto doc = localize_report_document(
+            build_report_document(sample_table(), {page}, profile, options)).document;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath(QStringLiteral("Labels.pdf"));
+        auto manifest = build_export_manifest(doc, make_report_export_paths(path.toStdString()));
+        manifest.consistency_status = "ok";
+        const auto exported = export_report_package(path, doc, manifest);
+        QVERIFY2(exported.ok, qPrintable(exported.error_message));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto pdf = inspect_pdf(file);
+        QVERIFY(pdf.contains("Observed"));
+        QVERIFY(pdf.contains("Control limits"));
+        QVERIFY(pdf.contains("Percent"));
+        QVERIFY(pdf.contains("Cum. %"));
+        for (const auto* label : {"观测值", "控制限", "百分比", "累积 %", "检验", "超出"}) {
+            QVERIFY(!pdf.contains(label));
+        }
     }
 
     void pdf_empty_chart_renders_localized_no_data_message()
@@ -7453,26 +7655,25 @@ private slots:
 
     void representative_vertical_slice_reports_localize_without_cross_language_leak()
     {
+        check_design_localization();
+        check_scatter_localization();
+        check_survival_and_warranty_localization();
+        check_transformations_localization();
+        check_capability_and_rsm_localization();
+        check_life_distributions_localization();
+    }
+
+private:
+    static void check_design_localization()
+    {
         // Phase 3: thirteen representative algorithm slices → en-US/zh-CN visible layer mixing guard.
         // Engineer profile only; companion three-template × bilingual guards (customer/engineer/audit):
         //   CCD/BBD/RSM LOF, KM/Weibull/Lognormal, warranty summary/strata/exposure,
         //   Graph scatter/bar/hexbin/density faceted, normal/nonnormal/Johnson/Box-Cox — see representative_*_three_report_profiles_* tests.
         // Companion pdf_*_cross_template_* (13/13) + S7 pdf_pinlength_capability_unicode_columns_*.
         // Scans document chrome (titles/headers/diagnostics/interp), not user worksheet values.
-        ReportAssemblyOptions options;
-        options.generated_at_utc = "2026-08-22T12:00:00Z";
-        options.software_version = "DataLab";
-
-        auto localize_slice = [&](const DataTable& table,
-                                  const OutputPage& page,
-                                  const char* language_tag) -> ReportDocument {
-            auto profile = make_report_profile(ReportTemplateKind::engineer);
-            profile.locale.language_tag = language_tag;
-            ReportDocument document =
-                build_report_document(table, {page}, profile, options);
-            return localize_report_document(document).document;
-        };
-
+        // Keep the large OutputPage fixtures in separate stack frames on
+        // Windows Debug builds. All slices still check both languages.
         DataTable empty_table;
         AnalysisConfiguration ccd_cfg;
         ccd_cfg.chart_type = "doe_ccd";
@@ -7556,6 +7757,10 @@ private slots:
              "BBD has no corner points",
              "Design matrix"});
 
+    }
+
+    static void check_scatter_localization()
+    {
         DataTable graph_table;
         graph_table.columns = {"Time", "X", "Y", "Group"};
         graph_table.rows = {
@@ -7595,6 +7800,11 @@ private slots:
             "Graph scatter faceted",
             {"Display N =", "Analysis N =", "Scatterplot (faceted)", "Facet ="});
 
+    }
+
+    static void check_survival_and_warranty_localization()
+    {
+        DataTable empty_table;
         DataTable km_table;
         km_table.columns = {"time", "censor_type", "mode"};
         km_table.rows = {
@@ -7748,6 +7958,10 @@ private slots:
              "Claims per 1000",
              "Failure modes (observed exact failures)"});
 
+    }
+
+    static void check_transformations_localization()
+    {
         DataTable box_cox_table;
         box_cox_table.columns = {"Y"};
         box_cox_table.rows = {{"1.0"}, {"2.0"}, {"4.0"}, {"8.0"}, {"16.0"}};
@@ -7848,6 +8062,10 @@ private slots:
              "Johnson capability gate",
              "research/preview only"});
 
+    }
+
+    static void check_capability_and_rsm_localization()
+    {
         DataTable nonnormal_table;
         nonnormal_table.columns = {"x"};
         for (int i = 1; i <= 30; ++i) {
@@ -8055,6 +8273,10 @@ private slots:
              "Lack of fit",
              "formula_reference only"});
 
+    }
+
+    static void check_life_distributions_localization()
+    {
         DataTable life_table;
         life_table.columns = {"time", "event"};
         life_table.rows = {
@@ -8145,6 +8367,7 @@ private slots:
              "Reliability analysis"});
     }
 
+private slots:
     void representative_warranty_strata_three_report_profiles_localize_without_cross_language_leak()
     {
         // Phase 3 + Phase 0 profiles: customer/engineer/audit × en-US/zh-CN visible-layer guards.

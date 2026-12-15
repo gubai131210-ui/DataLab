@@ -137,6 +137,48 @@ void append_scores(OutputPage& page, const RegularizedRegressionResult& result)
     page.computation_traces.push_back(std::move(tr));
 }
 
+std::string method_label(const std::string& method)
+{
+    return method == "ridge" ? "Ridge" : method == "lasso" ? "Lasso" : "Elastic Net";
+}
+
+void append_selection(OutputPage& page, const RegularizedRegressionResult& result)
+{
+    if (result.comparison.empty()) return;
+    StatisticTable comparison;
+    comparison.title = "模型对比与最终参数";
+    comparison.headers = {"方法", "外层 RMSE", "外层 MAE", "外层 R²", "最终 λ", "L1 占比", "导出"};
+    for (const auto& entry : result.comparison) {
+        const auto& point = entry.full_data_choice;
+        const auto& score = entry.held_out;
+        comparison.rows.push_back({method_label(point.method), format_number(score.rmse, 9),
+            format_number(score.mae, 9), score.r_squared ? format_number(*score.r_squared, 9) : "*",
+            format_number(point.penalty, 12), format_number(point.l1_ratio, 4),
+            point.method == result.chosen.method ? "选中" : ""});
+    }
+    comparison.footnotes = {
+        "各方法共用外层留出行。每折独立调参，外层误差评价该方法的调参流程。",
+        "导出模型由全量数据的内层验证选定，可能与外层误差最低的方法不同。"};
+    page.tables.push_back(std::move(comparison));
+
+    StatisticTable choices;
+    choices.title = "分折选参记录";
+    choices.headers = {"训练范围", "内层折数", "方法", "λ", "L1 占比", "内层 RMSE"};
+    const auto add = [&](const std::string& name, const auto& point) {
+        choices.rows.push_back({name, std::to_string(point.inner_folds), method_label(point.method),
+            format_number(point.penalty, 12), format_number(point.l1_ratio, 4),
+            format_number(point.inner_rmse, 9)});
+    };
+    for (std::size_t i = 0; i < result.fold_choices.size(); ++i) {
+        add("外层训练折 " + std::to_string(i + 1), result.fold_choices[i]);
+    }
+    add("全部有效行", result.chosen);
+    choices.footnotes = {
+        "候选 λ 为输入值的 0.01、0.1、1、10、100 倍。弹性网络另试 L1 占比 0.25、0.5、0.75。",
+        "内层合并每行留出误差，选择 RMSE 最低的组合。外层验证行不参与选参。"};
+    page.tables.push_back(std::move(choices));
+}
+
 void append_coefficients(OutputPage& page, const DataTable& table,
                          const RegularizedRegressionResult& result)
 {
@@ -243,13 +285,17 @@ domain::OutputPage make_regularized_regression_page(
         page.diagnostics.push_back({DiagnosticMessage::Severity::error, "regularized_fit", result.error});
         return page;
     }
-    page.method_name = cfg.method == "ridge" ? "Ridge" : cfg.method == "lasso" ? "Lasso" : "Elastic Net";
+    page.method_name = method_label(result.chosen.method);
     page.title += " · " + page.method_name + " · " + column_label(table, *cfg.response_column);
-    page.parameter_summary = page.method_name + "    响应 " + column_label(table, *cfg.response_column)
-        + "    λ = " + format_number(cfg.penalty, 12) + "    L1 占比 = " + format_number(result.l1_ratio)
+    const auto mode = cfg.tuning == "compare" ? "三模型对比" : cfg.tuning == "auto" ? "单模型自动调参" : "固定参数";
+    page.parameter_summary = page.method_name + "    " + mode + "    响应 " + column_label(table, *cfg.response_column)
+        + "    λ = " + format_number(result.chosen.penalty, 12) + "    L1 占比 = " + format_number(result.l1_ratio)
         + "    " + std::to_string(cfg.folds) + " 折"
         + (cfg.batch_column ? " · 按 " + column_label(table, *cfg.batch_column) + " 留出 "
               + std::to_string(data.group_count) + " 个批次" : " · 固定种子打乱行");
+    if (cfg.tuning != "fixed") {
+        page.parameter_summary += "    中心 λ = " + format_number(cfg.penalty, 12);
+    }
     auto& facts = page.facts.regularized_regression.emplace();
     facts.n = data.rows.size();
     facts.batches = data.group_count;
@@ -260,10 +306,10 @@ domain::OutputPage make_regularized_regression_page(
     facts.validation_mae = result.pooled.mae;
     facts.validation_r_squared = result.pooled.r_squared;
     auto& model = facts.fitted_model.emplace();
-    model.method = cfg.method;
+    model.method = result.chosen.method;
     model.response = table.columns[*cfg.response_column];
     model.training_rows = facts.n;
-    model.penalty = cfg.penalty;
+    model.penalty = result.chosen.penalty;
     model.l1_ratio = result.l1_ratio;
     model.response_center = result.model.response_center;
     model.features.reserve(cfg.predictor_columns.size());
@@ -272,6 +318,7 @@ domain::OutputPage make_regularized_regression_page(
                                   result.model.feature_centers[j], result.model.coefficients[j]});
     }
     append_scores(page, result);
+    append_selection(page, result);
     append_coefficients(page, table, result);
     append_predictions(page, table, data, result);
     return page;

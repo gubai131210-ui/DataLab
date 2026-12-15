@@ -8,6 +8,9 @@
 #include <QFutureWatcher>
 #include <QImage>
 #include <QMenu>
+#include <QMouseEvent>
+#include <QLineEdit>
+#include <QPushButton>
 #include <QPointer>
 #include <QTemporaryDir>
 #include <QtConcurrent/QtConcurrentRun>
@@ -166,7 +169,70 @@ void DesktopSession::exercise(const domain::DataTable& table, const domain::Outp
             "第二个项目内容不符。");
     present(loaded, pages.front());
     release();
-    require(dir.remove(), "切换后第二个项目仍被占用。");
+    // Run both nested selection modes on an independent grouped fixture.
+    // Keep its size constant so the main worksheet can still scale to 1M rows.
+    domain::DataTable training;
+    training.columns = {"id", "Temperature", "Pressure", "Strength", "Batch"};
+    for (int i = 0; i < 1200; ++i) {
+        const int x = (i * 13) % 71;
+        const int z = (i * 17) % 53;
+        training.rows.push_back({std::to_string(i + 1), std::to_string(x), std::to_string(z),
+            std::to_string(100 + 2 * x - z + i % 3), std::to_string(i / 10)});
+    }
+    domain::populate_data_table_contract(training);
+    domain::AnalysisConfiguration config;
+    auto& reg = config.regularized_regression;
+    reg.response_column = 3;
+    reg.predictor_columns = {1, 2};
+    reg.batch_column = 4;
+    reg.folds = 5;
+    reg.method = "elastic_net";
+    for (const std::string mode : {"auto", "compare"}) {
+        reg.tuning = mode;
+        const auto fit = application::AnalysisService::regularized_regression(training, config);
+        const auto& facts = fit.facts.regularized_regression;
+        require(facts && facts->n == 1200 && facts->batches == 120 && facts->fitted_model
+                    && facts->fitted_model->valid() && facts->validation_rmse > 0.80
+                    && facts->validation_rmse < 0.85, "批次验证误差或模型异常。");
+        require(fit.tables.size() == 5 && fit.tables[1].rows.size() == (mode == "auto" ? 1u : 3u)
+                    && fit.tables[2].rows.size() == 6 && fit.plots.size() == 1,
+                "模型对比或选参记录不完整。");
+        if (mode == "auto") continue;
+        present(training, fit);
+        auto* surface = output_.currentWidget()->findChild<QWidget*>(QStringLiteral("chart_surface"));
+        require(surface, "未找到折外预测图。");
+        const QPoint pos(15, 8);
+        QMouseEvent edit(QEvent::MouseButtonDblClick, QPointF(pos), QPointF(surface->mapToGlobal(pos)),
+                         Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(surface, &edit);
+        flush_widgets();
+        const auto button = [&](const char* name) {
+            return output_.currentWidget()->findChild<QPushButton*>(QString::fromLatin1(name));
+        };
+        auto* title = output_.currentWidget()->findChild<QLineEdit*>(QStringLiteral("chart_title"));
+        require(title && title->isVisible() && button("apply_changes") && button("undo_chart")
+                    && button("redo_chart") && button("close_panel"), "未能打开图形编辑面板。");
+        title->setText(QStringLiteral("批次验证"));
+        button("apply_changes")->click();
+        require(output_.pages().front().plots.front().title == "批次验证", "图形修改未回写。");
+        button("undo_chart")->click();
+        require(output_.pages().front().plots.front().title == fit.plots.front().title, "图形撤销失败。");
+        button("redo_chart")->click();
+        button("close_panel")->click();
+        const auto edited = output_.pages();
+        const auto model_path = dir.filePath(QStringLiteral("模型与图表.dlab"));
+        require(repository.save(model_path, training, {}, edited), "图形与模型保存失败。");
+        release();
+        pages.clear();
+        require(repository.load(model_path, &loaded, &operations, &pages) && pages.size() == 1
+                    && pages.front().plots.size() == 1 && pages.front().plots.front().title == "批次验证"
+                    && pages.front().plots.front().values == fit.plots.front().values
+                    && pages.front().facts.regularized_regression
+                    && pages.front().facts.regularized_regression->fitted_model
+                    && pages.front().facts.regularized_regression->fitted_model->valid(),
+                "重新打开后图表、预测值或模型不一致。");
+    }
+    require(dir.remove(), "切换后项目仍被占用。");
 }
 
 }  // namespace datalab::acceptance

@@ -964,6 +964,8 @@ void MainWindow::create_layout()
     connect(output_workspace_, &OutputWorkspace::page_closed, this, [this] {
         set_project_modified(true);
     });
+    connect(output_workspace_, &OutputWorkspace::chart_edited, this,
+            [this] { set_project_modified(true); });
     connect(output_workspace_, &OutputWorkspace::pages_changed,
             this, &MainWindow::refresh_context_dock);
 

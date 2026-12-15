@@ -22,7 +22,23 @@ struct RegressionValidationScore {
     std::optional<double> r_squared;
 };
 
+struct RegularizedChoice {
+    std::string method;
+    double penalty = 0;
+    double l1_ratio = 0;
+    double inner_rmse = 0;
+    std::size_t inner_folds = 0;
+};
+
+struct RegularizedComparison {
+    RegularizedChoice full_data_choice;
+    RegressionValidationScore held_out;
+};
+
 struct RegularizedRegressionResult {
+    RegularizedChoice chosen;
+    std::vector<RegularizedChoice> fold_choices;
+    std::vector<RegularizedComparison> comparison;
     std::string error;
     RegularizedModel model;  // refit on all rows after validation
     std::vector<std::size_t> fold;  // zero based, aligned to the input

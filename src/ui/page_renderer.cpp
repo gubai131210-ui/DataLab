@@ -430,7 +430,7 @@ static QWidget* build_page_content(
         chart->set_row_visibility_summary(excluded_rows, hidden_rows, analysis_n, display_n);
         chart->setMinimumHeight(280);
         chart->setStyleSheet(QStringLiteral(
-            "background:#ffffff; border:1px solid #d6e1e5; border-radius:8px;"));
+            "AnalysisChartWidget { background:#fff; border:1px solid #d6e1e5; border-radius:8px; }"));
         if (options.interactive_charts) {
             if (options.on_rows_selected) {
                 QObject::connect(chart, &AnalysisChartWidget::rows_selected, chart,

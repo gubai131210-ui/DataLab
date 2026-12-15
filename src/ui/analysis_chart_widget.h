@@ -1,6 +1,7 @@
 #pragma once
 
 #include "reporting/chart_model.h"
+#include "ui/chart_presentation.h"
 #include "reporting/chart_interaction.h"
 
 #include <QWidget>
@@ -47,6 +48,7 @@ signals:
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
@@ -57,6 +59,11 @@ protected:
 
 private:
     void apply_model_change(const ChartModel& model, bool record_undo);
+    void apply_panel_edit(const ChartModel& model);
+    void apply_presentation(const ChartPresentation& settings);
+    void update_history_buttons();
+    void edit_at(const QPoint& point);
+    void layout_editor();
     void undo_chart_edit();
     void redo_chart_edit();
     QPixmap render_chart_pixmap() const;
@@ -104,7 +111,7 @@ private:
     QTimer tooltip_timer_;
     QString pending_tooltip_;
     QPoint pending_tooltip_position_;
-    using HistoryEntry = std::variant<ChartModel, NavigationState>;
+    using HistoryEntry = std::variant<ChartModel, NavigationState, ChartPresentation>;
     std::vector<HistoryEntry> undo_history_;
     std::vector<HistoryEntry> redo_history_;
     bool applying_history_ = false;

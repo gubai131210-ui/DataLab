@@ -6729,6 +6729,7 @@ QJsonObject output_page_to_json(const domain::OutputPage& page)
         options.insert(QStringLiteral("folds"), static_cast<qint64>(regularized.folds));
         options.insert(QStringLiteral("penalty"), regularized.penalty);
         options.insert(QStringLiteral("l1_ratio"), regularized.l1_ratio);
+        options.insert(QStringLiteral("tuning"), QString::fromStdString(regularized.tuning));
         object.insert(QStringLiteral("regularized_options"), options);
     }
     const auto& classification = page.configuration.discriminant;
@@ -7690,6 +7691,7 @@ domain::OutputPage output_page_from_json(const QJsonObject& object)
         cfg.folds = read_optional_size(regularized.value(QStringLiteral("folds"))).value_or(0);
         cfg.penalty = regularized.value(QStringLiteral("penalty")).toDouble();
         cfg.l1_ratio = regularized.value(QStringLiteral("l1_ratio")).toDouble(-1);
+        cfg.tuning = regularized.value(QStringLiteral("tuning")).toString(QStringLiteral("fixed")).toStdString();
     }
     const auto classification = object.value(QStringLiteral("classification_options")).toObject();
     if (!classification.isEmpty()) {

@@ -21822,7 +21822,13 @@ OutputPage AnalysisService::control_chart_oc(
     oc_plot.x_axis_title = x_title;
     oc_plot.y_axis_title = "不报警的概率 β";
     oc_plot.show_legend = result.series.size() > 1;
+    // The sampled shifts, proportions and Poisson means start at zero.
+    // Padding a probability axis beyond [0, 1] creates impossible tick labels.
+    oc_plot.x_min = 0.0;
+    if (kind == "p") oc_plot.x_max = 1.0;
     PlotSpec arl_plot = oc_plot;
+    oc_plot.y_min = 0.0;
+    oc_plot.y_max = 1.0;
     arl_plot.title = chart_name + " 的 ARL 曲线";
     arl_plot.y_axis_title = "ARL 的常用对数 log10(ARL)";
     static const char* const series_colors[] = {
@@ -21843,12 +21849,8 @@ OutputPage AnalysisService::control_chart_oc(
                 arl_series.values.push_back(std::log10(point.arl));
             }
         }
-        if (oc_plot.series.empty()) {
-            oc_plot.x_values = beta_series.x_values;
-            oc_plot.values = beta_series.values;
-            arl_plot.x_values = arl_series.x_values;
-            arl_plot.values = arl_series.values;
-        }
+        // Each curve has its own style and visibility. A second copy in
+        // values would leave primary markers behind when hiding curve 1.
         oc_plot.series.push_back(std::move(beta_series));
         arl_plot.series.push_back(std::move(arl_series));
     }

@@ -1037,9 +1037,14 @@ QWidget* AnalysisSetupDialog::add_input(const analysis_commands::InputSpec& spec
         editor);
     if (spec.id == QStringLiteral("l1_ratio")) {
         if (auto* method = findChild<QComboBox*>(QStringLiteral("regularized_method"))) {
-            const auto refresh = [this, editor, method] {
-                roles_layout_->setRowVisible(editor, method->currentData() == QStringLiteral("elastic_net"));
+            auto* tuning = findChild<QComboBox*>(QStringLiteral("regularized_tuning"));
+            const auto refresh = [this, editor, method, tuning] {
+                const auto mode = tuning ? tuning->currentData().toString() : QStringLiteral("fixed");
+                roles_layout_->setRowVisible(method, mode != QStringLiteral("compare"));
+                roles_layout_->setRowVisible(editor, mode == QStringLiteral("fixed")
+                    && method->currentData() == QStringLiteral("elastic_net"));
             };
+            if (tuning) connect(tuning, &QComboBox::currentIndexChanged, this, refresh);
             connect(method, &QComboBox::currentIndexChanged, this, refresh);
             refresh();
         }
