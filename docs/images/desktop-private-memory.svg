@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="404" viewBox="0 0 1120 404" role="img" aria-labelledby="title desc">
+  <title id="title">桌面长测中每轮结束时的进程私有内存</title>
+  <desc id="desc">每连续 12 轮取中位数，横轴为该组末轮编号。基线 288 轮，最后一组 73.3 MiB。新版 275 轮，最后一组含 11 轮，中位数 93.0 MiB。两版执行的任务不同。</desc>
+  <rect width="1120" height="404" rx="18" fill="#f1f6fa"/>
+  <g font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif" fill="#102f46">
+    <text x="38" y="50" font-size="28" font-weight="700">轮末私有内存（MiB）</text>
+    <text x="1080" y="49" font-size="19" text-anchor="end" fill="#425f74">每 12 轮取中位数 · 新版最后一组为 11 轮</text>
+    <g stroke="#cfdee7" stroke-width="1.5" fill="none">
+      <path d="M84 88H900 M84 136.8H900 M84 185.6H900 M84 234.4H900 M84 283.2H900"/>
+      <path d="M84 332H900" stroke="#91a9ba"/>
+    </g>
+    <g font-size="17" text-anchor="end" fill="#425f74">
+      <text x="66" y="94">100</text>
+      <text x="66" y="142.8">80</text>
+      <text x="66" y="191.6">60</text>
+      <text x="66" y="240.4">40</text>
+      <text x="66" y="289.2">20</text>
+      <text x="66" y="338">0</text>
+    </g>
+    <g font-size="17" text-anchor="middle" fill="#425f74">
+      <text x="84" y="362">0</text>
+      <text x="220" y="362">48</text>
+      <text x="356" y="362">96</text>
+      <text x="492" y="362">144</text>
+      <text x="628" y="362">192</text>
+      <text x="764" y="362">240</text>
+      <text x="900" y="362">288</text>
+      <text x="492" y="389">已完成轮数</text>
+    </g>
+    <g fill="#b4531a" stroke="#b4531a">
+      <polyline fill="none" stroke-width="3.5" stroke-linejoin="round" stroke-dasharray="8 5"
+        points="118,269.9 152,268.1 186,166.8 220,163 254,159.5 288,159.5 322,159.3 356,158 390,156.1 424,157.7 458,157.3 492,154.8 526,154.8 560,154.7 594,157.1 628,154.5 662,154.7 696,154.6 730,154.7 764,154.6 798,154.4 832,155 866,152.5 900,153.1"/>
+      <circle cx="118" cy="269.9" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 1 至 12 轮 · 25.44 MiB</title></circle>
+      <circle cx="152" cy="268.1" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 13 至 24 轮 · 26.17 MiB</title></circle>
+      <circle cx="186" cy="166.8" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 25 至 36 轮 · 67.72 MiB</title></circle>
+      <circle cx="220" cy="163" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 37 至 48 轮 · 69.28 MiB</title></circle>
+      <circle cx="254" cy="159.5" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 49 至 60 轮 · 70.71 MiB</title></circle>
+      <circle cx="288" cy="159.5" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 61 至 72 轮 · 70.70 MiB</title></circle>
+      <circle cx="322" cy="159.3" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 73 至 84 轮 · 70.77 MiB</title></circle>
+      <circle cx="356" cy="158" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 85 至 96 轮 · 71.29 MiB</title></circle>
+      <circle cx="390" cy="156.1" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 97 至 108 轮 · 72.10 MiB</title></circle>
+      <circle cx="424" cy="157.7" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 109 至 120 轮 · 71.42 MiB</title></circle>
+      <circle cx="458" cy="157.3" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 121 至 132 轮 · 71.61 MiB</title></circle>
+      <circle cx="492" cy="154.8" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 133 至 144 轮 · 72.61 MiB</title></circle>
+      <circle cx="526" cy="154.8" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 145 至 156 轮 · 72.64 MiB</title></circle>
+      <circle cx="560" cy="154.7" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 157 至 168 轮 · 72.64 MiB</title></circle>
+      <circle cx="594" cy="157.1" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 169 至 180 轮 · 71.69 MiB</title></circle>
+      <circle cx="628" cy="154.5" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 181 至 192 轮 · 72.74 MiB</title></circle>
+      <circle cx="662" cy="154.7" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 193 至 204 轮 · 72.68 MiB</title></circle>
+      <circle cx="696" cy="154.6" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 205 至 216 轮 · 72.69 MiB</title></circle>
+      <circle cx="730" cy="154.7" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 217 至 228 轮 · 72.68 MiB</title></circle>
+      <circle cx="764" cy="154.6" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 229 至 240 轮 · 72.71 MiB</title></circle>
+      <circle cx="798" cy="154.4" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 241 至 252 轮 · 72.79 MiB</title></circle>
+      <circle cx="832" cy="155" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 253 至 264 轮 · 72.53 MiB</title></circle>
+      <circle cx="866" cy="152.5" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 265 至 276 轮 · 73.55 MiB</title></circle>
+      <circle cx="900" cy="153.1" r="6" stroke="#f1f6fa" stroke-width="1.2"><title>第 277 至 288 轮 · 73.31 MiB</title></circle>
+    </g>
+    <g fill="#087880" stroke="#087880">
+      <polyline fill="none" stroke-width="3.5" stroke-linejoin="round"
+        points="118,263.8 152,253.7 186,158.6 220,153.4 254,146.7 288,141.7 322,140.8 356,134.9 390,132.5 424,132.3 458,128.8 492,127.1 526,128.9 560,124.3 594,120.9 628,116.1 662,113.9 696,113.3 730,111.4 764,109 798,109.5 832,108 863.2,105"/>
+      <circle cx="118" cy="263.8" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 1 至 12 轮 · 27.94 MiB</title></circle>
+      <circle cx="152" cy="253.7" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 13 至 24 轮 · 32.08 MiB</title></circle>
+      <circle cx="186" cy="158.6" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 25 至 36 轮 · 71.08 MiB</title></circle>
+      <circle cx="220" cy="153.4" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 37 至 48 轮 · 73.19 MiB</title></circle>
+      <circle cx="254" cy="146.7" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 49 至 60 轮 · 75.92 MiB</title></circle>
+      <circle cx="288" cy="141.7" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 61 至 72 轮 · 77.98 MiB</title></circle>
+      <circle cx="322" cy="140.8" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 73 至 84 轮 · 78.37 MiB</title></circle>
+      <circle cx="356" cy="134.9" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 85 至 96 轮 · 80.77 MiB</title></circle>
+      <circle cx="390" cy="132.5" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 97 至 108 轮 · 81.78 MiB</title></circle>
+      <circle cx="424" cy="132.3" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 109 至 120 轮 · 81.83 MiB</title></circle>
+      <circle cx="458" cy="128.8" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 121 至 132 轮 · 83.27 MiB</title></circle>
+      <circle cx="492" cy="127.1" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 133 至 144 轮 · 83.97 MiB</title></circle>
+      <circle cx="526" cy="128.9" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 145 至 156 轮 · 83.23 MiB</title></circle>
+      <circle cx="560" cy="124.3" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 157 至 168 轮 · 85.14 MiB</title></circle>
+      <circle cx="594" cy="120.9" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 169 至 180 轮 · 86.53 MiB</title></circle>
+      <circle cx="628" cy="116.1" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 181 至 192 轮 · 88.48 MiB</title></circle>
+      <circle cx="662" cy="113.9" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 193 至 204 轮 · 89.40 MiB</title></circle>
+      <circle cx="696" cy="113.3" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 205 至 216 轮 · 89.63 MiB</title></circle>
+      <circle cx="730" cy="111.4" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 217 至 228 轮 · 90.42 MiB</title></circle>
+      <circle cx="764" cy="109" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 229 至 240 轮 · 91.38 MiB</title></circle>
+      <circle cx="798" cy="109.5" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 241 至 252 轮 · 91.20 MiB</title></circle>
+      <circle cx="832" cy="108" r="3.6" stroke="#f1f6fa" stroke-width="1.2"><title>第 253 至 264 轮 · 91.81 MiB</title></circle>
+      <circle cx="863.2" cy="105" r="6" stroke="#f1f6fa" stroke-width="1.2"><title>第 265 至 275 轮 · 93.04 MiB</title></circle>
+    </g>
+    <path d="M872.2 105H920" fill="none" stroke="#087880" stroke-width="1.6"/>
+    <g font-weight="700" font-size="22">
+      <text x="933" y="113" fill="#076870">新版 93.0</text>
+      <text x="933" y="161" fill="#a74917">基线 73.3</text>
+    </g>
+  </g>
+</svg>
