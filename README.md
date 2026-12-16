@@ -2,9 +2,9 @@
 
 [![Windows 构建、测试与打包](https://github.com/gubai131210-ui/DataLab/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/gubai131210-ui/DataLab/actions/workflows/build.yml)
 
-**DataLab数据分析** 是面向制造业质量、工艺和研发人员的 Windows 桌面软件。我们最初为公司同事开发了这套工具，让大家能在同一个项目里整理测量数据、追查过程异常、验证工艺改进效果，并导出中英文报告。
+**DataLab数据分析** 是面向制造业质量、工艺和研发人员的 Windows 桌面软件。最初我为了公司同事开发了这套工具，让大家可以从MES上直接批量拉取数据，整理测量数据、追查过程异常、验证工艺改进效果，并导出中英文报告。
 
-随着功能逐步完善，我们将独立分析版作为开源项目向公众开放。欢迎用[示例数据](samples/README.md)体验，也欢迎通过 [Issues](https://github.com/gubai131210-ui/DataLab/issues) 提交建议或附上脱敏后的复现样例。
+随着功能逐步完善，现在将独立分析版作为开源项目向公众开放。欢迎用[示例数据](samples/README.md)体验，也欢迎通过 [Issues](https://github.com/gubai131210-ui/DataLab/issues) 提交建议或附上脱敏后的复现样例。
 
 [项目功能](#项目功能) · [技术框架](#技术框架) · [计算准确性验证](#计算准确性验证) · [内存泄漏与稳定性测试](#内存泄漏与稳定性测试) · [图表参考](#图表参考)
 
