@@ -4,7 +4,7 @@
 
 **第一优先级是让工程师拿一段已经稳定的历史数据，去检查今天的新批次。** 目前若用新批次自己的均值和协方差给自己打分，整批一致的偏移会被抵消。随后应解决两个不同的问题，工艺从哪一刻开始变，以及用过去训练的模型在未来表现如何。
 
-本次检查了算法内核、分析服务、可见参数和已有回归测试。下列扩展是在独立脚本中验证的候选方案，桌面端现有统计方法和判异标准保持不变。所有数字均来自可重建的合成数据。
+本次检查了算法内核、分析服务、可见参数和已有回归测试。四项扩展使用固定随机种子的模拟数据做了离线验证，另用 qcc 公开锅炉数据核对现有 T² 计算。桌面端现有统计公式和判异标准保持不变。本轮已修正[单侧控制图、原始行号和计算失败时的报告内容](pdf-branding-2026-12-26.md#用锅炉温度报告检查单侧控制图)。
 
 ## 建议的实施顺序
 
@@ -31,7 +31,20 @@
 
 第一组的同批重估直接调用 DataLab C++ 内核，逐个核对 120 个 T² 分数和 1 个控制限。与 NumPy、SciPy 同口径结果的最大绝对误差为 6.93 × 10⁻¹⁴。固定基准方案和另外 200 组试验都由独立 Python 参考脚本计算，每个条件合计 24,000 条观测。这里的比例是报警行数占比，不能直接当成批次拦截率、现场检出率或平均运行长度。
 
-**建议的交互。** 在 T² 分析中提供“建立基准”和“检查新批次”。基准中记录样本量、均值、协方差、列清单、单位、训练时间范围和数据版本。检查结果展示每行分数、上限、基准版本和报警原因，不能自动用待测行更新基准。奇异协方差应明确提示，必要时由用户选择降维方案。
+### 用公开的锅炉温度数据核对控制限
+
+[R 包 qcc 的 boiler 数据](https://luca-scr.github.io/qcc/reference/boiler.html)记录 25 组观测，每组 8 个温度测点。按 [mqcc 公开示例](https://luca-scr.github.io/qcc/reference/mqcc.html)选择个体观测和 0.999 分位，对照同一口径的单侧上限。先直接调用 DataLab 的 C++ 内核，再通过分析服务生成中英文 PDF。另用 NumPy 对中心化数据做 QR 分解，以每行 Q 元素平方和乘 24 复算分数，用 SciPy 的 Beta 和 F 分布复算上限。
+
+| 项目 | qcc 示例公布值 | DataLab 内核 | SciPy 独立复算 |
+| --- | ---: | ---: | ---: |
+| 第一阶段控制上限 | 17.41705 | 17.417046600585 | 17.417046600585 |
+| 第二阶段预测上限 | 70.02943 | 70.029432495723 | 70.029432495723 |
+
+第一阶段仅第 **9** 个观测超过上限，T² 为 **17.5752934774**。25 个分数与 QR 法的最大绝对差为 9.77 × 10⁻¹⁴，两个上限与 SciPy 的最大绝对差为 6.68 × 10⁻¹³。以上误差使用未取整数据。两种语言各导出两个阶段，4 份文件均逐点读回并按报告显示精度比对。第二阶段只用同一组历史数据核对上限公式，未据此评估独立新批次的报警率。qcc 对照取自其公开输出。
+
+### 建议的交互
+
+在 T² 分析中提供“建立基准”和“检查新批次”。基准中记录样本量、均值、协方差、列清单、单位、训练时间范围和数据版本。检查结果展示每行分数、上限、基准版本和报警原因，不能自动用待测行更新基准。奇异协方差应明确提示，必要时由用户选择降维方案。
 
 [现有 PCA](../../src/domain/statistics/pca.h) 已输出载荷、得分、T² 和 Q 残差。后续可增加异常行的变量贡献图。先校验各变量有符号贡献之和等于 T²，再显示关联最强的变量。变量贡献用于排查线索，因果判断需要工艺验证。
 
@@ -62,7 +75,7 @@
 
 ## 复现实验
 
-- [Python 参考脚本](../../tools/monitoring_extension_reference.py) 使用固定随机种子。实测环境为 Python 3.13.11、NumPy 2.5.2、SciPy 1.18.1、scikit-learn 1.10.0、ruptures 1.1.10。
+- [Python 参考脚本](../../tools/monitoring_extension_reference.py) 默认使用固定随机种子，可追加本地 qcc 样例。实测环境为 Python 3.13.11、NumPy 2.5.2、SciPy 1.18.1、scikit-learn 1.10.0、ruptures 1.1.10。
 - [C++ 对照入口](../../tools/monitoring_extension_probe.cpp) 仅依赖已有 T² 内核，单独编译，不随桌面程序交付。以下命令在仓库根目录、已配置 MinGW 和以上 Python 依赖的 PowerShell 中运行。
 
 ```powershell
@@ -71,4 +84,12 @@ g++.exe -std=c++17 -O2 -I./src tools/monitoring_extension_probe.cpp src/domain/s
 if ($LASTEXITCODE -eq 0) { python tools/monitoring_extension_reference.py --probe $probe }
 ```
 
-省略 `--probe` 可只运行 Python 方案。对照脚本对小样本分段采用二次时间、线性工作空间的动态规划，T² 参考实现通过解线性方程计算距离。脚本只在本地生成合成数据，不读取生产记录。
+要加入锅炉温度对照，可接着下载 [CRAN 镜像中的固定版本样例](https://github.com/cran/qcc/blob/ed4429abb50490e8db6c9de708dc2649a1a03b23/data/boiler.txt.gz)。文件可直接以压缩形式读入，无需安装 R。
+
+```powershell
+$boiler = Join-Path ([IO.Path]::GetTempPath()) ("boiler-" + [guid]::NewGuid().ToString("N") + ".txt.gz")
+Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/cran/qcc/ed4429abb50490e8db6c9de708dc2649a1a03b23/data/boiler.txt.gz' -OutFile $boiler
+python tools/monitoring_extension_reference.py --probe $probe --boiler $boiler
+```
+
+省略 `--probe` 可只运行 Python 方案。对照脚本对小样本分段采用二次时间、线性工作空间的动态规划，模拟 T² 参考实现通过解线性方程计算距离。脚本无需连接生产系统。

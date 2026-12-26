@@ -765,6 +765,16 @@ std::string facts_fingerprint(const domain::InterpretationFacts& facts)
                        : "-")
                << '|' << optional_double_text(s.estimated_sigma) << ';';
     }
+    if (facts.multivariate_spc.has_value()) {
+        const auto& chart = *facts.multivariate_spc;
+        stream << "multivariate_spc|" << chart.kind << '|' << chart.phase << '|'
+               << chart.limit_method << '|' << chart.observation_count << '|'
+               << chart.variable_count << '|' << chart.subgroup_count << '|'
+               << chart.out_of_control_count << '|' << optional_double_text(chart.lambda) << '|'
+               << optional_double_text(chart.lower_control_limit) << '|'
+               << optional_double_text(chart.center_line) << '|'
+               << optional_double_text(chart.upper_control_limit) << ';';
+    }
     if (facts.reliability.has_value()) {
         const auto& r = *facts.reliability;
         stream << "rel|" << r.distribution << '|' << optional_double_text(r.shape) << '|'
@@ -780,8 +790,8 @@ std::string facts_fingerprint(const domain::InterpretationFacts& facts)
         stream << "desc|" << d.n << '|' << optional_double_text(d.mean) << '|'
                << optional_double_text(d.standard_deviation) << ';';
     }
-    stream << "empty=" << (!facts.capability && !facts.spc && !facts.reliability && !facts.doe
-                               && !facts.descriptive);
+    stream << "empty=" << (!facts.capability && !facts.spc && !facts.multivariate_spc
+                           && !facts.reliability && !facts.doe && !facts.descriptive);
     return stable_content_digest(stream.str());
 }
 

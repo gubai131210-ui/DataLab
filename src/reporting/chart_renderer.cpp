@@ -533,8 +533,9 @@ void render_control(QPainter& painter, const QRectF& area, const ChartModel& mod
             }
             return 0;
         };
-        const bool out_of_control = i < model.lower.size() && i < model.upper.size()
-            && (model.values[i] < model.lower[i] || model.values[i] > model.upper[i]);
+        const bool out_of_control =
+            ((i < model.lower.size() && std::isfinite(model.lower[i]) && model.values[i] < model.lower[i])
+                || (i < model.upper.size() && std::isfinite(model.upper[i]) && model.values[i] > model.upper[i]));
         const int special_cause_test = failed_test_number();
         const bool special_cause = out_of_control || special_cause_test > 0;
         const QColor value_color(model.value_style.color);
@@ -591,11 +592,17 @@ void render_control(QPainter& painter, const QRectF& area, const ChartModel& mod
     if (chart_series_is_visible(model.value_style)) {
         draw_legend_item((english_chart(model) ? QStringLiteral("Observed") : QStringLiteral("观测值")), QColor(model.value_style.color));
     }
-    if (model.center_style.visible) {
+    if (model.center_style.visible && !model.center.empty()) {
         draw_legend_item(model.center_style.label, QColor(model.center_style.color));
     }
-    if (model.lower_style.visible || model.upper_style.visible) {
-        draw_legend_item((english_chart(model) ? QStringLiteral("Control limits") : QStringLiteral("控制限")), QColor(model.lower_style.color));
+    const bool lower_visible = model.lower_style.visible && !model.lower.empty();
+    const bool upper_visible = model.upper_style.visible && !model.upper.empty();
+    if (lower_visible && upper_visible) {
+        draw_legend_item(english_chart(model) ? QStringLiteral("Control limits") : QStringLiteral("控制限"),
+                         QColor(model.lower_style.color));
+    } else if (upper_visible || lower_visible) {
+        const auto& limit = upper_visible ? model.upper_style : model.lower_style;
+        draw_legend_item(limit.label, QColor(limit.color));
     }
     double legend_y = legend.bottom() + 2.0;
     for (const ChartSeries& series : model.series) {

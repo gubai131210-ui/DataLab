@@ -6854,6 +6854,48 @@ MultivariateMatrix extract_multivariate_matrix(
     return matrix;
 }
 
+bool multivariate_estimation_failed(const OutputPage& page)
+{
+    // A failed covariance inversion can leave preallocated, zero-filled scores.
+    return std::any_of(page.diagnostics.begin(), page.diagnostics.end(),
+        [](const DiagnosticMessage& message) {
+            return message.severity == DiagnosticMessage::Severity::error;
+        });
+}
+
+void append_t2_observations(
+    OutputPage& page, const char* table_title, const char* chart_title,
+    const std::vector<double>& scores, const std::vector<std::size_t>& source_rows,
+    double upper_limit)
+{
+    StatisticTable points;
+    points.title = table_title;
+    points.headers = {"观测顺序", "原始行", "T²", "信号"};
+    points.rows.reserve(scores.size());
+    for (std::size_t i = 0; i < scores.size(); ++i) {
+        points.rows.push_back({
+            std::to_string(i + 1), std::to_string(source_rows[i] + 1),
+            format_number(scores[i]), scores[i] > upper_limit ? "超限" : ""});
+    }
+    page.tables.push_back(std::move(points));
+
+    PlotSpec plot;
+    plot.kind = PlotKind::control;
+    plot.title = chart_title;
+    plot.x_axis_title = "观测顺序";
+    plot.y_axis_title = "T²";
+    // Only the upper tail triggers a signal. Zero is the axis origin.
+    plot.y_min = 0.0;
+    plot.center_style.visible = false;
+    plot.lower_style.visible = false;
+    plot.x_values.resize(scores.size());
+    std::iota(plot.x_values.begin(), plot.x_values.end(), 1.0);
+    plot.values = scores;
+    plot.upper.assign(scores.size(), upper_limit);
+    plot.source_rows = source_rows;
+    page.plots.push_back(std::move(plot));
+}
+
 }  // namespace
 
 OutputPage AnalysisService::hotelling_t2(
@@ -6884,6 +6926,7 @@ OutputPage AnalysisService::hotelling_t2(
     page.method_name = "Hotelling T2 Individuals";
     page.configuration = configuration;
     page.diagnostics = result.diagnostics;
+    if (multivariate_estimation_failed(page)) return finalize_page(std::move(page));
     std::string names;
     for (std::size_t i = 0; i < matrix.variable_names.size(); ++i) {
         if (i > 0) {
@@ -6909,32 +6952,8 @@ OutputPage AnalysisService::hotelling_t2(
     };
     page.tables.push_back(std::move(summary));
 
-    StatisticTable points;
-    points.title = "逐点 T²";
-    points.headers = {"观测顺序", "source_row", "T²", "信号"};
-    for (std::size_t i = 0; i < result.t2.size(); ++i) {
-        points.rows.push_back({
-            std::to_string(i + 1),
-            std::to_string(result.source_rows[i]),
-            format_number(result.t2[i]),
-            result.t2[i] > result.upper_control_limit ? "超限" : ""});
-    }
-    page.tables.push_back(std::move(points));
-
-    PlotSpec plot;
-    plot.kind = PlotKind::control;
-    plot.title = "Hotelling T² 图";
-    plot.x_axis_title = "观测顺序";
-    plot.y_axis_title = "T²";
-    for (std::size_t i = 0; i < result.t2.size(); ++i) {
-        plot.x_values.push_back(static_cast<double>(i + 1));
-        plot.values.push_back(result.t2[i]);
-        plot.center.push_back(0.0);
-        plot.lower.push_back(0.0);
-        plot.upper.push_back(result.upper_control_limit);
-    }
-    plot.source_rows = result.source_rows;
-    page.plots.push_back(std::move(plot));
+    append_t2_observations(page, "逐点 T²", "Hotelling T² 图",
+                           result.t2, result.source_rows, result.upper_control_limit);
 
     domain::MultivariateSpcFacts facts;
     facts.kind = "hotelling_t2";
@@ -6976,6 +6995,7 @@ OutputPage AnalysisService::mewma(
     page.method_name = "Multivariate EWMA";
     page.configuration = configuration;
     page.diagnostics = result.diagnostics;
+    if (multivariate_estimation_failed(page)) return finalize_page(std::move(page));
     std::string names;
     for (std::size_t i = 0; i < matrix.variable_names.size(); ++i) {
         if (i > 0) {
@@ -7001,32 +7021,8 @@ OutputPage AnalysisService::mewma(
     };
     page.tables.push_back(std::move(summary));
 
-    StatisticTable points;
-    points.title = "逐点 MEWMA T²";
-    points.headers = {"观测顺序", "source_row", "T²", "信号"};
-    for (std::size_t i = 0; i < result.t2.size(); ++i) {
-        points.rows.push_back({
-            std::to_string(i + 1),
-            std::to_string(result.source_rows[i]),
-            format_number(result.t2[i]),
-            result.t2[i] > result.upper_control_limit ? "超限" : ""});
-    }
-    page.tables.push_back(std::move(points));
-
-    PlotSpec plot;
-    plot.kind = PlotKind::control;
-    plot.title = "MEWMA T² 图";
-    plot.x_axis_title = "观测顺序";
-    plot.y_axis_title = "T²";
-    for (std::size_t i = 0; i < result.t2.size(); ++i) {
-        plot.x_values.push_back(static_cast<double>(i + 1));
-        plot.values.push_back(result.t2[i]);
-        plot.center.push_back(0.0);
-        plot.lower.push_back(0.0);
-        plot.upper.push_back(result.upper_control_limit);
-    }
-    plot.source_rows = result.source_rows;
-    page.plots.push_back(std::move(plot));
+    append_t2_observations(page, "逐点 MEWMA T²", "MEWMA T² 图",
+                           result.t2, result.source_rows, result.upper_control_limit);
 
     domain::MultivariateSpcFacts facts;
     facts.kind = "mewma";
@@ -7078,6 +7074,7 @@ OutputPage AnalysisService::generalized_variance(
     page.method_name = "Generalized Variance Chart";
     page.configuration = configuration;
     page.diagnostics = result.diagnostics;
+    if (multivariate_estimation_failed(page)) return finalize_page(std::move(page));
     std::string names;
     for (std::size_t i = 0; i < matrix.variable_names.size(); ++i) {
         if (i > 0) {
@@ -7110,14 +7107,14 @@ OutputPage AnalysisService::generalized_variance(
 
     StatisticTable points;
     points.title = "逐子组 |S|";
-    points.headers = {"子组", "source_row", "|S|", "信号"};
+    points.headers = {"子组", "原始行", "|S|", "信号"};
     for (std::size_t i = 0; i < result.plotted_determinants.size(); ++i) {
         const double value = result.plotted_determinants[i];
         const bool ooc = value > result.upper_control_limit
             || value < result.lower_control_limit;
         points.rows.push_back({
             std::to_string(i + 1),
-            std::to_string(result.source_rows[i]),
+            std::to_string(result.source_rows[i] + 1),
             format_number(value),
             ooc ? "超限" : ""});
     }

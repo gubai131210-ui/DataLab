@@ -1,7 +1,7 @@
 """Offline reference experiments for the DataLab non-MES algorithm roadmap.
 
-Only seeded synthetic data is used. These are proposed validation cases, not
-desktop algorithms or production acceptance thresholds.
+Uses seeded simulations and, optionally, a local copy of qcc's boiler data.
+The simulated scenarios illustrate possible extensions for offline evaluation.
 """
 import argparse
 import json
@@ -10,7 +10,7 @@ import subprocess
 
 import numpy as np
 import ruptures as rpt
-from scipy.stats import f
+from scipy.stats import beta, f
 from sklearn.linear_model import Ridge
 from sklearn.metrics import mean_absolute_error
 from sklearn.model_selection import TimeSeriesSplit
@@ -20,6 +20,41 @@ def score(rows, baseline):
     residual = rows - baseline.mean(axis=0)
     covariance = np.cov(baseline, rowvar=False, ddof=1)
     return np.sum(residual * np.linalg.solve(covariance, residual.T).T, axis=1)
+
+
+def run_probe(probe, rows, *flags):
+    data = str(len(rows)) + "\n" + "\n".join(
+        " ".join(f"{value:.17g}" for value in row) for row in rows) + "\n"
+    raw = subprocess.run([str(probe.resolve()), *flags], check=True, text=True, input=data,
+                         capture_output=True, timeout=30)
+    return np.asarray([line.split() for line in raw.stdout.splitlines()], dtype=float)
+
+
+def boiler_reference(path, probe):
+    """Match the qcc mqcc example. Phase II here checks the upper limit only."""
+    rows = np.loadtxt(path, skiprows=1)
+    if rows.shape != (25, 8):
+        raise ValueError("Expected the 25 x 8 qcc boiler temperature table with a header")
+    n, p = rows.shape
+    means = rows.mean(axis=0)
+    np.testing.assert_allclose(means, [525, 513.56, 538.92, 521.68, 503.8, 512.44, 478.72, 477.24])
+    # For a centered matrix, T² equals (n-1) times the diagonal of the projection.
+    q, _ = np.linalg.qr(rows - means, mode="reduced")
+    t2 = (n - 1) * np.sum(q ** 2, axis=1)
+    limits = np.array([
+        (n - 1)**2 / n * beta.ppf(0.999, p / 2, (n - p - 1) / 2),
+        p * (n + 1) * (n - 1) / (n * (n - p)) * f.ppf(0.999, p, n - p)])
+    np.testing.assert_array_equal(np.round(limits, 5), [17.41705, 70.02943])
+    alarms = (np.flatnonzero(t2 > limits[0]) + 1).tolist()
+    assert alarms == [9]
+    result = dict(upper_limits=limits.tolist(), phase1_alarms=alarms, ninth_t2=float(t2[8]))
+    if probe:
+        actual = run_probe(probe, rows, "--boiler")
+        expected = np.column_stack((limits, np.tile(t2, (2, 1))))
+        np.testing.assert_allclose(actual, expected, atol=1e-10, rtol=0)
+        result["cpp_max_limit_error"] = float(np.abs(actual[:, 0] - limits).max())
+        result["cpp_max_score_error"] = float(np.abs(actual[:, 1:] - t2).max())
+    return result
 
 
 def hotelling(probe):
@@ -36,10 +71,7 @@ def hotelling(probe):
     out = dict(limit=float(limit), reference_alarms=int((score(future, history) > limit).sum()),
                refit_alarms=int((fitted > limit).sum()), fixed_alarms=int((fixed > limit).sum()))
     if probe:
-        data = str(n) + "\n" + "\n".join(f"{a:.17g} {b:.17g}" for a, b in shifted) + "\n"
-        raw = subprocess.run([str(probe.resolve())], check=True, text=True, input=data,
-                             capture_output=True, timeout=30)
-        values = np.fromstring(raw.stdout, sep=" ")
+        values, = run_probe(probe, shifted)
         np.testing.assert_allclose(values, np.r_[limit, fitted], atol=1e-8, rtol=0)
         out["cpp_max_error"] = float(np.max(np.abs(values - np.r_[limit, fitted])))
     return out
@@ -135,10 +167,13 @@ def split_conformal():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--probe", type=Path, help="optional compiled DataLab T² reference probe")
+    parser.add_argument("--boiler", type=Path, help="local qcc boiler.txt.gz or boiler.txt")
     args = parser.parse_args()
     if not __debug__:
         raise RuntimeError("Use Python without -O to enable test assertions.")
     result = hotelling(args.probe)
-    print(json.dumps(dict(hotelling=result, repeats=monitoring_repeats(result["limit"]),
-                          forward=forward_validation(),
-                          changes=change_points(), conformal=split_conformal()), indent=2))
+    report = dict(hotelling=result, repeats=monitoring_repeats(result["limit"]),
+                  forward=forward_validation(), changes=change_points(), conformal=split_conformal())
+    if args.boiler:
+        report["boiler"] = boiler_reference(args.boiler, args.probe)
+    print(json.dumps(report, indent=2))

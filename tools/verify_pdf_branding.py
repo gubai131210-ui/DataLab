@@ -136,7 +136,44 @@ def check_pair(folder, template, language, earlier):
     return len(text), plain.stat().st_size, brand.stat().st_size
 
 
+def read_body(path):
+    pages = []
+    with pdfium.PdfDocument(path) as doc:
+        for i in range(len(doc)):
+            with closing(doc[i]) as page:
+                pages.append(page_text(page, 62, 513))
+    return "".join(pages)
+
+
+def check_one_sided_limits(folder):
+    for name in ("hotelling", "mewma"):
+        with pdfium.PdfDocument(folder / (name + ".pdf")) as doc:
+            with closing(doc[len(doc) - 1]) as page:
+                body = page_text(page, 62, 513)
+                assert body.count("UCL=") == 1 and "CL" not in body.replace("UCL", ""), body
+                assert "—UCL" in body, (name, "missing upper-limit legend", body)
+                with closing(page.render(scale=2)) as bitmap:
+                    # Of 24 valid points, only number 9 crosses the upper limit.
+                    # Its red marker lies well above the horizontal limit line.
+                    crop = bitmap.to_pil().convert("RGB").crop((612, 288, 642, 321))
+                    red = sum(n for n, (r, g, b) in crop.getcolors(maxcolors=1000)
+                              if r > 165 and g < 95 and b < 95)
+                    assert red >= 28, (name, "missing upper-tail marker", red)
+        print(f"{name}: upper limit only, alarm at the ninth observation")
+    for name in ("singular-t2", "singular-mewma"):
+        body = read_body(folder / (name + ".pdf"))
+        assert "covarianceissingular" in body.lower() and "UCL" not in body, (name, body)
+        print(f"{name}: diagnostic present without a computed limit")
+    for name in ("warning-engineer", "warning-audit"):
+        body = read_body(folder / (name + ".pdf"))
+        assert "Limitmethod" in body and "ARL" in body and "UCL=" in body, (name, body)
+        assert "MEWMAT²chart" in body and "—UCL" in body, (name, "missing chart or legend")
+        assert not re.search(r"[\u3400-\u9fff]", body), (name, "untranslated text", body)
+        print(f"{name}: English MEWMA method, upper limit and ARL warning")
+
+
 def check_stress(folder):
+    check_one_sided_limits(folder)
     with pdfium.PdfDocument(folder / "frequency-zoom.pdf") as doc:
         with closing(doc[len(doc) - 1]) as page:
             marks = re.findall(r"10000[0-4]", page_text(page, 62, 513))

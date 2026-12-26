@@ -143,6 +143,19 @@ void capture_pdf(const QString& path)
     QVERIFY2(QFile::copy(path, dest), qPrintable(dest));
 }
 
+domain::DataTable two_sensor_data()
+{
+    domain::DataTable table;
+    table.columns = {"A", "B"};
+    // The first row is incomplete. The ninth valid point is worksheet row 10.
+    table.rows.push_back({"", "5"});
+    for (int i = 0; i < 24; ++i) {
+        table.rows.push_back({std::to_string(i == 8 ? 100 : i % 4),
+                              std::to_string((i * 3) % 7)});
+    }
+    return table;
+}
+
 }  // namespace
 
 class PdfBrandingTest final : public QObject {
@@ -368,6 +381,124 @@ private slots:
             const auto plain = PdfReportWriter::preview(doc);
             QVERIFY(!labeled.bodies.isEmpty() && !plain.bodies.isEmpty());
             QCOMPARE(labeled.bodies.last(), plain.bodies.last());
+        }
+    }
+
+    void upper_limit_only_data()
+    {
+        QTest::addColumn<bool>("smooth");
+        QTest::newRow("Hotelling") << false;
+        QTest::newRow("MEWMA") << true;
+    }
+
+    void upper_limit_only()
+    {
+        QFETCH(bool, smooth);
+        const auto table = two_sensor_data();
+        domain::AnalysisConfiguration config;
+        config.variable_columns = {0, 1};
+        config.inference.confidence_level = 0.99;
+        config.control.ewma_lambda = 1.0;
+        config.control.historical_sigma = 8.0;
+        const auto result = smooth ? application::AnalysisService::mewma(table, config)
+                                   : application::AnalysisService::hotelling_t2(table, config);
+        QCOMPARE(result.plots.size(), 1U);
+        const auto& plot = result.plots.front();
+        QCOMPARE(plot.upper.size(), 24U);
+        QVERIFY(plot.center.empty() && plot.lower.empty());
+        QCOMPARE(plot.y_min.value_or(-1), 0.0);
+        QCOMPARE(plot.source_rows.size(), 24U);
+        QCOMPARE(plot.source_rows[8], 9U);
+        QVERIFY(plot.values.at(8) > plot.upper[8]);
+        QCOMPARE(result.tables.at(1).rows.at(8).at(1), std::string("10"));
+        QCOMPARE(result.tables.at(1).rows.at(8).at(3), std::string("超限"));
+        auto doc = long_document(0);
+        auto& view = doc.pages.front();
+        view.visible_tables.clear();
+        view.visible_plots = {plot};
+        QTemporaryDir folder;
+        const auto path = folder.filePath(smooth ? "mewma.pdf" : "hotelling.pdf");
+        QString error;
+        QVERIFY2(PdfReportWriter::write_document(path, doc, &error), qPrintable(error));
+        capture_pdf(path);
+    }
+
+    void multivariate_evidence()
+    {
+        const auto table = two_sensor_data();
+        domain::AnalysisConfiguration config;
+        config.variable_columns = {0, 1};
+        const auto original = application::AnalysisService::hotelling_t2(table, config);
+        QVERIFY(original.facts.multivariate_spc.has_value());
+        auto changed = original;
+        const auto digest = application::facts_fingerprint(original.facts);
+        auto& stats = *changed.facts.multivariate_spc;
+        stats.phase = "phase2";
+        QVERIFY(application::facts_fingerprint(changed.facts) != digest);
+        stats = *original.facts.multivariate_spc;
+        stats.upper_control_limit = 1234.0;
+        QVERIFY(application::facts_fingerprint(changed.facts) != digest);
+        stats = *original.facts.multivariate_spc;
+        ++stats.out_of_control_count;
+        QVERIFY(application::facts_fingerprint(changed.facts) != digest);
+
+        config.control.subgroup_size = 4;
+        const auto variance = application::AnalysisService::generalized_variance(table, config);
+        QCOMPARE(variance.plots.size(), 1U);
+        const auto& chart = variance.plots.front();
+        QVERIFY(!chart.center.empty() && !chart.lower.empty() && !chart.upper.empty());
+        QCOMPARE(chart.source_rows.at(1), 5U);
+        QCOMPARE(variance.tables.at(1).rows.at(1).at(1), std::string("6"));
+    }
+
+    void singular_covariance_reports()
+    {
+        auto table = two_sensor_data();
+        for (auto& row : table.rows) row[1] = row[0];
+        domain::AnalysisConfiguration config;
+        config.variable_columns = {0, 1};
+        for (const bool smooth : {false, true}) {
+            const auto page = smooth ? application::AnalysisService::mewma(table, config)
+                                     : application::AnalysisService::hotelling_t2(table, config);
+            QVERIFY(!page.diagnostics.empty());
+            QCOMPARE(page.diagnostics.front().severity, domain::DiagnosticMessage::Severity::error);
+            QVERIFY(page.tables.empty() && page.plots.empty());
+            QVERIFY(!page.facts.multivariate_spc.has_value());
+            QVERIFY(page.parameter_summary.empty());
+            auto profile = domain::make_report_profile(ReportTemplateKind::engineer);
+            profile.locale.language_tag = "en-US";
+            auto doc = application::build_report_document(table, {page}, profile, {});
+            doc = application::localize_report_document(doc).document;
+            QTemporaryDir folder;
+            const auto path = folder.filePath(smooth ? "singular-mewma.pdf" : "singular-t2.pdf");
+            QString error;
+            QVERIFY2(PdfReportWriter::write_document(path, doc, &error), qPrintable(error));
+            capture_pdf(path);
+        }
+    }
+
+    void mewma_warning_keeps_results()
+    {
+        const auto table = two_sensor_data();
+        domain::AnalysisConfiguration config;
+        config.variable_columns = {0, 1};
+        const auto page = application::AnalysisService::mewma(table, config);
+        QVERIFY(page.facts.multivariate_spc.has_value());
+        QCOMPARE(page.plots.size(), 1U);
+        for (const auto kind : {ReportTemplateKind::engineer, ReportTemplateKind::audit}) {
+            auto profile = domain::make_report_profile(kind);
+            profile.locale.language_tag = "en-US";
+            auto doc = application::build_report_document(table, {page}, profile, {});
+            doc = application::localize_report_document(doc).document;
+            const auto& tables = doc.pages.at(0).visible_tables;
+            QCOMPARE(tables.at(0).rows.at(4).at(0), std::string("Limit method"));
+            QCOMPARE(tables.at(1).rows.size(), 24U);
+            QTemporaryDir folder;
+            const auto path = folder.filePath(kind == ReportTemplateKind::engineer
+                ? "warning-engineer.pdf" : "warning-audit.pdf");
+            QString error;
+            QVERIFY2(PdfReportWriter::write_document(path, doc, &error), qPrintable(error));
+            capture_pdf(path);
         }
     }
 

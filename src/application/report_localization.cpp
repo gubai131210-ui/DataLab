@@ -9189,6 +9189,7 @@ void localize_visible_tables(
         {"期望 Within", "header.expected_within"},
         {"期望 Overall", "header.expected_overall"},
         {"限方法", "metric.spc.limit_method"},
+        {"UCL 方法", "metric.spc.limit_method"},
         {"超 UCL 点数", "metric.spc.points_above_ucl"},
         {"超限", "status.out_of_control"},
         {"目标 T", "metric.cusum.target_t"},
