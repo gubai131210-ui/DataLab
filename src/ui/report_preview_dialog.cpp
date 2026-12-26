@@ -1,17 +1,45 @@
 #include "ui/report_preview_dialog.h"
 
+#include "application/report_export_service.h"
 #include "domain/report_text_catalog.h"
+#include "ui/app_ui_tr.h"
 #include "ui/page_renderer.h"
+#include "ui/pdf_style_editor.h"
 
 #include <QDialogButtonBox>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QIcon>
 #include <QLabel>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScreen>
 #include <QStringList>
+#include <QTabWidget>
 #include <QVBoxLayout>
 
 namespace {
+
+bool confirm_package_replace(QWidget* owner, const QString& selected)
+{
+    const QFileInfo pdf(selected);
+    const auto names = datalab::application::make_report_export_paths(pdf.fileName().toStdString());
+    QStringList existing;
+    for (const auto& name : {names.pdf_file_name, names.audit_json_file_name, names.manifest_file_name}) {
+        const auto path = pdf.absoluteDir().filePath(QString::fromStdString(name));
+        if (QFileInfo::exists(path)) existing.append(QDir::toNativeSeparators(path));
+    }
+    if (existing.isEmpty()) return true;
+    QMessageBox question(QMessageBox::Question, datalab::ui::ui_tr("导出 PDF"),
+        datalab::ui::ui_tr("以下同名文件将被替换，是否继续？"),
+        QMessageBox::Yes | QMessageBox::No, owner);
+    question.setTextFormat(Qt::PlainText);
+    question.setInformativeText(existing.join(QLatin1Char('\n')));
+    question.setDefaultButton(QMessageBox::No);
+    return question.exec() == QMessageBox::Yes;
+}
 
 QString tr_doc(const datalab::domain::ReportDocument& document, const char* id)
 {
@@ -140,8 +168,12 @@ ReportPreviewDialog::ReportPreviewDialog(
 {
     setWindowTitle(tr_doc(document, "ui.preview.title"));
     setWindowIcon(QIcon(QStringLiteral(":/icons/export-pdf.svg")));
-    resize(980, 720);
+    resize(QSize(1150, 770).boundedTo(screen()->availableGeometry().size() - QSize(48, 80)));
     auto* outer = new QVBoxLayout(this);
+    auto* tabs = new QTabWidget(this);
+    tabs->setObjectName(QStringLiteral("reportPreviewTabs"));
+    editor_ = new PdfStyleEditor(document, tabs);
+    tabs->addTab(editor_, datalab::ui::ui_tr("PDF 版式"));
     auto* scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
     auto* content = new QWidget(scroll);
@@ -151,10 +183,12 @@ ReportPreviewDialog::ReportPreviewDialog(
     populate_preview_layout(layout, content, document);
     layout->addStretch();
     scroll->setWidget(content);
-    outer->addWidget(scroll, 1);
+    tabs->addTab(scroll, datalab::ui::ui_tr("报告内容"));
+    outer->addWidget(tabs, 1);
     auto* buttons = new QDialogButtonBox(
         QDialogButtonBox::Cancel | QDialogButtonBox::Ok, this);
     buttons->button(QDialogButtonBox::Ok)->setText(tr_doc(document, "ui.preview.confirm"));
+    buttons->button(QDialogButtonBox::Ok)->setEnabled(editor_->can_export());
     buttons->button(QDialogButtonBox::Cancel)->setText(
         tr_doc(document, "ui.template_dialog.cancel"));
     buttons->button(QDialogButtonBox::Ok)->setIcon(
@@ -164,6 +198,30 @@ ReportPreviewDialog::ReportPreviewDialog(
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     outer->addWidget(buttons);
+}
+
+datalab::infrastructure::PdfReportStyle ReportPreviewDialog::report_style() const
+{
+    return editor_->report_style();
+}
+
+QString ReportPreviewDialog::choose_export_path()
+{
+    // Returning from the native picker keeps the same editor and cached pages.
+    while (exec() == QDialog::Accepted) {
+        QFileDialog picker(parentWidget(), datalab::ui::ui_tr("导出 PDF"),
+                           {}, QStringLiteral("PDF (*.pdf)"));
+        picker.setAcceptMode(QFileDialog::AcceptSave);
+        picker.setDefaultSuffix(QStringLiteral("pdf"));
+        picker.setOption(QFileDialog::DontConfirmOverwrite);
+        while (picker.exec() == QDialog::Accepted && !picker.selectedFiles().isEmpty()) {
+            auto selected = picker.selectedFiles().front();
+            if (!selected.endsWith(".pdf", Qt::CaseInsensitive)) selected += QStringLiteral(".pdf");
+            if (QFileInfo(selected).completeBaseName().isEmpty()) continue;
+            if (confirm_package_replace(parentWidget(), selected)) return selected;
+        }
+    }
+    return {};
 }
 
 ReportPreviewDialog::ReportPreviewDialog(

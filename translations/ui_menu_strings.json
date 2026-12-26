@@ -9,6 +9,346 @@
   ],
   "entries": [
     {
+      "id": "pdf_style.filter",
+      "zh_cn": "DataLab PDF 样式 (*.dlstyle)",
+      "en_us": "DataLab PDF style (*.dlstyle)"
+    },
+    {
+      "id": "pdf_style.preview",
+      "zh_cn": "报告页面预览",
+      "en_us": "Report page preview"
+    },
+    {
+      "id": "pdf_style.brand",
+      "zh_cn": "企业标识",
+      "en_us": "Branding"
+    },
+    {
+      "id": "pdf_style.left",
+      "zh_cn": "LOGO 在页眉左侧",
+      "en_us": "Logo on the left"
+    },
+    {
+      "id": "pdf_style.right",
+      "zh_cn": "LOGO 在页眉右侧",
+      "en_us": "Logo on the right"
+    },
+    {
+      "id": "pdf_style.first",
+      "zh_cn": "仅首页显示两处图片",
+      "en_us": "Images on first page only"
+    },
+    {
+      "id": "pdf_style.logo",
+      "zh_cn": "选择页眉 LOGO…",
+      "en_us": "Select header logo…"
+    },
+    {
+      "id": "pdf_style.icon",
+      "zh_cn": "选择页脚图标…",
+      "en_us": "Select footer icon…"
+    },
+    {
+      "id": "pdf_style.formats",
+      "zh_cn": "点击或拖入本地图片，支持 PNG、JPEG、ICO 和静态 SVG",
+      "en_us": "Click or drop a local PNG, JPEG, ICO or static SVG"
+    },
+    {
+      "id": "pdf_style.remove_logo",
+      "zh_cn": "移除页眉 LOGO",
+      "en_us": "Remove header logo"
+    },
+    {
+      "id": "pdf_style.remove_icon",
+      "zh_cn": "移除页脚图标",
+      "en_us": "Remove footer icon"
+    },
+    {
+      "id": "pdf_style.fields",
+      "zh_cn": "报告文字",
+      "en_us": "Report text"
+    },
+    {
+      "id": "pdf_style.organization",
+      "zh_cn": "单位",
+      "en_us": "Unit"
+    },
+    {
+      "id": "pdf_style.company",
+      "zh_cn": "公司或部门名称",
+      "en_us": "Company or department"
+    },
+    {
+      "id": "pdf_style.title",
+      "zh_cn": "标题",
+      "en_us": "Title"
+    },
+    {
+      "id": "pdf_style.default_title",
+      "zh_cn": "使用报告默认标题",
+      "en_us": "Default report title"
+    },
+    {
+      "id": "pdf_style.reference",
+      "zh_cn": "编号",
+      "en_us": "Ref."
+    },
+    {
+      "id": "pdf_style.example",
+      "zh_cn": "如 QA-2026-001",
+      "en_us": "e.g. QA-2026-001"
+    },
+    {
+      "id": "pdf_style.footer",
+      "zh_cn": "页脚",
+      "en_us": "Footer"
+    },
+    {
+      "id": "pdf_style.footer_example",
+      "zh_cn": "如 仅供内部评审",
+      "en_us": "e.g. For internal review"
+    },
+    {
+      "id": "pdf_style.accent",
+      "zh_cn": "页眉强调色",
+      "en_us": "Header accent"
+    },
+    {
+      "id": "pdf_style.custom",
+      "zh_cn": "自定义…",
+      "en_us": "Custom…"
+    },
+    {
+      "id": "pdf_style.load",
+      "zh_cn": "载入样式…",
+      "en_us": "Load style…"
+    },
+    {
+      "id": "pdf_style.save",
+      "zh_cn": "保存样式…",
+      "en_us": "Save style…"
+    },
+    {
+      "id": "pdf_style.reset",
+      "zh_cn": "恢复默认版式",
+      "en_us": "Restore defaults"
+    },
+    {
+      "id": "pdf_style.note",
+      "zh_cn": "样式含图片和填写的文字。分享前请核对编号与保密说明。",
+      "en_us": "Styles include images and text. Check the reference and confidentiality notice before sharing."
+    },
+    {
+      "id": "pdf_style.size",
+      "zh_cn": "A4 横向",
+      "en_us": "A4 landscape"
+    },
+    {
+      "id": "pdf_style.previous",
+      "zh_cn": "上一页",
+      "en_us": "Previous page"
+    },
+    {
+      "id": "pdf_style.next",
+      "zh_cn": "下一页",
+      "en_us": "Next page"
+    },
+    {
+      "id": "pdf_style.zoom",
+      "zh_cn": "放大查看",
+      "en_us": "Zoom in"
+    },
+    {
+      "id": "pdf_style.fit",
+      "zh_cn": "适应窗口",
+      "en_us": "Fit page"
+    },
+    {
+      "id": "pdf_style.truncated",
+      "zh_cn": "仅预览前 %1 页，导出包含全部页面。",
+      "en_us": "Preview shows the first %1 pages only. All pages will be exported."
+    },
+    {
+      "id": "pdf_style.image_filter",
+      "zh_cn": "标识图片 (*.png *.jpg *.jpeg *.ico *.svg)",
+      "en_us": "Brand images (*.png *.jpg *.jpeg *.ico *.svg)"
+    },
+    {
+      "id": "pdf_style.bad_image",
+      "zh_cn": "无法使用图片",
+      "en_us": "Cannot use this image"
+    },
+    {
+      "id": "pdf_style.bad_load",
+      "zh_cn": "无法载入样式",
+      "en_us": "Cannot load style"
+    },
+    {
+      "id": "pdf_style.bad_save",
+      "zh_cn": "无法保存样式",
+      "en_us": "Cannot save style"
+    },
+    {
+      "id": "pdf_style.oversize_row",
+      "zh_cn": "表格“%1”的表头或单行超出页面。请减少列数或缩短文字后再导出。",
+      "en_us": "The header or a row in “%1” exceeds the page. Reduce the column count or shorten the text."
+    },
+    {
+      "id": "pdf_style.oversize_caption",
+      "zh_cn": "图注过长，无法与图形放在同一页。请缩短图注后再导出。",
+      "en_us": "The caption and chart do not fit on one page. Shorten the caption."
+    },
+    {
+      "id": "pdf_style.no_fonts",
+      "zh_cn": "没有可用的报告字体，请检查系统字体。",
+      "en_us": "No report fonts are available. Check the installed fonts."
+    },
+    {
+      "id": "pdf_style.no_preview",
+      "zh_cn": "无法生成页面预览。",
+      "en_us": "Could not generate the page preview."
+    },
+    {
+      "id": "pdf_style.create_failed",
+      "zh_cn": "无法创建 PDF 报告。",
+      "en_us": "Could not create the PDF report."
+    },
+    {
+      "id": "pdf_style.write_failed",
+      "zh_cn": "PDF 分页或写入未完成，请检查保存位置和可用空间。",
+      "en_us": "PDF pagination or writing failed. Check the destination and free space."
+    },
+    {
+      "id": "pdf_style.read_error",
+      "zh_cn": "无法打开文件，请检查文件和读取权限。",
+      "en_us": "Cannot open the file. Check the file and read permissions."
+    },
+    {
+      "id": "pdf_style.file_too_large",
+      "zh_cn": "文件超过 8 MB，请先压缩图片。",
+      "en_us": "The file exceeds 8 MB. Reduce the image size first."
+    },
+    {
+      "id": "pdf_style.file_empty",
+      "zh_cn": "文件为空或读取不完整。",
+      "en_us": "File is empty or incomplete."
+    },
+    {
+      "id": "pdf_style.static_svg",
+      "zh_cn": "请使用 512 KB 以内的静态 SVG 图形，或另存为透明 PNG。",
+      "en_us": "Use static SVG artwork up to 512 KB or save it as a transparent PNG."
+    },
+    {
+      "id": "pdf_style.limits",
+      "zh_cn": "无法读取图片。请使用 PNG、JPEG 或 ICO，最长边不超过 8192 像素且总像素不超过 16777216。",
+      "en_us": "Cannot read the image. Use PNG, JPEG or ICO up to 8192 pixels per side and 16,777,216 pixels in total."
+    },
+    {
+      "id": "pdf_style.transparent",
+      "zh_cn": "图片完全透明，请选择可见的标识。",
+      "en_us": "The image is fully transparent. Choose a visible image."
+    },
+    {
+      "id": "pdf_style.invalid",
+      "zh_cn": "样式包含无效颜色、过长文字或超出限制的图片。",
+      "en_us": "The style contains an invalid color, text that is too long, or an oversized image."
+    },
+    {
+      "id": "pdf_style.encode",
+      "zh_cn": "无法保存标识图片。",
+      "en_us": "Cannot save the brand images."
+    },
+    {
+      "id": "pdf_style.save_error",
+      "zh_cn": "无法保存样式，请检查保存位置和写入权限。",
+      "en_us": "Cannot save the style. Check the destination and write permissions."
+    },
+    {
+      "id": "pdf_style.wrong_format",
+      "zh_cn": "请选择有效的 DataLab PDF 样式文件。",
+      "en_us": "Select a valid DataLab PDF style file."
+    },
+    {
+      "id": "pdf_style.missing_text",
+      "zh_cn": "样式缺少文字字段。",
+      "en_us": "Text fields are missing from the style."
+    },
+    {
+      "id": "pdf_style.corrupt",
+      "zh_cn": "样式中的图片已损坏或超出尺寸限制。",
+      "en_us": "The style contains damaged or oversized images."
+    },
+    {
+      "id": "pdf_style.contents",
+      "zh_cn": "报告内容",
+      "en_us": "Report contents"
+    },
+    {
+      "id": "pdf_style.tab",
+      "zh_cn": "PDF 版式",
+      "en_us": "PDF layout"
+    },
+    {
+      "id": "pdf_style.conflict",
+      "zh_cn": "导出文件不完整，或目标文件名冲突。请检查保存位置。",
+      "en_us": "Export files are incomplete or destination names conflict. Check the destination."
+    },
+    {
+      "id": "pdf_style.restore",
+      "zh_cn": "未能完整恢复旧报告，备份文件保留在 %1",
+      "en_us": "Some previous files could not be restored. Backups are in %1"
+    },
+    {
+      "id": "pdf_style.busy",
+      "zh_cn": "未能替换报告，已保留原文件。请关闭占用文件的程序或更换保存位置。",
+      "en_us": "Could not replace the report. The originals are intact. Close the files or choose another destination."
+    },
+    {
+      "id": "pdf_style.sidecar",
+      "zh_cn": "无法写入报告配套文件，请检查写入权限及剩余空间。",
+      "en_us": "Cannot write the report companion files. Check permissions and available space."
+    },
+    {
+      "id": "pdf_style.replace",
+      "zh_cn": "以下同名文件将被替换，是否继续？",
+      "en_us": "Replace the following existing files?"
+    },
+    {
+      "id": "pdf_style.empty",
+      "zh_cn": "没有分析",
+      "en_us": "No results"
+    },
+    {
+      "id": "pdf_style.run",
+      "zh_cn": "请先运行分析。",
+      "en_us": "Run an analysis first."
+    },
+    {
+      "id": "pdf_style.failed",
+      "zh_cn": "导出失败",
+      "en_us": "Export failed"
+    },
+    {
+      "id": "pdf_style.failed_body",
+      "zh_cn": "导出失败。",
+      "en_us": "Export failed."
+    },
+    {
+      "id": "pdf_style.manifest",
+      "zh_cn": "报告与 manifest 一致性校验失败：%1",
+      "en_us": "Report and manifest consistency check failed. %1"
+    },
+    {
+      "id": "pdf_style.report",
+      "zh_cn": "PDF 报告",
+      "en_us": "PDF report"
+    },
+    {
+      "id": "pdf_style.done",
+      "zh_cn": "PDF / audit JSON / manifest 已导出（PDF/A=%1，PDF/UA=%2）。",
+      "en_us": "PDF, audit JSON and manifest exported (PDF/A=%1, PDF/UA=%2)."
+    },
+    {
       "id": "rolling.menu",
       "zh_cn": "局部异常筛查…",
       "en_us": "Local outlier screening…"

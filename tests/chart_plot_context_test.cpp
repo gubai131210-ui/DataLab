@@ -8,6 +8,9 @@ class ChartPlotContextTest final : public QObject {
 
 private slots:
     void histogramMapperMatchesRendererYRange();
+    void histogramLimitsRespectScaleAndOverrides();
+    void histogramCurveFollowsSeriesAppearance();
+    void histogramAutoRangeIncludesVisiblePeak();
     void histogramBinDataXMapsToCorrectIndex();
     void controlMapperIncludesLimitSeries();
     void controlMapperUsesRealDataRangeNotDefault();
@@ -29,6 +32,81 @@ void ChartPlotContextTest::histogramMapperMatchesRendererYRange()
     QVERIFY(context.valid);
     QCOMPARE(context.mapper.y_min(), 0.0);
     QCOMPARE(context.mapper.y_max(), 11.5);
+}
+
+void ChartPlotContextTest::histogramLimitsRespectScaleAndOverrides()
+{
+    ChartModel model;
+    model.kind = ChartKind::Histogram;
+    model.histogram_edges = {19.98, 20.0, 20.02};
+    model.histogram_counts = {20, 30};
+    model.lsl = 19.965;
+    model.usl = 20.035;
+    const QRectF area(0, 0, 640, 360);
+    const auto full = build_histogram_plot_context(model, area);
+    QVERIFY(full.valid && full.mapper.x_min() < *model.lsl && full.mapper.x_max() > *model.usl);
+    QCOMPARE(full.mapper.to_data(full.mapper.to_pixel(20.01, 3)).x(), 20.01);
+    model.target = 500.0;
+    const auto distant = build_histogram_plot_context(model, area);
+    QCOMPARE(distant.mapper.x_max(), full.mapper.x_max());
+    model.x_min = 19.99;
+    model.x_max = 20.01;
+    const auto limited = build_histogram_plot_context(model, area);
+    QCOMPARE(limited.mapper.x_min(), 19.99);
+    QCOMPARE(limited.mapper.x_max(), 20.01);
+}
+
+void ChartPlotContextTest::histogramAutoRangeIncludesVisiblePeak()
+{
+    ChartModel model;
+    model.kind = ChartKind::Histogram;
+    model.histogram_edges = {0, 1, 2, 3, 4};
+    model.histogram_counts = {25, 25, 25, 25};
+    model.process_mean = 2.0;
+    model.within_sigma = 0.5;
+    model.series.resize(1);
+    const auto upper = [&] {
+        return build_histogram_plot_context(model, QRectF(0, 0, 640, 360)).mapper.y_max();
+    };
+    QCOMPARE(upper(), 79.78845608028654 * 1.15);
+    model.lsl = -2.0;
+    model.usl = 7.0;
+    QCOMPARE(upper(), 79.78845608028654 * 1.15);
+    model.series[0].style.visible = false;
+    QCOMPARE(upper(), 25 * 1.15);
+    model.series[0].style.visible = true;
+    model.y_max = 50;
+    QCOMPARE(upper(), 50.0);
+}
+
+void ChartPlotContextTest::histogramCurveFollowsSeriesAppearance()
+{
+    ChartModel model;
+    model.kind = ChartKind::Histogram;
+    model.histogram_edges = {0, 1, 2, 3};
+    model.histogram_counts = {3, 7, 2};
+    model.process_mean = 1.5;
+    model.within_sigma = 0.8;
+    model.show_legend = false;
+    model.series.resize(1);
+    model.series.front().style.color = "#ed11e9";
+    model.series.front().style.line_width = 3;
+    const auto has_curve = [&] {
+        const auto image = ChartRenderer::render_to_pixmap(model, QSize(640, 400), 1.0).toImage();
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                const auto pixel = image.pixelColor(x, y);
+                if (pixel.red() > 190 && pixel.blue() > 190 && pixel.green() < 80) return true;
+            }
+        }
+        return false;
+    };
+    QVERIFY(has_curve());
+    model.series.front().style.visible = false;
+    QVERIFY(!has_curve());
+    model.series.front().style.visible = true;
+    model.series.front().style.opacity = 0.0;
+    QVERIFY(!has_curve());
 }
 
 void ChartPlotContextTest::histogramBinDataXMapsToCorrectIndex()

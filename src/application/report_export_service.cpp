@@ -36,16 +36,19 @@ ReportExportPaths make_report_export_paths(const std::string& pdf_base_name)
 {
     ReportExportPaths paths;
     std::string base = pdf_base_name;
+    std::string suffix = ".pdf";
     if (base.size() >= 4) {
-        const std::string lower = base.substr(base.size() - 4);
-        if (lower == ".pdf" || lower == ".PDF") {
-            base = base.substr(0, base.size() - 4);
+        auto lower = base.substr(base.size() - 4);
+        for (auto& ch : lower) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (lower == ".pdf") {
+            suffix = base.substr(base.size() - 4);
+            base.resize(base.size() - 4);
         }
     }
     if (base.empty()) {
         base = "datalab_report";
     }
-    paths.pdf_file_name = base + ".pdf";
+    paths.pdf_file_name = base + suffix;
     paths.audit_json_file_name = base + ".audit.json";
     paths.manifest_file_name = base + ".manifest.json";
     return paths;

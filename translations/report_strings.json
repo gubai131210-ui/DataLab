@@ -104,8 +104,8 @@
     },
     {
       "id": "report.pdfa_banner",
-      "zh_cn": "PDF/A：not_validated    PDF/UA：unsupported（QPainter 路径；未接入验证器，不得宣称合规）",
-      "en_us": "PDF/A: not_validated    PDF/UA: unsupported (QPainter path; no validator; do not claim compliance)"
+      "zh_cn": "本报告未经 PDF/A 验证。当前导出方式不支持 PDF/UA。",
+      "en_us": "This report has not been validated for PDF/A. PDF/UA is unsupported."
     },
     {
       "id": "report.no_results",
@@ -6129,8 +6129,8 @@
     },
     {
       "id": "body.honesty.gap",
-      "zh_cn": "本页部分分析正文仍可能保留源语言；已覆盖报告壳层、关键表题、可见性限制句、可靠性/DOE/能力门禁固定解释句与部分诊断；catalog↔Linguist .ts/.qm 镜像已同步；主菜单、分析命令 menu/title/group、分析设置对话框角色/输入/chrome 已走 DataLabUi tr()；动态拼接解释句已加深 DOE/MSA/可靠性/CIF/Fine-Gray/RSM/控制图/σ/t·Z/正态性/属性能力/异常值/相关/OC/等价性/ANOM/比例/泊松率/Box-Cox/功效与样本量/预测 MAPE·MASE/回归 R²·VIF/ANOVA·Tukey 与常用表分析；其余动态句与部分占位/帮助文案仍未全量双语。",
-      "en_us": "Parts of this analysis body may still be in the source language; report shell, key table titles, visibility limitation bullets, fixed reliability/DOE/capability-gate interpretation sentences, and selected diagnostics are covered; catalog↔Linguist .ts/.qm mirrors are synced; main menus, analysis command menu/title/group labels, and analysis-setup dialog roles/inputs/chrome use DataLabUi tr(); dynamic interpretation deepen covers DOE/MSA/reliability/CIF/Fine-Gray/RSM/control charts/σ/t·Z/normality/attribute capability/outliers/correlation/OC/equivalence/ANOM/proportion/Poisson-rate/Box-Cox/power-sample-size/forecast MAPE·MASE/regression R²·VIF/ANOVA·Tukey plus common tabular fixed bullets; remaining dynamic sentences and some placeholders/help text are not fully bilingual yet."
+      "zh_cn": "部分分析说明可能保留原文。对外发送前，请核对术语、单位和结论。",
+      "en_us": "Some analysis notes may appear in the source language. Check terminology, units and conclusions before sharing."
     },
     {
       "id": "status.triggered",

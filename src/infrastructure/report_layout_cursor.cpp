@@ -1,6 +1,6 @@
 #include "report_layout_cursor.h"
 
-#include <QFontMetricsF>
+#include <QTextLayout>
 
 ReportLayoutCursor::ReportLayoutCursor(const QRectF& page_rect, double line_spacing)
     : page_rect_(page_rect)
@@ -9,14 +9,36 @@ ReportLayoutCursor::ReportLayoutCursor(const QRectF& page_rect, double line_spac
 {
 }
 
+QTextOption ReportLayoutCursor::text_options(Qt::Alignment alignment)
+{
+    QTextOption option(alignment);
+    option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    return option;
+}
+
+double ReportLayoutCursor::wrapped_height(
+    const QString& text, const QFont& font, const QPaintDevice* device, double width)
+{
+    auto paragraph = text;
+    paragraph.replace(QLatin1Char('\n'), QChar::LineSeparator);
+    QTextLayout layout(paragraph, font, device);
+    layout.setTextOption(text_options());
+    layout.beginLayout();
+    double height = 0.0;
+    for (;;) {
+        auto row = layout.createLine();
+        if (!row.isValid()) break;
+        row.setLineWidth(qMax(1.0, width));
+        height += row.height();
+    }
+    layout.endLayout();
+    return height;
+}
+
 double ReportLayoutCursor::measure_text(
     const QString& text, const QFont& font, const QPaintDevice* device, double indent) const
 {
-    const QFontMetricsF metrics(font, device);
-    return metrics.boundingRect(
-        QRectF(0.0, 0.0, qMax(1.0, page_rect_.width() - indent), 100000.0),
-        Qt::TextWordWrap,
-        text).height() + line_spacing_;
+    return wrapped_height(text, font, device, page_rect_.width() - indent) + line_spacing_;
 }
 
 void ReportLayoutCursor::advance(double height)

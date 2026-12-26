@@ -48,6 +48,14 @@ void chart_set_pan_offset(ChartModel& model, const QRectF& plot, const QPointF& 
 void chart_apply_custom_y_range(double& y_min, double& y_max, const ChartModel& model);
 void chart_apply_custom_x_range(double& x_min, double& x_max, const ChartModel& model);
 
+struct HistogramCurve {
+    double mean;
+    double sigma;
+    double frequency_scale;
+    double frequency(double x) const;
+};
+
+std::optional<HistogramCurve> histogram_curve(const ChartModel& model, std::size_t index);
 ChartPlotContext build_histogram_plot_context(const ChartModel& model, const QRectF& area);
 ChartPlotContext build_control_plot_context(const ChartModel& model, const QRectF& area);
 ChartPlotContext build_scatter_plot_context(const ChartModel& model, const QRectF& area);

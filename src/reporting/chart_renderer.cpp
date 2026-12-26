@@ -279,6 +279,79 @@ void draw_title_and_axes(
     painter.restore();
 }
 
+std::vector<std::size_t> observation_ticks(const ChartPlotContext& context,
+                                           const ChartModel& model, double spacing)
+{
+    const auto& mapper = context.mapper;
+    const auto count = model.values.size();
+    const double range = mapper.x_max() - mapper.x_min();
+    if (!count || !(range > 0) || !std::isfinite(range)) return {};
+    const auto slots_count = std::size_t(std::clamp(context.plot.width() / spacing, 1.0, double(count)));
+    std::vector<std::size_t> ticks;
+    if (model.x_values.empty()) {
+        const double scale = range / slots_count;
+        const double magnitude = std::pow(10.0, std::floor(std::log10(std::max(1.0, scale))));
+        const double unit = scale / magnitude;
+        const double step = (unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 5 ? 5 : 10) * magnitude;
+        const auto stride = std::size_t(std::clamp(step, 1.0, double(count)));
+        ticks.push_back(0);
+        for (std::size_t n = std::max<std::size_t>(2, stride); n <= count; n += stride) {
+            ticks.push_back(n - 1);
+        }
+        return ticks;
+    }
+    // Subgroup plots have multiple observations per x. Sample screen positions,
+    // preserving real coordinates and left-to-right order even for unsorted rows.
+    ticks.assign(slots_count + 1, count);
+    for (std::size_t i = 0; i < std::min(count, model.x_values.size()); ++i) {
+        const double x = model.x_values[i];
+        if (!std::isfinite(x) || x < mapper.x_min() || x > mapper.x_max()) continue;
+        const double scaled = (x - mapper.x_min()) / range * slots_count;
+        const auto bucket = std::min(slots_count, std::size_t(std::round(scaled)));
+        auto& selected = ticks[bucket];
+        const double target = mapper.x_min() + range * (double(bucket) / slots_count);
+        if (selected == count || std::abs(x - target) < std::abs(model.x_values[selected] - target)) {
+            selected = i;
+        }
+    }
+    ticks.erase(std::remove(ticks.begin(), ticks.end(), count), ticks.end());
+    return ticks;
+}
+
+void draw_observation_ticks(QPainter& painter, const ChartPlotContext& context,
+                            const ChartModel& model)
+{
+    if (model.values.empty()) return;
+    const auto& plot = context.plot;
+    const auto& mapper = context.mapper;
+    painter.save();
+    QFont font = painter.font();
+    font.setPointSize(std::max(6, model.axis_font_size - 1));
+    font.setBold(false);
+    painter.setFont(font);
+    const QFontMetricsF metrics(font, painter.device());
+    const double spacing = std::max(36.0, metrics.horizontalAdvance(QString::number(model.values.size())) + 10);
+    double last = plot.left() - 48;
+    for (const auto i : observation_ticks(context, model, spacing)) {
+        const double v = model.x_values.empty() ? static_cast<double>(i) : model.x_values[i];
+        if (v < mapper.x_min() || v > mapper.x_max()) continue;
+        const double x = mapper.to_pixel(v, mapper.y_min()).x();
+        // Phase names are point annotations. Repeating them on this axis
+        // would hide the observation number needed to trace an alarm.
+        const auto text = model.x_values.empty() ? QString::number(i + 1)
+                                                 : QString::number(v, 'g', 12);
+        const double width = std::min(80.0, metrics.horizontalAdvance(text) + 4);
+        if (x - width / 2 < last + 3) continue;
+        painter.setPen(theme_colors(model).axis);
+        painter.drawLine(QPointF(x, plot.bottom()), QPointF(x, plot.bottom() + 3));
+        painter.setPen(theme_colors(model).muted_text);
+        painter.drawText(QRectF(x - width / 2, plot.bottom() + 3, width, 14),
+                         Qt::AlignCenter, metrics.elidedText(text, Qt::ElideRight, width));
+        last = x + width / 2;
+    }
+    painter.restore();
+}
+
 void render_control(QPainter& painter, const QRectF& area, const ChartModel& model)
 {
     const ChartSeries* first_series = nullptr;
@@ -329,6 +402,8 @@ void render_control(QPainter& painter, const QRectF& area, const ChartModel& mod
     painter.setPen(QPen(theme_colors(model).axis, 1.2));
     painter.drawLine(plot.bottomLeft(), plot.topLeft());
     painter.drawLine(plot.bottomLeft(), plot.bottomRight());
+
+    draw_observation_ticks(painter, plot_context, model);
 
     const auto draw_right_label = [&](const std::vector<double>& line,
                                       const QString& prefix,
@@ -904,6 +979,103 @@ void render_probability(QPainter& painter, const QRectF& area, const ChartModel&
     draw_title_and_axes(painter, area, plot, model);
 }
 
+std::vector<double> histogram_scale_ticks(double low, double high, int count, bool frequency)
+{
+    const double span = high - low;
+    if (!(span > 0) || !std::isfinite(span) || count <= 0) return {};
+    const double step = span / count;
+    const double base = std::pow(10.0, std::floor(std::log10(step)));
+    if (!(base > 0)) return {};
+    const double ratio = step / base;
+    double tick = (ratio < 1.5 ? 1 : ratio < 3.5 ? 2 : ratio < 7.5 ? 5 : 10) * base;
+    // Frequencies represent counts. Only show fractions for a sub-unit zoom.
+    if (frequency && span >= 1) tick = std::max(1.0, tick);
+    const double origin = std::ceil(low / tick) * tick;
+    std::vector<double> ticks;
+    for (int i = 0; i <= 2 * count; ++i) {
+        const double value = origin + i * tick;
+        if (!std::isfinite(value) || value > high) break;
+        if (!ticks.empty() && value <= ticks.back()) continue;
+        ticks.push_back(std::abs(value) < tick * 1e-8 ? 0.0 : value);
+    }
+    return ticks;
+}
+
+void draw_histogram_ticks(QPainter& painter, const ChartPlotContext& context, const ChartModel& model)
+{
+    const auto& mapper = context.mapper;
+    const auto& plot = context.plot;
+    const int count = std::clamp(int(plot.width() / 58), 2, 10);
+    double previous = plot.left() - 45;
+    for (double value : histogram_scale_ticks(mapper.x_min(), mapper.x_max(), count, false)) {
+        const auto point = mapper.to_pixel(value, mapper.y_min());
+        const auto label = QString::number(value, 'g', 12);
+        const double width = QFontMetricsF(painter.font(), painter.device()).horizontalAdvance(label) + 4;
+        const double x = point.x() - width / 2;
+        if (x < previous + 6) continue;
+        painter.setPen(theme_colors(model).axis);
+        painter.drawLine(point, point + QPointF(0, 3));
+        painter.setPen(theme_colors(model).muted_text);
+        painter.drawText(QRectF(x, point.y() + 3, width, 14), Qt::AlignCenter, label);
+        previous = x + width;
+    }
+}
+
+void draw_histogram_curve(QPainter& painter, const ChartPlotContext& context,
+                          const ChartModel& model, std::size_t index, double& legend_y)
+{
+    const auto curve = histogram_curve(model, index);
+    if (!curve) return;
+    const ChartSeries* series = index < model.series.size() ? &model.series[index] : nullptr;
+    const QColor color = series ? series_color(*series) : QColor(index == 0 ? "#455a64" : "#c62828");
+    const auto pattern = series ? qt_line_style(series->style.line_style)
+                                : index == 0 ? Qt::DashLine : Qt::SolidLine;
+    const auto width = series ? series->style.line_width : index == 0 ? 1.2 : 1.4;
+    const auto& mapper = context.mapper;
+    const double peak = std::clamp(curve->mean, mapper.x_min(), mapper.x_max());
+    const double start = std::max(mapper.x_min(), peak - 7 * curve->sigma);
+    const double stop = std::min(mapper.x_max(), peak + 7 * curve->sigma);
+    QPainterPath path;
+    for (int step = 0; step <= 160; ++step) {
+        const double x = step < 80 ? start + (peak - start) * (step / 80.0)
+                                   : peak + (stop - peak) * ((step - 80) / 80.0);
+        const auto point = mapper.to_pixel(x, curve->frequency(x));
+        if (!std::isfinite(point.x()) || !std::isfinite(point.y())) continue;
+        if (path.elementCount() == 0) path.moveTo(point);
+        else path.lineTo(point);
+    }
+    painter.save();
+    painter.setClipRect(context.plot, Qt::IntersectClip);
+    painter.setPen(QPen(color, width, pattern));
+    painter.drawPath(path);
+    painter.restore();
+    if (!model.show_legend) return;
+    const auto name = series ? series->label : index == 0 ? QStringLiteral("Within") : QStringLiteral("Overall");
+    if (name.isEmpty()) return;
+    const QFontMetricsF metrics(painter.font(), painter.device());
+    painter.setPen(color);
+    painter.drawText(QRectF(context.plot.right() + 6, legend_y, 88, 16),
+                     Qt::AlignLeft | Qt::AlignVCenter,
+                     metrics.elidedText(QStringLiteral("— ") + name, Qt::ElideRight, 88));
+    legend_y += 16;
+}
+
+void draw_frequency_label(QPainter& painter, QPointF right, double value)
+{
+    // Five significant digits collapse, for example, 100000 and 100001
+    // to the same label when the operator zooms into a high-volume bin.
+    const QString label = std::trunc(value) == value && std::abs(value) <= 1e15
+        ? QString::number(value, 'f', 0) : QString::number(value, 'g', 15);
+    const QFontMetricsF metrics(painter.font(), painter.device());
+    const double width = metrics.horizontalAdvance(label) + 1;
+    const double scale = std::min(1.0, 52.0 / width);
+    painter.save();
+    painter.translate(right);
+    painter.scale(scale, scale);
+    painter.drawText(QPointF(-width, (metrics.ascent() - metrics.descent()) / 2), label);
+    painter.restore();
+}
+
 void render_histogram(QPainter& painter, const QRectF& area, const ChartModel& model)
 {
     if (model.histogram_counts.empty() || model.histogram_edges.size() < 2) {
@@ -912,32 +1084,30 @@ void render_histogram(QPainter& painter, const QRectF& area, const ChartModel& m
         return;
     }
     const ChartPlotContext context = build_histogram_plot_context(model, area);
+    if (!context.valid || context.plot.isEmpty()) return;
+    painter.save();
+    painter.setClipRect(area, Qt::IntersectClip);
+    QFont labels = painter.font();
+    labels.setPointSize(std::max(6, model.axis_font_size - 1));
+    labels.setBold(false);
+    painter.setFont(labels);
     const QRectF plot = context.plot;
     const ChartCoordinateMapper& mapper = context.mapper;
     const double x_min = model.histogram_edges.front();
-    const double x_max = model.histogram_edges.back();
-    double label_y_max = *std::max_element(
-        model.histogram_counts.begin(), model.histogram_counts.end());
-    if (label_y_max <= 0.0) {
-        label_y_max = 1.0;
-    }
-    label_y_max *= 1.15;
-
-    for (int tick = 0; tick <= 5; ++tick) {
-        const double value = label_y_max * static_cast<double>(tick) / 5.0;
+    const int divisions = std::clamp(int(plot.height() / 34), 2, 5);
+    for (double value : histogram_scale_ticks(mapper.y_min(), mapper.y_max(), divisions, true)) {
         const QPointF point = mapper.to_pixel(x_min, value);
         if (model.show_grid) {
             painter.setPen(QPen(theme_colors(model).grid, 1.0));
             painter.drawLine(QPointF(plot.left(), point.y()), QPointF(plot.right(), point.y()));
         }
         painter.setPen(theme_colors(model).muted_text);
-        painter.drawText(QRectF(area.left(), point.y() - 9.0, 52.0, 18.0),
-                         Qt::AlignRight | Qt::AlignVCenter,
-                         QString::number(value, 'g', 5));
+        draw_frequency_label(painter, QPointF(area.left() + 52.0, point.y()), value);
     }
     painter.setPen(QPen(theme_colors(model).axis, 1.2));
     painter.drawLine(plot.bottomLeft(), plot.topLeft());
     painter.drawLine(plot.bottomLeft(), plot.bottomRight());
+    draw_histogram_ticks(painter, context, model);
 
     painter.save();
     painter.setClipRect(plot, Qt::IntersectClip);
@@ -959,90 +1129,47 @@ void render_histogram(QPainter& painter, const QRectF& area, const ChartModel& m
     }
 
     painter.restore();
+
+    // The plot may be zoomed or have explicit limits. Keep all drawing inside
+    // the plot, and retain the exact reference value even when the line is off scale.
+    double legend_y = plot.top() + 2.0;
     const auto draw_spec = [&](std::optional<double> value, const QColor& color, const QString& label) {
-        if (!value.has_value()) {
-            return;
+        if (!value || !std::isfinite(*value)) return;
+        const bool visible = *value >= mapper.x_min() && *value <= mapper.x_max();
+        if (visible) {
+            const double x = mapper.to_pixel(*value, 0).x();
+            painter.setPen(QPen(color, 1.4, Qt::DashLine));
+            painter.drawLine(QPointF(x, plot.top()), QPointF(x, plot.bottom()));
         }
-        painter.setPen(QPen(color, 1.4, Qt::DashLine));
-        const QPointF top = mapper.to_pixel(*value, label_y_max);
-        const QPointF bottom = mapper.to_pixel(*value, 0.0);
-        painter.drawLine(top, bottom);
-        painter.drawText(top + QPointF(3.0, 12.0), label);
+        const QString direction = visible ? QString()
+            : *value < mapper.x_min() ? QStringLiteral("← ") : QStringLiteral("→ ");
+        const auto note = direction + label + QStringLiteral(" ") + QString::number(*value, 'g', 10);
+        painter.setPen(color);
+        const QRectF slot(plot.right() + 6, legend_y, area.right() - plot.right() - 8, 16);
+        const QFontMetricsF metrics(painter.font(), painter.device());
+        const double scale = std::min(1.0, slot.width() / (metrics.horizontalAdvance(note) + 2));
+        painter.save();
+        painter.translate(slot.left(), slot.center().y());
+        painter.scale(scale, scale);
+        painter.drawText(QPointF(0, (metrics.ascent() - metrics.descent()) / 2), note);
+        painter.restore();
+        legend_y += 16;
     };
-    draw_spec(model.lsl, QColor("#d32f2f"), QStringLiteral("LSL"));
-    draw_spec(model.usl, QColor("#d32f2f"), QStringLiteral("USL"));
+    draw_spec(model.lsl, QColor("#c23f38"), QStringLiteral("LSL"));
+    draw_spec(model.usl, QColor("#c23f38"), QStringLiteral("USL"));
     const QString target_label =
         model.center_label.isEmpty() || model.center_label == QStringLiteral("CL")
             ? QStringLiteral("Target")
             : model.center_label;
     draw_spec(model.target, QColor("#6a1b9a"), target_label);
 
-    if (model.process_mean.has_value() && model.within_sigma.has_value() && *model.within_sigma > 0.0) {
-        painter.setPen(QPen(QColor("#455a64"), 1.2, Qt::DashLine));
-        QPainterPath within;
-        for (int step = 0; step <= 80; ++step) {
-            const double x = x_min + (x_max - x_min) * step / 80.0;
-            const double density = datalab::domain::statistics::normal_pdf(
-                x, *model.process_mean, *model.within_sigma);
-            const double y = density * (x_max - x_min) / static_cast<double>(model.histogram_counts.size())
-                * static_cast<double>(model.values.size());
-            const QPointF point = mapper.to_pixel(x, y);
-            if (step == 0) {
-                within.moveTo(point);
-            } else {
-                within.lineTo(point);
-            }
-        }
-        painter.drawPath(within);
-    }
-    if (model.process_mean.has_value() && model.overall_sigma.has_value() && *model.overall_sigma > 0.0) {
-        painter.setPen(QPen(QColor("#c62828"), 1.4));
-        QPainterPath overall;
-        for (int step = 0; step <= 80; ++step) {
-            const double x = x_min + (x_max - x_min) * step / 80.0;
-            const double density = datalab::domain::statistics::normal_pdf(
-                x, *model.process_mean, *model.overall_sigma);
-            const double y = density * (x_max - x_min) / static_cast<double>(model.histogram_counts.size())
-                * static_cast<double>(model.values.size());
-            const QPointF point = mapper.to_pixel(x, y);
-            if (step == 0) {
-                overall.moveTo(point);
-            } else {
-                overall.lineTo(point);
-            }
-        }
-        painter.drawPath(overall);
-    }
-    if (model.show_legend) {
-        painter.setFont(QFont(QStringLiteral("Microsoft YaHei"), model.legend_font_size));
-        double legend_y = plot.top() + 4.0;
-        const auto draw_curve_legend = [&](const QString& label, const QColor& color) {
-            if (label.isEmpty()) {
-                return;
-            }
-            painter.setPen(color);
-            painter.drawText(QRectF(plot.right() - 118.0, legend_y, 110.0, 16.0),
-                             Qt::AlignRight | Qt::AlignVCenter,
-                             QStringLiteral("— ") + label);
-            legend_y += 15.0;
-        };
-        if (!model.series.empty()) {
-            for (const ChartSeries& series : model.series) {
-                if (!chart_series_is_visible(series.style) || series.label.isEmpty()) {
-                    continue;
-                }
-                draw_curve_legend(series.label, QColor(series.style.color));
-            }
-        } else {
-            if (model.within_sigma.has_value() && *model.within_sigma > 0.0) {
-                draw_curve_legend(QStringLiteral("Within"), QColor("#455a64"));
-            }
-            if (model.overall_sigma.has_value() && *model.overall_sigma > 0.0) {
-                draw_curve_legend(QStringLiteral("Overall"), QColor("#c62828"));
-            }
-        }
-    }
+    labels.setPointSize(std::max(6, model.legend_font_size));
+    painter.setFont(labels);
+    legend_y += 4;
+    draw_histogram_curve(painter, context, model, 0, legend_y);
+    draw_histogram_curve(painter, context, model, 1, legend_y);
     draw_title_and_axes(painter, area, plot, model);
+    painter.restore();
 }
 
 void render_boxplot(QPainter& painter, const QRectF& area, const ChartModel& model)

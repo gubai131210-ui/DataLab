@@ -498,6 +498,10 @@ add_library(datalab_infrastructure STATIC
     src/infrastructure/database/import_plan_serialization.h
     src/infrastructure/pdf_report_writer.cpp
     src/infrastructure/pdf_report_writer.h
+    src/infrastructure/pdf_report_style.cpp
+    src/infrastructure/pdf_report_style.h
+    src/infrastructure/pdf_page_frame.cpp
+    src/infrastructure/pdf_page_frame.h
     src/infrastructure/pdf_text_file.h
     src/infrastructure/report_serialization.cpp
     src/infrastructure/report_serialization.h
@@ -533,6 +537,7 @@ target_link_libraries(datalab_infrastructure
         datalab_reporting
         Qt6::Sql
         Qt6::Network
+        Qt6::Svg
         datalab_miniz
 )
 
@@ -577,6 +582,8 @@ add_library(datalab_ui STATIC
     src/ui/worksheet_view.h
     src/ui/report_preview_dialog.cpp
     src/ui/report_preview_dialog.h
+    src/ui/pdf_style_editor.cpp
+    src/ui/pdf_style_editor.h
     src/ui/report_template_dialog.cpp
     src/ui/report_template_dialog.h
     src/ui/chart_presentation.h
@@ -1143,6 +1150,8 @@ add_datalab_test(
 )
 
 add_datalab_test(pdf_layout_test tests/pdf_layout_test.cpp datalab_infrastructure datalab_reporting)
+add_datalab_test(pdf_branding_test tests/pdf_branding_test.cpp datalab_ui datalab_application datalab_infrastructure)
+set_tests_properties(pdf_branding_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
 
 qt_add_executable(minitab_formula_golden_test
     tests/minitab_formula_golden_test.cpp

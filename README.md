@@ -32,6 +32,19 @@ DataLab 现作为开源项目向公众开放，包含可离线使用的独立分
 - **复用项目和模型**　将工作表、清洗记录和结果页保存为 `.dlab` 项目。正则化回归模型可单独保存为 JSON，载入新批次后导出逐行预测值。
 - **生成报告**　通过 **文件 → 导出 PDF** 选择中文或英文。客户版突出结论和主图，工程师版保留参数与统计表，审计版补充数据来源和筛选记录。
 
+### 把分析结果做成公司报告
+
+在 **PDF 版式** 中，把本地图片拖到 **选择页眉 LOGO** 和 **选择页脚图标** 上。填写单位、报告标题、编号和页脚说明，选好强调色后翻页检查。可以将图片放在每一页，也可以只在首页使用。报告超过 8 页时预览前 8 页，导出保留全部页面。
+
+![DataLab 中文 PDF 版式编辑器，左侧设置企业标识，右侧预览轴径过程能力报告](docs/images/pdf-reports/editor-zh.png)
+
+| 想先试什么 | 示例与说明 |
+| --- | --- |
+| 套用样式 | 下载[通用样式](docs/examples/pdf-reports/DataLab-teal.dlstyle)，在 **载入样式** 中打开，替换示例图片后另存。文件内含图片和填写的文字，分享前请核对编号和保密说明。 |
+| 看实际导出效果 | 同一组模拟轴径数据的[客户版](docs/examples/pdf-reports/DataLab-customer-zh-CN.pdf)、[中文工程师版](docs/examples/pdf-reports/DataLab-shaft-zh-CN.pdf)、[英文工程师版](docs/examples/pdf-reports/DataLab-shaft-en-US.pdf) |
+| 核对计算和版式 | [直方图改进前后对照、跨页表格与中英文验证](docs/research/pdf-branding-2026-12-26.md) |
+| 了解后续算法方向 | [历史基准监控、工艺变点、时间前推验证和预测区间的离线实验](docs/research/monitoring-roadmap-2026-12-26.md)。这些候选方案还未加入桌面菜单。 |
+
 <details>
 <summary>第一次使用 · 用 125 条活塞环直径记录做一次过程能力分析</summary>
 

@@ -1,5 +1,6 @@
 #include "reporting/chart_plot_context.h"
 
+#include "domain/statistics/normal_distribution.h"
 #include "reporting/chart_geometry.h"
 #include "reporting/chart_series_contract.h"
 
@@ -123,6 +124,30 @@ void chart_apply_custom_x_range(double& x_min, double& x_max, const ChartModel& 
     }
 }
 
+double HistogramCurve::frequency(double x) const
+{
+    return datalab::domain::statistics::normal_pdf(x, mean, sigma) * frequency_scale;
+}
+
+std::optional<HistogramCurve> histogram_curve(const ChartModel& model, std::size_t index)
+{
+    if (index > 1 || !model.process_mean || !std::isfinite(*model.process_mean)
+        || model.histogram_edges.size() < 2 || model.histogram_counts.empty()) return std::nullopt;
+    const auto sigma = index == 0 ? model.within_sigma : model.overall_sigma;
+    if (!sigma || !std::isfinite(*sigma) || *sigma <= 0) return std::nullopt;
+    if (index < model.series.size()) {
+        const auto& style = model.series[index].style;
+        if (!chart_series_is_visible(style) || !(style.line_width > 0)) return std::nullopt;
+    }
+    // Extending the axis to include specifications must not change the bin
+    // width that converts a density to expected frequency.
+    const double bin = (model.histogram_edges.back() - model.histogram_edges.front())
+        / static_cast<double>(model.histogram_counts.size());
+    const double count = std::accumulate(model.histogram_counts.begin(), model.histogram_counts.end(), 0.0);
+    if (!std::isfinite(bin * count) || !(bin * count > 0)) return std::nullopt;
+    return HistogramCurve{*model.process_mean, *sigma, bin * count};
+}
+
 ChartPlotContext build_histogram_plot_context(const ChartModel& model, const QRectF& area)
 {
     ChartPlotContext context;
@@ -131,10 +156,36 @@ ChartPlotContext build_histogram_plot_context(const ChartModel& model, const QRe
     }
     context.plot = chart_plot_area(area, ChartKind::Histogram);
     context.mapper = ChartCoordinateMapper(context.plot);
-    const double x_min = model.histogram_edges.front();
-    const double x_max = model.histogram_edges.back();
+    const double first = model.histogram_edges.front();
+    const double last = model.histogram_edges.back();
+    const double span = last - first;
+    if (!(span > 0) || !std::isfinite(span)) return context;
+    double x_min = first;
+    double x_max = last;
+    // Keep distant specifications in the side legend instead of reducing all
+    // measured bins to a sliver. User limits, zoom and pan are applied last.
+    bool padded = false;
+    for (const auto& ref : {model.lsl, model.usl, model.target}) {
+        if (!ref || !std::isfinite(*ref) || *ref < first - 2 * span || *ref > last + 2 * span) {
+            continue;
+        }
+        x_min = std::min(x_min, *ref);
+        x_max = std::max(x_max, *ref);
+        padded = padded || *ref <= first || *ref >= last;
+    }
+    if (padded) {
+        const double gap = (x_max - x_min) * 0.05;
+        x_min -= gap;
+        x_max += gap;
+    }
     double y_max = *std::max_element(
         model.histogram_counts.cbegin(), model.histogram_counts.cend());
+    for (std::size_t index = 0; index < 2; ++index) {
+        if (const auto curve = histogram_curve(model, index)) {
+            const auto peak = curve->frequency(std::clamp(curve->mean, x_min, x_max));
+            if (std::isfinite(peak * 1.15)) y_max = std::max(y_max, peak);
+        }
+    }
     if (y_max <= 0.0) {
         y_max = 1.0;
     }

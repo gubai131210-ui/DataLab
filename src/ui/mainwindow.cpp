@@ -2953,7 +2953,8 @@ bool MainWindow::confirm_discard_output()
 void MainWindow::export_pdf()
 {
     if (!output_workspace_->has_pages()) {
-        QMessageBox::information(this, QStringLiteral("没有分析"), QStringLiteral("请先运行分析。"));
+        QMessageBox::information(this, datalab::ui::ui_tr("没有分析"),
+                                 datalab::ui::ui_tr("请先运行分析。"));
         return;
     }
 
@@ -2977,14 +2978,7 @@ void MainWindow::export_pdf()
     const datalab::domain::ReportDocument& document = localized.document;
 
     ReportPreviewDialog preview(document, this);
-    if (preview.exec() != QDialog::Accepted) {
-        return;
-    }
-    const QString file_path = QFileDialog::getSaveFileName(
-        this,
-        QStringLiteral("导出 PDF 报告"),
-        QString(),
-        QStringLiteral("PDF 文件 (*.pdf)"));
+    const QString file_path = preview.choose_export_path();
     if (file_path.isEmpty()) {
         return;
     }
@@ -2998,8 +2992,8 @@ void MainWindow::export_pdf()
     if (!datalab::application::manifest_matches_document(manifest, document, &mismatch)) {
         QMessageBox::critical(
             this,
-            QStringLiteral("导出失败"),
-            QStringLiteral("报告与 manifest 一致性校验失败：%1")
+            datalab::ui::ui_tr("导出失败"),
+            datalab::ui::ui_tr("报告与 manifest 一致性校验失败：%1")
                 .arg(QString::fromStdString(mismatch)));
         return;
     }
@@ -3034,19 +3028,19 @@ void MainWindow::export_pdf()
                         " Post-validator manifest rejected (" + post_reason
                         + "); reset to not_validated/unsupported.";
                 }
-            });
+            }, preview.report_style());
     if (!exported.ok) {
         QMessageBox::critical(
             this,
-            QStringLiteral("导出失败"),
-            exported.error_message.isEmpty() ? QStringLiteral("导出失败。")
+            datalab::ui::ui_tr("导出失败"),
+            exported.error_message.isEmpty() ? datalab::ui::ui_tr("导出失败。")
                                              : exported.error_message);
         return;
     }
 
-    navigator_->add_report(QStringLiteral("PDF 报告"));
+    navigator_->add_report(datalab::ui::ui_tr("PDF 报告"));
     statusBar()->showMessage(
-        QStringLiteral("PDF / audit JSON / manifest 已导出（PDF/A=%1，PDF/UA=%2）。")
+        datalab::ui::ui_tr("PDF / audit JSON / manifest 已导出（PDF/A=%1，PDF/UA=%2）。")
             .arg(QString::fromStdString(
                 datalab::domain::pdf_compliance_status_id(exported.manifest.pdfa_status)))
             .arg(QString::fromStdString(

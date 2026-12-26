@@ -80,8 +80,8 @@
         <translation>Facts hash</translation>
     </message>
     <message id="report.pdfa_banner">
-        <source>PDF/A：not_validated    PDF/UA：unsupported（QPainter 路径；未接入验证器，不得宣称合规）</source>
-        <translation>PDF/A：not_validated    PDF/UA：unsupported（QPainter 路径；未接入验证器，不得宣称合规）</translation>
+        <source>本报告未经 PDF/A 验证。当前导出方式不支持 PDF/UA。</source>
+        <translation>本报告未经 PDF/A 验证。当前导出方式不支持 PDF/UA。</translation>
     </message>
     <message id="report.no_results">
         <source>暂无分析结果。</source>
@@ -4900,8 +4900,8 @@
         <translation>分析未完成</translation>
     </message>
     <message id="body.honesty.gap">
-        <source>本页部分分析正文仍可能保留源语言；已覆盖报告壳层、关键表题、可见性限制句、可靠性/DOE/能力门禁固定解释句与部分诊断；catalog↔Linguist .ts/.qm 镜像已同步；主菜单、分析命令 menu/title/group、分析设置对话框角色/输入/chrome 已走 DataLabUi tr()；动态拼接解释句已加深 DOE/MSA/可靠性/CIF/Fine-Gray/RSM/控制图/σ/t·Z/正态性/属性能力/异常值/相关/OC/等价性/ANOM/比例/泊松率/Box-Cox/功效与样本量/预测 MAPE·MASE/回归 R²·VIF/ANOVA·Tukey 与常用表分析；其余动态句与部分占位/帮助文案仍未全量双语。</source>
-        <translation>本页部分分析正文仍可能保留源语言；已覆盖报告壳层、关键表题、可见性限制句、可靠性/DOE/能力门禁固定解释句与部分诊断；catalog↔Linguist .ts/.qm 镜像已同步；主菜单、分析命令 menu/title/group、分析设置对话框角色/输入/chrome 已走 DataLabUi tr()；动态拼接解释句已加深 DOE/MSA/可靠性/CIF/Fine-Gray/RSM/控制图/σ/t·Z/正态性/属性能力/异常值/相关/OC/等价性/ANOM/比例/泊松率/Box-Cox/功效与样本量/预测 MAPE·MASE/回归 R²·VIF/ANOVA·Tukey 与常用表分析；其余动态句与部分占位/帮助文案仍未全量双语。</translation>
+        <source>部分分析说明可能保留原文。对外发送前，请核对术语、单位和结论。</source>
+        <translation>部分分析说明可能保留原文。对外发送前，请核对术语、单位和结论。</translation>
     </message>
     <message id="status.triggered">
         <source>已触发</source>
@@ -11178,6 +11178,278 @@
 </context>
 <context>
     <name>DataLabUi</name>
+    <message id="pdf_style.filter">
+        <source>DataLab PDF 样式 (*.dlstyle)</source>
+        <translation>DataLab PDF 样式 (*.dlstyle)</translation>
+    </message>
+    <message id="pdf_style.preview">
+        <source>报告页面预览</source>
+        <translation>报告页面预览</translation>
+    </message>
+    <message id="pdf_style.brand">
+        <source>企业标识</source>
+        <translation>企业标识</translation>
+    </message>
+    <message id="pdf_style.left">
+        <source>LOGO 在页眉左侧</source>
+        <translation>LOGO 在页眉左侧</translation>
+    </message>
+    <message id="pdf_style.right">
+        <source>LOGO 在页眉右侧</source>
+        <translation>LOGO 在页眉右侧</translation>
+    </message>
+    <message id="pdf_style.first">
+        <source>仅首页显示两处图片</source>
+        <translation>仅首页显示两处图片</translation>
+    </message>
+    <message id="pdf_style.logo">
+        <source>选择页眉 LOGO…</source>
+        <translation>选择页眉 LOGO…</translation>
+    </message>
+    <message id="pdf_style.icon">
+        <source>选择页脚图标…</source>
+        <translation>选择页脚图标…</translation>
+    </message>
+    <message id="pdf_style.formats">
+        <source>点击或拖入本地图片，支持 PNG、JPEG、ICO 和静态 SVG</source>
+        <translation>点击或拖入本地图片，支持 PNG、JPEG、ICO 和静态 SVG</translation>
+    </message>
+    <message id="pdf_style.remove_logo">
+        <source>移除页眉 LOGO</source>
+        <translation>移除页眉 LOGO</translation>
+    </message>
+    <message id="pdf_style.remove_icon">
+        <source>移除页脚图标</source>
+        <translation>移除页脚图标</translation>
+    </message>
+    <message id="pdf_style.fields">
+        <source>报告文字</source>
+        <translation>报告文字</translation>
+    </message>
+    <message id="pdf_style.organization">
+        <source>单位</source>
+        <translation>单位</translation>
+    </message>
+    <message id="pdf_style.company">
+        <source>公司或部门名称</source>
+        <translation>公司或部门名称</translation>
+    </message>
+    <message id="pdf_style.title">
+        <source>标题</source>
+        <translation>标题</translation>
+    </message>
+    <message id="pdf_style.default_title">
+        <source>使用报告默认标题</source>
+        <translation>使用报告默认标题</translation>
+    </message>
+    <message id="pdf_style.reference">
+        <source>编号</source>
+        <translation>编号</translation>
+    </message>
+    <message id="pdf_style.example">
+        <source>如 QA-2026-001</source>
+        <translation>如 QA-2026-001</translation>
+    </message>
+    <message id="pdf_style.footer">
+        <source>页脚</source>
+        <translation>页脚</translation>
+    </message>
+    <message id="pdf_style.footer_example">
+        <source>如 仅供内部评审</source>
+        <translation>如 仅供内部评审</translation>
+    </message>
+    <message id="pdf_style.accent">
+        <source>页眉强调色</source>
+        <translation>页眉强调色</translation>
+    </message>
+    <message id="pdf_style.custom">
+        <source>自定义…</source>
+        <translation>自定义…</translation>
+    </message>
+    <message id="pdf_style.load">
+        <source>载入样式…</source>
+        <translation>载入样式…</translation>
+    </message>
+    <message id="pdf_style.save">
+        <source>保存样式…</source>
+        <translation>保存样式…</translation>
+    </message>
+    <message id="pdf_style.reset">
+        <source>恢复默认版式</source>
+        <translation>恢复默认版式</translation>
+    </message>
+    <message id="pdf_style.note">
+        <source>样式含图片和填写的文字。分享前请核对编号与保密说明。</source>
+        <translation>样式含图片和填写的文字。分享前请核对编号与保密说明。</translation>
+    </message>
+    <message id="pdf_style.size">
+        <source>A4 横向</source>
+        <translation>A4 横向</translation>
+    </message>
+    <message id="pdf_style.previous">
+        <source>上一页</source>
+        <translation>上一页</translation>
+    </message>
+    <message id="pdf_style.next">
+        <source>下一页</source>
+        <translation>下一页</translation>
+    </message>
+    <message id="pdf_style.zoom">
+        <source>放大查看</source>
+        <translation>放大查看</translation>
+    </message>
+    <message id="pdf_style.fit">
+        <source>适应窗口</source>
+        <translation>适应窗口</translation>
+    </message>
+    <message id="pdf_style.truncated">
+        <source>仅预览前 %1 页，导出包含全部页面。</source>
+        <translation>仅预览前 %1 页，导出包含全部页面。</translation>
+    </message>
+    <message id="pdf_style.image_filter">
+        <source>标识图片 (*.png *.jpg *.jpeg *.ico *.svg)</source>
+        <translation>标识图片 (*.png *.jpg *.jpeg *.ico *.svg)</translation>
+    </message>
+    <message id="pdf_style.bad_image">
+        <source>无法使用图片</source>
+        <translation>无法使用图片</translation>
+    </message>
+    <message id="pdf_style.bad_load">
+        <source>无法载入样式</source>
+        <translation>无法载入样式</translation>
+    </message>
+    <message id="pdf_style.bad_save">
+        <source>无法保存样式</source>
+        <translation>无法保存样式</translation>
+    </message>
+    <message id="pdf_style.oversize_row">
+        <source>表格“%1”的表头或单行超出页面。请减少列数或缩短文字后再导出。</source>
+        <translation>表格“%1”的表头或单行超出页面。请减少列数或缩短文字后再导出。</translation>
+    </message>
+    <message id="pdf_style.oversize_caption">
+        <source>图注过长，无法与图形放在同一页。请缩短图注后再导出。</source>
+        <translation>图注过长，无法与图形放在同一页。请缩短图注后再导出。</translation>
+    </message>
+    <message id="pdf_style.no_fonts">
+        <source>没有可用的报告字体，请检查系统字体。</source>
+        <translation>没有可用的报告字体，请检查系统字体。</translation>
+    </message>
+    <message id="pdf_style.no_preview">
+        <source>无法生成页面预览。</source>
+        <translation>无法生成页面预览。</translation>
+    </message>
+    <message id="pdf_style.create_failed">
+        <source>无法创建 PDF 报告。</source>
+        <translation>无法创建 PDF 报告。</translation>
+    </message>
+    <message id="pdf_style.write_failed">
+        <source>PDF 分页或写入未完成，请检查保存位置和可用空间。</source>
+        <translation>PDF 分页或写入未完成，请检查保存位置和可用空间。</translation>
+    </message>
+    <message id="pdf_style.read_error">
+        <source>无法打开文件，请检查文件和读取权限。</source>
+        <translation>无法打开文件，请检查文件和读取权限。</translation>
+    </message>
+    <message id="pdf_style.file_too_large">
+        <source>文件超过 8 MB，请先压缩图片。</source>
+        <translation>文件超过 8 MB，请先压缩图片。</translation>
+    </message>
+    <message id="pdf_style.file_empty">
+        <source>文件为空或读取不完整。</source>
+        <translation>文件为空或读取不完整。</translation>
+    </message>
+    <message id="pdf_style.static_svg">
+        <source>请使用 512 KB 以内的静态 SVG 图形，或另存为透明 PNG。</source>
+        <translation>请使用 512 KB 以内的静态 SVG 图形，或另存为透明 PNG。</translation>
+    </message>
+    <message id="pdf_style.limits">
+        <source>无法读取图片。请使用 PNG、JPEG 或 ICO，最长边不超过 8192 像素且总像素不超过 16777216。</source>
+        <translation>无法读取图片。请使用 PNG、JPEG 或 ICO，最长边不超过 8192 像素且总像素不超过 16777216。</translation>
+    </message>
+    <message id="pdf_style.transparent">
+        <source>图片完全透明，请选择可见的标识。</source>
+        <translation>图片完全透明，请选择可见的标识。</translation>
+    </message>
+    <message id="pdf_style.invalid">
+        <source>样式包含无效颜色、过长文字或超出限制的图片。</source>
+        <translation>样式包含无效颜色、过长文字或超出限制的图片。</translation>
+    </message>
+    <message id="pdf_style.encode">
+        <source>无法保存标识图片。</source>
+        <translation>无法保存标识图片。</translation>
+    </message>
+    <message id="pdf_style.save_error">
+        <source>无法保存样式，请检查保存位置和写入权限。</source>
+        <translation>无法保存样式，请检查保存位置和写入权限。</translation>
+    </message>
+    <message id="pdf_style.wrong_format">
+        <source>请选择有效的 DataLab PDF 样式文件。</source>
+        <translation>请选择有效的 DataLab PDF 样式文件。</translation>
+    </message>
+    <message id="pdf_style.missing_text">
+        <source>样式缺少文字字段。</source>
+        <translation>样式缺少文字字段。</translation>
+    </message>
+    <message id="pdf_style.corrupt">
+        <source>样式中的图片已损坏或超出尺寸限制。</source>
+        <translation>样式中的图片已损坏或超出尺寸限制。</translation>
+    </message>
+    <message id="pdf_style.contents">
+        <source>报告内容</source>
+        <translation>报告内容</translation>
+    </message>
+    <message id="pdf_style.tab">
+        <source>PDF 版式</source>
+        <translation>PDF 版式</translation>
+    </message>
+    <message id="pdf_style.conflict">
+        <source>导出文件不完整，或目标文件名冲突。请检查保存位置。</source>
+        <translation>导出文件不完整，或目标文件名冲突。请检查保存位置。</translation>
+    </message>
+    <message id="pdf_style.restore">
+        <source>未能完整恢复旧报告，备份文件保留在 %1</source>
+        <translation>未能完整恢复旧报告，备份文件保留在 %1</translation>
+    </message>
+    <message id="pdf_style.busy">
+        <source>未能替换报告，已保留原文件。请关闭占用文件的程序或更换保存位置。</source>
+        <translation>未能替换报告，已保留原文件。请关闭占用文件的程序或更换保存位置。</translation>
+    </message>
+    <message id="pdf_style.sidecar">
+        <source>无法写入报告配套文件，请检查写入权限及剩余空间。</source>
+        <translation>无法写入报告配套文件，请检查写入权限及剩余空间。</translation>
+    </message>
+    <message id="pdf_style.replace">
+        <source>以下同名文件将被替换，是否继续？</source>
+        <translation>以下同名文件将被替换，是否继续？</translation>
+    </message>
+    <message id="pdf_style.empty">
+        <source>没有分析</source>
+        <translation>没有分析</translation>
+    </message>
+    <message id="pdf_style.run">
+        <source>请先运行分析。</source>
+        <translation>请先运行分析。</translation>
+    </message>
+    <message id="pdf_style.failed">
+        <source>导出失败</source>
+        <translation>导出失败</translation>
+    </message>
+    <message id="pdf_style.failed_body">
+        <source>导出失败。</source>
+        <translation>导出失败。</translation>
+    </message>
+    <message id="pdf_style.manifest">
+        <source>报告与 manifest 一致性校验失败：%1</source>
+        <translation>报告与 manifest 一致性校验失败：%1</translation>
+    </message>
+    <message id="pdf_style.report">
+        <source>PDF 报告</source>
+        <translation>PDF 报告</translation>
+    </message>
+    <message id="pdf_style.done">
+        <source>PDF / audit JSON / manifest 已导出（PDF/A=%1，PDF/UA=%2）。</source>
+        <translation>PDF / audit JSON / manifest 已导出（PDF/A=%1，PDF/UA=%2）。</translation>
+    </message>
     <message id="rolling.menu">
         <source>局部异常筛查…</source>
         <translation>局部异常筛查…</translation>

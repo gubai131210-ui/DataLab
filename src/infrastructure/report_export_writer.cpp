@@ -3,37 +3,93 @@
 #include "infrastructure/pdf_report_writer.h"
 #include "infrastructure/report_serialization.h"
 
+#include <QCoreApplication>
+#include <QDir>
 #include <QFile>
+#include <QMutex>
+#include <QSet>
+#include <QTemporaryDir>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QProcess>
 #include <QStringList>
 
+#include <array>
 #include <cstdlib>
 
 namespace datalab::infrastructure {
 namespace {
 
-void remove_if_exists(const QString& path)
+struct ExportFile {
+    QString target;
+    QString staged;
+    QString backup;
+    bool moved = false;
+    bool installed = false;
+};
+
+using Package = std::array<ExportFile, 3>;
+
+QString message(const char* source)
 {
-    if (QFile::exists(path)) {
-        QFile::remove(path);
-    }
+    return QCoreApplication::translate("DataLabUi", source);
 }
 
-bool atomic_replace(const QString& temp_path, const QString& final_path, QString* error)
+bool ready_to_replace(const Package& package)
 {
-    remove_if_exists(final_path);
-    if (!QFile::rename(temp_path, final_path)) {
-        if (!QFile::copy(temp_path, final_path)) {
-            if (error != nullptr) {
-                *error = QStringLiteral("无法将临时文件替换为最终文件：%1").arg(final_path);
-            }
-            return false;
-        }
+    QSet<QString> paths;
+    for (const auto& file : package) {
+        const QFileInfo target(file.target);
+        const QFileInfo staged(file.staged);
+        if (!staged.isFile() || staged.isSymLink() || staged.size() <= 0
+            || target.isSymLink() || (target.exists() && !target.isFile())) return false;
+        paths.insert(QDir::cleanPath(target.absoluteFilePath()).toCaseFolded());
     }
-    QFile::remove(temp_path);
+    return paths.size() == qsizetype(package.size());
+}
+
+bool publish(Package& files, QTemporaryDir& folder, QString& error)
+{
+    // Each export stages beside its destination. Never delete a previous PDF
+    // or a sibling audit file just because a later rename failed.
+    static QMutex commit_mutex;
+    const QMutexLocker guard(&commit_mutex);
+    if (!ready_to_replace(files)) {
+        error = message("导出文件不完整，或目标文件名冲突。请检查保存位置。");
+        return false;
+    }
+    const auto restore = [&] {
+        bool ok = true;
+        for (auto& file : files) {
+            if (file.installed && !QFile::remove(file.target)) ok = false;
+            if (file.moved && !QFile::rename(file.backup, file.target)) ok = false;
+        }
+        if (!ok) {
+            folder.setAutoRemove(false);
+            error = message("未能完整恢复旧报告，备份文件保留在 %1").arg(folder.path());
+        } else {
+            error = message("未能替换报告，已保留原文件。请关闭占用文件的程序或更换保存位置。");
+        }
+        return false;
+    };
+    for (auto& file : files) {
+        if (!QFile::exists(file.target)) continue;
+        if (!QFile::rename(file.target, file.backup)) return restore();
+        file.moved = true;
+    }
+    for (auto& file : files) {
+        if (!QFile::rename(file.staged, file.target)) return restore();
+        file.installed = true;
+    }
     return true;
+}
+
+bool write_json(const QString& path, const QJsonObject& object)
+{
+    const auto bytes = QJsonDocument(object).toJson(QJsonDocument::Indented);
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly | QIODevice::NewOnly)
+        && file.write(bytes) == bytes.size() && file.flush();
 }
 
 QString truncate_output(const QByteArray& bytes, int max_chars = 400)
@@ -198,108 +254,44 @@ ReportExportResult export_report_package(
     const domain::ReportDocument& document,
     domain::ReportExportManifest manifest,
     const std::function<void(domain::ReportExportManifest&, const QString& temp_pdf)>&
-        after_pdf)
+        after_pdf,
+    const PdfReportStyle& style)
 {
     ReportExportResult result;
     result.pdf_path = pdf_path;
     result.manifest = std::move(manifest);
 
     const QFileInfo pdf_info(pdf_path);
-    const QString directory = pdf_info.absolutePath();
-    result.audit_json_path = directory + QLatin1Char('/')
-        + QString::fromStdString(result.manifest.audit_json_relative_path);
-    result.manifest_path = directory + QLatin1Char('/')
-        + QFileInfo(QString::fromStdString(result.manifest.pdf_relative_path)).completeBaseName()
-        + QStringLiteral(".manifest.json");
-    if (!result.manifest.pdf_relative_path.empty()) {
-        const QString audit_name =
-            QString::fromStdString(result.manifest.audit_json_relative_path);
-        if (!audit_name.isEmpty()) {
-            result.audit_json_path =
-                directory + QLatin1Char('/') + QFileInfo(audit_name).fileName();
-        }
-    }
-    result.manifest_path = directory + QLatin1Char('/') + pdf_info.completeBaseName()
-        + QStringLiteral(".manifest.json");
-
-    const QString temp_pdf = result.pdf_path + QStringLiteral(".tmp");
-    const QString temp_audit = result.audit_json_path + QStringLiteral(".tmp");
-    const QString temp_manifest = result.manifest_path + QStringLiteral(".tmp");
-
-    const auto cleanup_temps = [&] {
-        remove_if_exists(temp_pdf);
-        remove_if_exists(temp_audit);
-        remove_if_exists(temp_manifest);
-    };
-    cleanup_temps();
-
-    QString pdf_error;
-    if (!PdfReportWriter::write_document(temp_pdf, document, &pdf_error)) {
-        cleanup_temps();
-        result.error_message =
-            pdf_error.isEmpty() ? QStringLiteral("PDF 导出失败。") : pdf_error;
-        return result;
-    }
-    if (!QFileInfo::exists(temp_pdf) || QFileInfo(temp_pdf).size() <= 0) {
-        cleanup_temps();
-        result.error_message = QStringLiteral("PDF 临时文件无效，已清理。");
+    const auto directory = pdf_info.absoluteDir();
+    const auto audit_name = QFileInfo(
+        QString::fromStdString(result.manifest.audit_json_relative_path)).fileName();
+    result.audit_json_path = directory.filePath(audit_name);
+    result.manifest_path = directory.filePath(pdf_info.completeBaseName() + ".manifest.json");
+    if (!directory.exists() || pdf_info.fileName().isEmpty() || audit_name.isEmpty()) {
+        result.error_message = message("导出文件不完整，或目标文件名冲突。请检查保存位置。");
         return result;
     }
 
-    if (after_pdf) {
-        after_pdf(result.manifest, temp_pdf);
-    }
-
-    {
-        QFile audit_file(temp_audit);
-        if (!audit_file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            cleanup_temps();
-            result.error_message = QStringLiteral("无法写入审计 JSON 临时文件。");
-            return result;
-        }
-        const QJsonDocument json(report_document_to_json(document));
-        if (audit_file.write(json.toJson(QJsonDocument::Indented)) <= 0) {
-            audit_file.close();
-            cleanup_temps();
-            result.error_message = QStringLiteral("审计 JSON 写入失败，已清理临时文件。");
-            return result;
-        }
-        audit_file.close();
-    }
-
-    {
-        QFile manifest_file(temp_manifest);
-        if (!manifest_file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            cleanup_temps();
-            result.error_message = QStringLiteral("无法写入 manifest 临时文件。");
-            return result;
-        }
-        const QJsonDocument json(report_export_manifest_to_json(result.manifest));
-        if (manifest_file.write(json.toJson(QJsonDocument::Indented)) <= 0) {
-            manifest_file.close();
-            cleanup_temps();
-            result.error_message = QStringLiteral("manifest 写入失败，已清理临时文件。");
-            return result;
-        }
-        manifest_file.close();
-    }
-
-    QString replace_error;
-    if (!atomic_replace(temp_pdf, result.pdf_path, &replace_error)
-        || !atomic_replace(temp_audit, result.audit_json_path, &replace_error)
-        || !atomic_replace(temp_manifest, result.manifest_path, &replace_error)) {
-        cleanup_temps();
-        remove_if_exists(result.pdf_path);
-        remove_if_exists(result.audit_json_path);
-        remove_if_exists(result.manifest_path);
-        result.error_message = replace_error.isEmpty()
-            ? QStringLiteral("原子替换失败，已回滚导出文件。")
-            : replace_error;
+    QTemporaryDir staging(directory.filePath(QStringLiteral(".datalab-report-XXXXXX")));
+    if (!staging.isValid()) {
+        result.error_message = staging.errorString();
         return result;
     }
-
-    cleanup_temps();
-    result.ok = true;
+    Package package{{
+        {pdf_info.absoluteFilePath(), staging.filePath("report.pdf"), staging.filePath("old.pdf")},
+        {result.audit_json_path, staging.filePath("audit.json"), staging.filePath("old.audit.json")},
+        {result.manifest_path, staging.filePath("manifest.json"), staging.filePath("old.manifest.json")}
+    }};
+    if (!PdfReportWriter::write_document(package[0].staged, document, &result.error_message, style)) {
+        return result;
+    }
+    if (after_pdf) after_pdf(result.manifest, package[0].staged);
+    if (!write_json(package[1].staged, report_document_to_json(document))
+        || !write_json(package[2].staged, report_export_manifest_to_json(result.manifest))) {
+        result.error_message = message("无法写入报告配套文件，请检查写入权限及剩余空间。");
+        return result;
+    }
+    result.ok = publish(package, staging, result.error_message);
     return result;
 }
 
