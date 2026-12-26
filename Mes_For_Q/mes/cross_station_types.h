@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QtGlobal>
@@ -18,6 +19,12 @@ struct CrossStationTask {
             && test_spec.compare(other.test_spec, Qt::CaseInsensitive) == 0;
     }
 };
+
+inline size_t qHash(const CrossStationTask& task, size_t seed = 0) {
+    // Match operator== even when a profile uses a different capitalization.
+    return qHashMulti(seed, task.line_name.toCaseFolded(), task.wip_group.toCaseFolded(),
+                      task.test_item.toCaseFolded(), task.test_spec.toCaseFolded());
+}
 
 enum class CrossStationQueryPath {
     None,
@@ -46,6 +53,11 @@ struct CrossStationResultRow {
     QString error_message;
     bool out_of_range = false;
     bool filled = false;
+    bool cancelled = false;
+    bool previous_measurement = false;
+    // A failed association lookup can apply to thousands of distinct direct
+    // failures. Keep the shared diagnostic separate until rendering a cell.
+    QString link_error;
 };
 
 struct CrossStationJobConfig {
@@ -59,6 +71,8 @@ struct CrossStationJobStats {
     int total = 0;
     int succeeded = 0;
     int failed = 0;
+    QString error;
+    bool stopped = false;
 };
 
 struct BatchCrossStationJobConfig {
@@ -66,7 +80,15 @@ struct BatchCrossStationJobConfig {
     QVector<CrossStationTask> tasks;
     int max_concurrency = 4;
     int max_retries = 2;
+    // Flat row indices (see batch_cross_station_flat_index) to query. Empty means every
+    // row; a non-empty set re-runs only those rows and leaves the others untouched.
+    QSet<int> only_flat_indices;
 };
+
+// A row is worth querying again when it failed or was never finished (e.g. after "停止").
+inline bool cross_station_row_needs_retry(const CrossStationResultRow& row) {
+    return row.status != CrossStationRowStatus::Succeeded;
+}
 
 inline int batch_cross_station_flat_index(int sn_index, int task_count, int task_index) {
     return sn_index * task_count + task_index;

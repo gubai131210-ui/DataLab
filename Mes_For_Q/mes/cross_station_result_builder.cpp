@@ -1,9 +1,13 @@
 #include "cross_station_result_builder.h"
+#include "measurement_labels.h"
+#include "mes_batch_types.h"
 
 #include "mes_batch_result_builder.h"
 #include "xlsx_exporter.h"
 
+#include <QJsonArray>
 #include <QJsonValue>
+#include <QSet>
 
 namespace {
 
@@ -34,24 +38,11 @@ QString path_text(CrossStationQueryPath path) {
 }
 
 void apply_test_value_parts(CrossStationResultRow* row, const ApiResult& result) {
-    const QJsonValue description = result.raw_json.value(QStringLiteral("description"));
-    const QStringList parts = result.result && description.isString()
-        ? description.toString().split(QLatin1Char('}'), Qt::KeepEmptyParts)
-        : QStringList{};
-    row->test_value = parts.value(0);
-    row->upper_limit = parts.value(1);
-    row->lower_limit = parts.value(2);
-    const QStringList probe_row{
-        row->input_sn,
-        row->task.test_item,
-        row->task.test_spec,
-        row->test_value,
-        row->upper_limit,
-        row->lower_limit,
-        QStringLiteral("成功"),
-        QString{}};
-    // value/upper/lower live at columns 3/4/5 (not the batch default of 2).
-    row->out_of_range = is_test_value_out_of_range(probe_row, 3);
+    const auto reading = parse_test_reading(result);
+    row->test_value = reading.value;
+    row->upper_limit = reading.upper;
+    row->lower_limit = reading.lower;
+    row->out_of_range = reading.out_of_range;
 }
 
 }  // namespace
@@ -135,6 +126,15 @@ CrossStationResultRow make_cross_station_final_failure(const CrossStationTask& t
     return row;
 }
 
+static QString diagnostic_text(const CrossStationResultRow& row) {
+    QString text = row.error_message;
+    if (!row.link_error.isEmpty())
+        text += QLatin1Char(' ') + row.link_error;
+    if (row.previous_measurement)
+        text.prepend(QStringLiteral("本次未取得测量值，保留上次读数。"));
+    return text;
+}
+
 QStringList cross_station_row_values(const CrossStationResultRow& row) {
     return {
         row.input_sn,
@@ -149,8 +149,18 @@ QStringList cross_station_row_values(const CrossStationResultRow& row) {
         status_text(row.status),
         row.used_sn,
         path_text(row.query_path),
-        row.error_message,
+        diagnostic_text(row),
     };
+}
+
+XlsxRow cross_station_export_row(const CrossStationResultRow& row) {
+    XlsxRow output;
+    output.values = cross_station_row_values(row);
+    output.out_of_range = row.out_of_range;
+    output.cell_out_of_range = QVector<bool>(output.values.size(), false);
+    if (row.out_of_range && output.values.size() > 6)
+        output.cell_out_of_range[6] = true;
+    return output;
 }
 
 QVector<XlsxRow> cross_station_export_rows(const QVector<CrossStationResultRow>& rows) {
@@ -160,38 +170,44 @@ QVector<XlsxRow> cross_station_export_rows(const QVector<CrossStationResultRow>&
         if (!row.filled && row.status != CrossStationRowStatus::Querying) {
             continue;
         }
-        XlsxRow export_row;
-        export_row.values = cross_station_row_values(row);
-        export_row.out_of_range = row.out_of_range;
-        export_row.cell_out_of_range = QVector<bool>(export_row.values.size(), false);
-        if (row.out_of_range && export_row.values.size() > 6) {
-            export_row.cell_out_of_range[6] = true;
-        }
-        export_rows.append(export_row);
+        export_rows.append(cross_station_export_row(row));
     }
     return export_rows;
 }
 
-QStringList extract_flex_sn_list(const QVariantList& flex_links) {
+namespace {
+template <class Links, class ReadSn>
+QStringList distinct_flex_sns(const Links& flex_links, ReadSn read_sn) {
     QStringList sns;
-    for (const QVariant& value : flex_links) {
-        const QVariantMap link = value.toMap();
-        const QString sn = link.value(QStringLiteral("SN")).toString().trimmed();
+    QSet<QString> seen;
+    seen.reserve(flex_links.size());
+    for (const auto& value : flex_links) {
+        const QString sn = read_sn(value).trimmed();
         if (sn.isEmpty()) {
             continue;
         }
-        bool exists = false;
-        for (const QString& existing : sns) {
-            if (existing.compare(sn, Qt::CaseInsensitive) == 0) {
-                exists = true;
-                break;
-            }
-        }
-        if (!exists) {
+        const auto key = sn.toCaseFolded();
+        if (!seen.contains(key)) {
+            seen.insert(key);
             sns.append(sn);
         }
     }
     return sns;
+}
+}  // namespace
+
+QStringList extract_flex_sn_list(const QVariantList& flex_links) {
+    return distinct_flex_sns(flex_links, [](const QVariant& value) {
+        return value.toMap().value(QStringLiteral("SN")).toString();
+    });
+}
+
+QStringList flex_sns_from_response(const ApiResult& result) {
+    const auto links = result.raw_json.value(QStringLiteral("description")).toObject()
+                           .value(QStringLiteral("FlexSNinfo")).toArray();
+    return distinct_flex_sns(links, [](const QJsonValue& value) {
+        return value.toObject().value(QStringLiteral("SN")).toString();
+    });
 }
 
 QString normalized_test_spec(const QString& test_item, const QString& test_spec) {
@@ -201,6 +217,23 @@ QString normalized_test_spec(const QString& test_item, const QString& test_spec)
 
 bool cross_station_task_key_equal(const CrossStationTask& left, const CrossStationTask& right) {
     return left == right;
+}
+
+int append_unique_cross_station_tasks(QVector<CrossStationTask>& tasks,
+                                      const QVector<CrossStationTask>& incoming) {
+    QSet<CrossStationTask> seen(tasks.cbegin(), tasks.cend());
+    QVector<CrossStationTask> added;
+    for (const auto& task : incoming) {
+        const auto previous = seen.size();
+        seen.insert(task);
+        if (seen.size() == previous)
+            continue;
+        if (tasks.size() + added.size() >= kMesMaxBatchRows)
+            return -1;
+        added.append(task);
+    }
+    tasks += added;
+    return static_cast<int>(added.size());
 }
 
 QString cross_station_task_column_prefix(const CrossStationTask& task) {
@@ -214,8 +247,13 @@ QString cross_station_task_column_prefix(const CrossStationTask& task) {
 
 QStringList cross_station_headers_wide(const QVector<CrossStationTask>& tasks) {
     QStringList headers{QStringLiteral("输入SN")};
-    for (const CrossStationTask& task : tasks) {
-        const QString prefix = cross_station_task_column_prefix(task);
+    const auto prefixes = mes_detail::measurement_labels(tasks, true, cross_station_task_column_prefix,
+        [](const CrossStationTask& task) { return task; },
+        [](const CrossStationTask& task) {
+            return QStringLiteral("线别「%1」 工站「%2」 TestItem「%3」 TestSpec「%4」")
+                .arg(task.line_name, task.wip_group, task.test_item, task.test_spec);
+        });
+    for (const auto& prefix : prefixes) {
         headers << prefix + QStringLiteral("_过站时间")
                 << prefix
                 << prefix + QStringLiteral("_上限")
@@ -223,6 +261,18 @@ QStringList cross_station_headers_wide(const QVector<CrossStationTask>& tasks) {
                 << prefix + QStringLiteral("_状态");
     }
     return headers;
+}
+
+QStringList cross_station_wide_task_values(const CrossStationResultRow* result) {
+    if (result == nullptr || (!result->filled && result->status != CrossStationRowStatus::Querying)) {
+        return {QString{}, QString{}, QString{}, QString{}, QString{}};
+    }
+    const QString status = result->status == CrossStationRowStatus::Failed
+            && !result->error_message.isEmpty()
+        ? QStringLiteral("失败: %1").arg(diagnostic_text(*result))
+        : status_text(result->status);
+    return {result->route_pass_time, result->test_value, result->upper_limit, result->lower_limit,
+            status};
 }
 
 QStringList pivot_cross_station_wide_row(const QString& sn, int sn_index,
@@ -241,28 +291,11 @@ QStringList pivot_cross_station_wide_row(const QString& sn, int sn_index,
     const int task_count = tasks.size();
     for (int task_index = 0; task_index < task_count; ++task_index) {
         const int flat_index = sn_index * task_count + task_index;
-        QString route_pass_text;
-        QString value_text;
-        QString upper_text;
-        QString lower_text;
-        QString status_cell;
-        bool value_out_of_range = false;
-        if (flat_index >= 0 && flat_index < rows.size()) {
-            const CrossStationResultRow& source = rows.at(flat_index);
-            if (source.filled || source.status == CrossStationRowStatus::Querying) {
-                route_pass_text = source.route_pass_time;
-                value_text = source.test_value;
-                upper_text = source.upper_limit;
-                lower_text = source.lower_limit;
-                status_cell = status_text(source.status);
-                if (source.status == CrossStationRowStatus::Failed
-                    && !source.error_message.isEmpty()) {
-                    status_cell = QStringLiteral("失败: %1").arg(source.error_message);
-                }
-                value_out_of_range = source.out_of_range;
-            }
-        }
-        row << route_pass_text << value_text << upper_text << lower_text << status_cell;
+        const CrossStationResultRow* source = flat_index >= 0 && flat_index < rows.size()
+            ? &rows.at(flat_index) : nullptr;
+        const bool value_out_of_range = source != nullptr && source->out_of_range
+            && (source->filled || source->status == CrossStationRowStatus::Querying);
+        row.append(cross_station_wide_task_values(source));
         flags << false << value_out_of_range << false << false << false;
     }
     if (out_flags != nullptr) {

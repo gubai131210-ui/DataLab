@@ -8,11 +8,19 @@
 #include <QSet>
 #include <QUrlQuery>
 #include <functional>
+#include <memory>
 
 class QNetworkAccessManager;
 class QNetworkReply;
 
 using MesCallback = std::function<void(const ApiResult&)>;
+
+// Network callbacks for a batch all execute on the owning Qt event loop.
+// Workers share the allowance across SNs, even when a worker is reused.
+struct MesReadBudget {
+    explicit MesReadBudget(qint64 limit) : remaining(qMax<qint64>(1, limit)) {}
+    qint64 remaining;
+};
 
 class MesApiService final : public QObject {
     Q_OBJECT
@@ -22,6 +30,10 @@ public:
 
     const MesConfig& config() const;
     void set_config(const MesConfig& config);
+    // Used only by the read-only runners on their own network manager.
+    void begin_batch_reads(std::shared_ptr<MesReadBudget> budget = {});
+    qint64 remaining_batch_bytes() const;
+    bool account_batch_bytes(qint64 amount);
 
     quint64 begin_request_generation();
     void abort_all();
@@ -78,6 +90,9 @@ public:
                                       const QString& test_spec);
     static QJsonObject post_body_with_defaults(const QJsonObject& body);
 
+signals:
+    void batchLimitReached(const QString& message);
+
 private:
     void post(const QJsonObject& body, bool object_routing, MesCallback callback);
     void query_get(const QString& path, const QUrlQuery& query, MesCallback callback);
@@ -94,4 +109,6 @@ private:
     QNetworkAccessManager* manager_;
     QSet<QNetworkReply*> inflight_;
     quint64 request_generation_ = 0;
+    bool batch_reads_ = false;
+    std::shared_ptr<MesReadBudget> budget_;
 };

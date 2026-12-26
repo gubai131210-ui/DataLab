@@ -5,7 +5,17 @@
 
 #include <QStringList>
 
+struct MesTestReading {
+    QString value;
+    QString upper;
+    QString lower;
+    bool out_of_range = false;
+};
+
+MesTestReading parse_test_reading(const ApiResult& result);
 BatchRow build_get_sn_info_row(const BatchTask& task, const ApiResult& result);
+QStringList flexible_link_headers(int link_count);
+QStringList aligned_flexible_values(const QStringList& values, qsizetype width);
 BatchRow build_flexible_link_row(const BatchTask& task, const ApiResult& result);
 BatchRow build_test_value_row(const BatchTask& task, const ApiResult& result);
 BatchRow build_time_range_test_value_row(const BatchTask& task, const ApiResult& result);
@@ -22,7 +32,6 @@ struct TestValueWideView {
     QVector<QVector<bool>> cell_out_of_range;
 };
 
-QString test_value_wide_item_prefix(const TestValueInput& item);
 QStringList batch_headers_test_value_wide(const QVector<TestValueInput>& items,
                                           bool include_route_time = false);
 TestValueWideView pivot_test_value_wide(const QStringList& input_sns,

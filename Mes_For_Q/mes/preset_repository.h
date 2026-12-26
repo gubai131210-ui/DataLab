@@ -10,6 +10,7 @@ class PresetRepository final : public QObject {
 
 public:
     explicit PresetRepository(QObject* parent = nullptr);
+    ~PresetRepository() override;
 
     static QString default_database_path();
 
@@ -45,6 +46,7 @@ signals:
     void data_changed();
 
 private:
+    void close_connection();
     bool ensure_schema(QString* error);
     bool exec(const QString& sql, QString* error);
     int next_sort_order(const QString& table, const QString& foreign_column,

@@ -6,6 +6,8 @@
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QStandardPaths>
+#include <QTemporaryFile>
 #include <QUuid>
 
 namespace {
@@ -63,9 +65,38 @@ PresetRepository::PresetRepository(QObject* parent)
     : QObject(parent)
     , connection_name_(QStringLiteral("preset_%1").arg(QUuid::createUuid().toString())) {}
 
+PresetRepository::~PresetRepository() {
+    close_connection();
+}
+
+// Must not be called while a QSqlDatabase or QSqlQuery of this connection is still alive.
+void PresetRepository::close_connection() {
+    if (QSqlDatabase::contains(connection_name_)) {
+        QSqlDatabase::removeDatabase(connection_name_);
+    }
+    open_ = false;
+}
+
 QString PresetRepository::default_database_path() {
-    return QCoreApplication::applicationDirPath()
-        + QStringLiteral("/test_preset_library.db");
+    const QString file_name = QStringLiteral("test_preset_library.db");
+    const QString app_dir = QCoreApplication::applicationDirPath();
+    const QString beside_exe = app_dir + QLatin1Char('/') + file_name;
+    // Existing installs keep their library next to the executable. The per-user folder is
+    // only used when that location cannot be written (e.g. installed under Program Files),
+    // where opening the library used to fail outright.
+    if (QFileInfo::exists(beside_exe)) {
+        return beside_exe;
+    }
+    QTemporaryFile probe(app_dir + QStringLiteral("/.mes_write_probe_XXXXXX"));
+    if (probe.open()) {
+        return beside_exe;
+    }
+    const QString user_dir =
+        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    if (user_dir.isEmpty()) {
+        return beside_exe;
+    }
+    return user_dir + QStringLiteral("/Mes_For_Q/") + file_name;
 }
 
 bool PresetRepository::open(QString* error) {
@@ -73,28 +104,34 @@ bool PresetRepository::open(QString* error) {
 }
 
 bool PresetRepository::open_at(const QString& db_path, QString* error) {
-    if (open_) {
-        if (db_path_ == db_path) {
-            return true;
-        }
-        QSqlDatabase::removeDatabase(connection_name_);
-        open_ = false;
+    if (open_ && db_path_ == db_path) {
+        return true;
     }
+    // Also drops a connection left behind by an earlier failed attempt.
+    close_connection();
     db_path_ = db_path;
     QFileInfo info(db_path_);
     QDir().mkpath(info.absolutePath());
+    bool opened = false;
+    QString open_error;
     {
         QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"),
                                                     connection_name_);
         db.setDatabaseName(db_path_);
-        if (!db.open()) {
-            if (error != nullptr) {
-                *error = db.lastError().text();
-            }
-            return false;
+        opened = db.open();
+        if (!opened) {
+            open_error = db.lastError().text();
         }
     }
+    if (!opened) {
+        close_connection();
+        if (error != nullptr) {
+            *error = open_error;
+        }
+        return false;
+    }
     if (!ensure_schema(error)) {
+        close_connection();
         return false;
     }
     open_ = true;

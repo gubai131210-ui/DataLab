@@ -37,6 +37,14 @@ QVariant MesBatchTableModel::data(const QModelIndex& index, int role) const {
 
     if (role == Qt::DisplayRole || role == Qt::EditRole) {
         const QStringList& row = rows_.at(index.row());
+        if (api_name_ == QLatin1String("QueryFlexibleLink") && row.size() >= 3) {
+            // The two trailing fields always belong under status/error, even when a
+            // later response adds link columns. Never pad every stored row.
+            if (index.column() >= headers_.size() - 2)
+                return row.at(row.size() - headers_.size() + index.column());
+            if (index.column() >= row.size() - 2)
+                return QString{};
+        }
         return index.column() < row.size() ? row.at(index.column()) : QString{};
     }
 
@@ -73,11 +81,14 @@ void MesBatchTableModel::reset_task_view(const QString& api_name, const QStringL
     beginResetModel();
     mode_ = MesBatchTableMode::TaskRows;
     api_name_ = api_name;
-    headers_ = headers;
-    rows_.clear();
+    wide_status_ = {};
+    headers_ = api_name == QLatin1String("QueryFlexibleLink") && headers.size() < 3
+        ? flexible_link_headers(0) : headers;
+    rows_ = QVector<QStringList>();
     rows_.resize(task_count);
-    cell_out_of_range_.clear();
-    cell_out_of_range_.resize(task_count);
+    cell_out_of_range_ = QVector<QVector<bool>>();
+    row_out_of_range_.fill(false, task_count);
+    link_counts_.clear();
     dirty_rows_.clear();
     wide_items_.clear();
     endResetModel();
@@ -88,12 +99,15 @@ void MesBatchTableModel::reset_wide_view(const QStringList& input_sns,
                                          bool include_route_time) {
     beginResetModel();
     mode_ = MesBatchTableMode::WideTestValue;
+    wide_status_ = {};
     api_name_.clear();
+    link_counts_.clear();
+    row_out_of_range_.clear();
     wide_items_ = items;
     wide_include_route_time_ = include_route_time;
     headers_ = batch_headers_test_value_wide(items, include_route_time);
-    rows_.clear();
-    cell_out_of_range_.clear();
+    rows_ = QVector<QStringList>();
+    cell_out_of_range_ = QVector<QVector<bool>>();
     dirty_rows_.clear();
     rows_.reserve(input_sns.size());
     cell_out_of_range_.reserve(input_sns.size());
@@ -110,11 +124,14 @@ void MesBatchTableModel::reset_wide_view(const QStringList& input_sns,
 
 void MesBatchTableModel::clear_table() {
     beginResetModel();
+    wide_status_ = {};
     mode_ = MesBatchTableMode::TaskRows;
     api_name_.clear();
+    link_counts_.clear();
+    row_out_of_range_.clear();
     headers_.clear();
-    rows_.clear();
-    cell_out_of_range_.clear();
+    rows_ = QVector<QStringList>();
+    cell_out_of_range_ = QVector<QVector<bool>>();
     dirty_rows_.clear();
     wide_items_.clear();
     wide_include_route_time_ = false;
@@ -136,14 +153,18 @@ void MesBatchTableModel::update_task_row(int task_index, const BatchRow& row) {
     if (task_index >= rows_.size()) {
         return;
     }
+    if (api_name_ == QLatin1String("QueryFlexibleLink")) {
+        const auto old_size = rows_.at(task_index).size();
+        if (old_size >= 3) {
+            auto count = link_counts_.find(static_cast<int>((old_size - 3) / 4));
+            if (count != link_counts_.end() && --count.value() == 0)
+                link_counts_.erase(count);
+        }
+        if (row.values.size() >= 3)
+            ++link_counts_[static_cast<int>((row.values.size() - 3) / 4)];
+    }
     rows_[task_index] = row.values;
-    while (rows_[task_index].size() < headers_.size()) {
-        rows_[task_index].append(QString{});
-    }
-    if (task_index >= cell_out_of_range_.size()) {
-        cell_out_of_range_.resize(rows_.size());
-    }
-    cell_out_of_range_[task_index] = QVector<bool>{row.out_of_range};
+    row_out_of_range_.setBit(task_index, row.out_of_range);
     mark_dirty(task_index);
 }
 
@@ -186,45 +207,31 @@ void MesBatchTableModel::apply_task_to_wide_row(int task_index, const BatchRow& 
         target[base_col + 2] = source.value(value_column + 2);
     }
     if (base_col + 3 < target.size()) {
-        QString status_text = source.value(status_column);
-        const QString error_text = source.value(error_column);
-        if (status_text == QStringLiteral("失败") && !error_text.isEmpty()) {
-            status_text = QStringLiteral("失败: %1").arg(error_text);
-        }
-        target[base_col + 3] = status_text;
+        target[base_col + 3] = wide_status_.format(source.value(status_column),
+                                                    source.value(error_column));
     }
     if (base_col < flags.size()) {
         flags[base_col] = row.out_of_range;
     }
 }
 
-void MesBatchTableModel::sync_flexible_headers(const QVector<BatchRow>& rows) {
-    if (api_name_ != QLatin1String("QueryFlexibleLink")) {
+void MesBatchTableModel::sync_flexible_headers() {
+    if (api_name_ != QLatin1String("QueryFlexibleLink"))
         return;
-    }
-    const QStringList next_headers = batch_headers_for_api(api_name_, rows);
-    if (next_headers == headers_) {
+    const int links = link_counts_.isEmpty() ? 0 : link_counts_.lastKey();
+    const int previous = columnCount();
+    const int width = 3 + 4 * links;
+    if (width == previous)
         return;
-    }
-
-    const int old_columns = headers_.size();
-    headers_ = next_headers;
-    for (QStringList& row : rows_) {
-        while (row.size() < headers_.size()) {
-            row.append(QString{});
-        }
-    }
-    for (QVector<bool>& flags : cell_out_of_range_) {
-        while (flags.size() < headers_.size()) {
-            flags.append(false);
-        }
-    }
-
-    if (headers_.size() > old_columns) {
-        emit headerDataChanged(Qt::Horizontal, old_columns, headers_.size() - 1);
-        emit dataChanged(index(0, old_columns), index(rowCount() - 1, headers_.size() - 1));
+    // Change the link region, keeping existing status/error column indexes valid.
+    if (width > previous) {
+        beginInsertColumns({}, previous - 2, width - 3);
+        headers_ = flexible_link_headers(links);
+        endInsertColumns();
     } else {
-        emit headerDataChanged(Qt::Horizontal, 0, headers_.size() - 1);
+        beginRemoveColumns({}, width - 2, previous - 3);
+        headers_ = flexible_link_headers(links);
+        endRemoveColumns();
     }
 }
 
@@ -270,8 +277,23 @@ QStringList MesBatchTableModel::headers() const {
     return headers_;
 }
 
+XlsxExporter::RowSource MesBatchTableModel::capture_xlsx_rows() const {
+    // Implicitly shared snapshots own the data even if a new query resets the model.
+    return [rows = rows_, flags = cell_out_of_range_, red = row_out_of_range_,
+            flexible = api_name_ == QLatin1String("QueryFlexibleLink")](qsizetype index) {
+        return XlsxRow{rows.at(index), index < red.size() && red.testBit(index),
+                       flags.value(index), flexible ? 2 : 0};
+    };
+}
+
 QVector<QStringList> MesBatchTableModel::export_rows() const {
-    return rows_;
+    if (api_name_ != QLatin1String("QueryFlexibleLink"))
+        return rows_;
+    QVector<QStringList> aligned;
+    aligned.reserve(rows_.size());
+    for (const auto& row : rows_)
+        aligned.append(aligned_flexible_values(row, headers_.size()));
+    return aligned;
 }
 
 bool MesBatchTableModel::has_filled_rows() const {
@@ -283,16 +305,16 @@ MesBatchTableMode MesBatchTableModel::mode() const {
 }
 
 QColor MesBatchTableModel::background_for_cell(int row, int column) const {
-    if (row < 0 || row >= cell_out_of_range_.size()) {
+    if (row < 0 || row >= rows_.size()) {
         return {};
     }
-    const QVector<bool>& flags = cell_out_of_range_.at(row);
     if (mode_ == MesBatchTableMode::TaskRows) {
-        if (!flags.isEmpty() && flags.constFirst()) {
+        if (row_out_of_range_.testBit(row)) {
             return QColor(QString(kOutOfRangeColor));
         }
         return {};
     }
+    const auto& flags = cell_out_of_range_.at(row);
     if (column >= 0 && column < flags.size() && flags.at(column)) {
         return QColor(QString(kOutOfRangeColor));
     }

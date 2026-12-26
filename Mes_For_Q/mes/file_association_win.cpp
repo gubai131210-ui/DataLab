@@ -31,10 +31,20 @@ QString icon_path_fallback() {
     return icon_path();
 }
 
+bool association_enabled = false;
+
 }  // namespace
+
+void set_mesxq_file_association_enabled(bool enabled) {
+    association_enabled = enabled;
+}
 
 bool register_mesxq_file_association(QString* error) {
 #ifdef Q_OS_WIN
+    if (!association_enabled) {
+        Q_UNUSED(error);
+        return true;
+    }
     const QString open_command = QStringLiteral("\"%1\" --open-profile \"%%1\"")
                                      .arg(exe_path());
 

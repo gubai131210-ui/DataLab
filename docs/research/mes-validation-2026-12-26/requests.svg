@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="720" viewBox="0 0 1040 720" role="img" aria-labelledby="title desc">
+<title id="title">MES 请求与回填耗时</title>
+<desc id="desc">GitHub 旧版 46f7a83 与本轮新版交替测量六次，使用每组中位数。横轴为秒，每组上方蓝灰色横条为旧版，下方绿色横条为新版。</desc>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<g font-family="Segoe UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<text x="29" y="43" font-size="27" font-weight="650" text-anchor="start" fill="#122e44">MES 请求与回填耗时</text>
+<text x="29" y="78" font-size="18" font-weight="400" text-anchor="start" fill="#42576b">本机模拟服务，同场景交替运行 6 轮，取中位数</text>
+<rect x="633" y="28" width="25" height="14" rx="2" fill="#617b94"/>
+<text x="667" y="42" font-size="17" font-weight="500" text-anchor="start" fill="#122e44">GitHub 旧版 46f7a83</text>
+<rect x="869" y="28" width="25" height="14" rx="2" fill="#00736a"/>
+<text x="905" y="42" font-size="17" font-weight="600" text-anchor="start" fill="#00736a">新版</text>
+<text x="997" y="78" font-size="17" font-weight="400" text-anchor="end" fill="#42576b">单位为秒，横条越短耗时越少</text>
+<line x1="307" x2="307" y1="126" y2="628" stroke="#e1e9ec" stroke-width="1" />
+<text x="307" y="114" font-size="17" font-weight="400" text-anchor="middle" fill="#42576b">0</text>
+<line x1="522" x2="522" y1="126" y2="628" stroke="#e1e9ec" stroke-width="1" />
+<text x="522" y="114" font-size="17" font-weight="400" text-anchor="middle" fill="#42576b">1</text>
+<line x1="737" x2="737" y1="126" y2="628" stroke="#e1e9ec" stroke-width="1" />
+<text x="737" y="114" font-size="17" font-weight="400" text-anchor="middle" fill="#42576b">2</text>
+<line x1="952" x2="952" y1="126" y2="628" stroke="#e1e9ec" stroke-width="1" />
+<text x="952" y="114" font-size="17" font-weight="400" text-anchor="middle" fill="#42576b">3</text>
+<text x="29" y="157" font-size="17" font-weight="500" text-anchor="start" fill="#122e44">直接读取 · 6 路</text>
+<rect x="307" y="133" width="595.34" height="15" rx="2" fill="#617b94"/>
+<text x="909.34" y="146" font-size="16" font-weight="600" text-anchor="start" fill="#617b94">2.769</text>
+<rect x="307" y="154" width="523.2" height="15" rx="2" fill="#00736a"/>
+<text x="837.2" y="167" font-size="16" font-weight="600" text-anchor="start" fill="#00736a">2.434</text>
+<line x1="29" x2="1000" y1="179" y2="179" stroke="#edf2f4" stroke-width="1" />
+<text x="29" y="213" font-size="17" font-weight="500" text-anchor="start" fill="#122e44">直接读取 · 10 路，延迟 30 ms</text>
+<rect x="307" y="189" width="460.42" height="15" rx="2" fill="#617b94"/>
+<text x="774.42" y="202" font-size="16" font-weight="600" text-anchor="start" fill="#617b94">2.142</text>
+<rect x="307" y="210" width="285.74" height="15" rx="2" fill="#00736a"/>
+<text x="599.74" y="223" font-size="16" font-weight="600" text-anchor="start" fill="#00736a">1.329</text>
+<line x1="29" x2="1000" y1="235" y2="235" stroke="#edf2f4" stroke-width="1" />
+<text x="29" y="269" font-size="17" font-weight="500" text-anchor="start" fill="#122e44">先查过站时间</text>
+<rect x="307" y="245" width="245.1" height="15" rx="2" fill="#617b94"/>
+<text x="559.1" y="258" font-size="16" font-weight="600" text-anchor="start" fill="#617b94">1.140</text>
+<rect x="307" y="266" width="174.37" height="15" rx="2" fill="#00736a"/>
+<text x="488.37" y="279" font-size="16" font-weight="600" text-anchor="start" fill="#00736a">0.811</text>
+<line x1="29" x2="1000" y1="291" y2="291" stroke="#edf2f4" stroke-width="1" />
+<text x="29" y="325" font-size="17" font-weight="500" text-anchor="start" fill="#122e44">过站时间与 SN 转换</text>
+<rect x="307" y="301" width="320.35" height="15" rx="2" fill="#617b94"/>
+<text x="634.35" y="314" font-size="16" font-weight="600" text-anchor="start" fill="#617b94">1.490</text>
+<rect x="307" y="322" width="212.1" height="15" rx="2" fill="#00736a"/>
+<text x="526.1" y="335" font-size="16" font-weight="600" text-anchor="start" fill="#00736a">0.987</text>
+<line x1="29" x2="1000" y1="347" y2="347" stroke="#edf2f4" stroke-width="1" />
+<text x="29" y="381" font-size="17" font-weight="500" text-anchor="start" fill="#122e44">时间范围筛选</text>
+<rect x="307" y="357" width="237.58" height="15" rx="2" fill="#617b94"/>
+<text x="551.58" y="370" font-size="16" font-weight="600" text-anchor="start" fill="#617b94">1.105</text>
+<rect x="307" y="378" width="196.51" height="15" rx="2" fill="#00736a"/>
+<text x="510.51" y="391" font-size="16" font-weight="600" text-anchor="start" fill="#00736a">0.914</text>
+<line x1="29" x2="1000" y1="403" y2="403" stroke="#edf2f4" stroke-width="1" />
+<text x="29" y="437" font-size="17" font-weight="500" text-anchor="start" fill="#122e44">同一测项重复 4 次</text>
+<rect x="307" y="413" width="385.82" height="15" rx="2" fill="#617b94"/>
+<text x="699.82" y="426" font-size="16" font-weight="600" text-anchor="start" fill="#617b94">1.795</text>
+<rect x="307" y="434" width="99.01" height="15" rx="2" fill="#00736a"/>
+<text x="413.01" y="447" font-size="16" font-weight="600" text-anchor="start" fill="#00736a">0.461</text>
+<line x1="29" x2="1000" y1="459" y2="459" stroke="#edf2f4" stroke-width="1" />
+<text x="29" y="493" font-size="17" font-weight="500" text-anchor="start" fill="#122e44">SN 转换均失败</text>
+<rect x="307" y="469" width="560.94" height="15" rx="2" fill="#617b94"/>
+<text x="874.94" y="482" font-size="16" font-weight="600" text-anchor="start" fill="#617b94">2.609</text>
+<rect x="307" y="490" width="378.08" height="15" rx="2" fill="#00736a"/>
+<text x="692.08" y="503" font-size="16" font-weight="600" text-anchor="start" fill="#00736a">1.759</text>
+<line x1="29" x2="1000" y1="515" y2="515" stroke="#edf2f4" stroke-width="1" />
+<text x="29" y="549" font-size="17" font-weight="500" text-anchor="start" fill="#122e44">两次 503 后重试</text>
+<rect x="307" y="525" width="472.57" height="15" rx="2" fill="#617b94"/>
+<text x="786.57" y="538" font-size="16" font-weight="600" text-anchor="start" fill="#617b94">2.198</text>
+<rect x="307" y="546" width="251.66" height="15" rx="2" fill="#00736a"/>
+<text x="565.66" y="559" font-size="16" font-weight="600" text-anchor="start" fill="#00736a">1.171</text>
+<line x1="29" x2="1000" y1="571" y2="571" stroke="#edf2f4" stroke-width="1" />
+<text x="29" y="605" font-size="17" font-weight="500" text-anchor="start" fill="#122e44">跨 3 个工站</text>
+<rect x="307" y="581" width="390.44" height="15" rx="2" fill="#617b94"/>
+<text x="704.44" y="594" font-size="16" font-weight="600" text-anchor="start" fill="#617b94">1.816</text>
+<rect x="307" y="602" width="346.26" height="15" rx="2" fill="#00736a"/>
+<text x="660.26" y="615" font-size="16" font-weight="600" text-anchor="start" fill="#00736a">1.611</text>
+<rect x="28" y="645" width="981" height="55" rx="4" fill="#f0f6f7"/>
+<text x="45" y="679" font-size="17" font-weight="500" text-anchor="start" fill="#224960">各组的行数和延迟不同。请在同一场景内比较，具体配置和毫秒计时见下表。</text>
+</g>
+</svg>

@@ -9,6 +9,7 @@ int main(int argc, char *argv[])
 {
     QApplication a(argc, argv);
     a.setWindowIcon(QIcon(QStringLiteral(":/icons/Q_MES.ico")));
+    set_mesxq_file_association_enabled(true);
     register_mesxq_file_association();
 
     MainWindow w;

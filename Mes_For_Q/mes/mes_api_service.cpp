@@ -1,6 +1,10 @@
 #include "mes_api_service.h"
 
 #include "md5_signer.h"
+#include "mes_batch_types.h"
+#include "route_filter.h"
+
+#include <QHttp1Configuration>
 
 #include <QDateTime>
 #include <QDebug>
@@ -19,6 +23,77 @@ ApiResult failure(const QString& message) {
     result.fail_description = message;
     return result;
 }
+
+void guard_batch_response(QNetworkReply* reply, qint64 limit) {
+    // Inspect the actual buffered size too: a chunked response has no Content-Length.
+    reply->setReadBufferSize(limit + 1);
+    const auto check = [reply, limit] {
+        if (!reply->isRunning())
+            return;
+        if (reply->bytesAvailable() <= limit
+            && reply->header(QNetworkRequest::ContentLengthHeader).toLongLong() <= limit)
+            return;
+        reply->setProperty("mesTooLarge", true);
+        reply->abort();
+    };
+    QObject::connect(reply, &QNetworkReply::metaDataChanged, reply, check);
+    QObject::connect(reply, &QIODevice::readyRead, reply, check);
+}
+
+void validate_batch_response(const QString& type, ApiResult& result) {
+    if (!result.result)
+        return;
+    const auto description = result.raw_json.value(QStringLiteral("description"));
+    bool valid = true;
+    if (type == QLatin1String("GET_SN_INFO"))
+        valid = !description.toObject().value(QStringLiteral("SN")).toString().trimmed().isEmpty();
+    else if (type == QLatin1String("TEST_VALUE_QUERY")) {
+        const auto text = description.toString();
+        const auto end = text.indexOf(QLatin1Char('}'));
+        valid = !(end < 0 ? QStringView(text) : QStringView(text).left(end)).trimmed().isEmpty();
+    } else if (type == QLatin1String("QUERY_FLEXIBLE_LINK")) {
+        const auto links = description.toObject().value(QStringLiteral("FlexSNinfo"));
+        if (links.toArray().size() > 4095) {
+            result.result = false;
+            result.raw_json = {};
+            result.fail_description = QStringLiteral("单条关联超过 4095 项，请缩小关联组范围。");
+            return;
+        }
+        valid = links.isArray();
+        const auto entries = links.toArray();
+        for (const auto& entry : entries) {
+            if (entry.toObject().value(QStringLiteral("SN")).toString().trimmed().isEmpty()) {
+                valid = false;
+                break;
+            }
+        }
+    } else if (type == QLatin1String("GET_SN_ROUTE_INFO"))
+        valid = description.isString() && valid_route_description(description.toString());
+    if (!valid) {
+        result.result = false;
+        // An incomplete success must not trigger a business fallback to a different SN.
+        result.raw_json = {};
+        result.fail_description = QStringLiteral("%1 响应缺少有效数据。").arg(type);
+    }
+}
+
+// The request timer aborts the reply, which Qt reports as OperationCanceledError.
+// User-initiated aborts never reach here because abort_all() disconnects first.
+bool apply_transport_failure(const QNetworkReply* reply, int http_status, int timeout_ms,
+                             ApiResult* result) {
+    const auto error = reply->error();
+    if (error == QNetworkReply::NoError
+        || (http_status >= 400 && error != QNetworkReply::OperationCanceledError)) {
+        return false;
+    }
+    result->result = false;
+    result->network_error = true;
+    result->http_status = http_status;
+    result->fail_description = error == QNetworkReply::OperationCanceledError
+        ? QStringLiteral("请求超时：%1 秒内 MES 没有响应。").arg(timeout_ms / 1000.0, 0, 'g', 3)
+        : QStringLiteral("网络错误：%1").arg(reply->errorString());
+    return true;
+}
 }
 
 MesApiService::MesApiService(const MesConfig& config, QObject* parent)
@@ -28,20 +103,30 @@ MesApiService::~MesApiService() {
     abort_all();
 }
 
-quint64 MesApiService::begin_request_generation() {
-    const QList<QNetworkReply*> replies = inflight_.values();
-    for (QNetworkReply* reply : replies) {
-        if (reply == nullptr) {
-            continue;
-        }
-        reply->disconnect(this);
-        if (reply->isRunning()) {
-            reply->abort();
-        }
-        reply->deleteLater();
+void MesApiService::begin_batch_reads(std::shared_ptr<MesReadBudget> budget) {
+    begin_request_generation();
+    batch_reads_ = true;
+    budget_ = budget ? std::move(budget) : std::make_shared<MesReadBudget>(config_.batch_payload_limit);
+}
+
+qint64 MesApiService::remaining_batch_bytes() const {
+    return budget_ ? budget_->remaining : 0;
+}
+
+bool MesApiService::account_batch_bytes(qint64 amount) {
+    if (!budget_)
+        return true;
+    if (amount < 0 || amount > budget_->remaining) {
+        emit batchLimitReached(QStringLiteral("本批返回数据量过大，已保留完成项，请分批查询。"));
+        return false;
     }
-    inflight_.clear();
-    return ++request_generation_;
+    budget_->remaining -= amount;
+    return true;
+}
+
+quint64 MesApiService::begin_request_generation() {
+    abort_all();
+    return request_generation_;
 }
 
 void MesApiService::abort_all() {
@@ -128,26 +213,50 @@ void MesApiService::post(const QJsonObject& body, bool object_routing,
     request.setRawHeader("TokenID", config_.token_id.toUtf8());
     request.setRawHeader("Cookie", "req_time=" + QDateTime::currentDateTime()
         .toString(QStringLiteral("yyyy-MM-dd")) .toUtf8() + "+09%3A25%3A24");
+    if (batch_reads_) {
+        // Qt fixes the per-host pool on first use. The runner still controls admissions.
+        QHttp1Configuration http;
+        http.setNumberOfConnectionsPerHost(kMesMaxConcurrency);
+        request.setHttp1Configuration(http);
+    }
     QNetworkReply* reply = manager_->post(request, json);
     track_reply(reply);
     QTimer* timer = new QTimer(reply);
     timer->setSingleShot(true);
     timer->start(config_.timeout_ms);
     connect(timer, &QTimer::timeout, reply, &QNetworkReply::abort);
+    const int timeout_ms = config_.timeout_ms;
+    const auto type = batch_reads_ ? body.value(QStringLiteral("testType")).toString() : QString{};
+    const auto limit = qBound(qint64{1}, config_.batch_response_limit, qint64{256} * 1024 * 1024);
     connect(reply, &QNetworkReply::finished, this,
-            [reply, callback, object_routing, generation, this]() {
+            [this, reply, timer, callback = std::move(callback), object_routing,
+             generation, timeout_ms, type, limit]() {
+        timer->stop();
         untrack_reply(reply);
-        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        const QByteArray body_bytes = reply->readAll();
-        ApiResult result = parse_post_response(body_bytes, status, object_routing);
-        if (reply->error() != QNetworkReply::NoError && result.fail_description.isEmpty()) {
-            result.fail_description = reply->errorString();
-        }
-        if (generation == request_generation_ && callback) {
-            callback(result);
-        }
         reply->deleteLater();
+        if (generation != request_generation_)
+            return;
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        ApiResult result;
+        if (!type.isEmpty()
+            && (reply->property("mesTooLarge").toBool() || reply->bytesAvailable() > limit)) {
+            result.fail_description = QStringLiteral("单次 MES 响应超过 %1 字节，请缩小查询范围。").arg(limit);
+        } else if (!apply_transport_failure(reply, status, timeout_ms, &result)) {
+            const QByteArray bytes = reply->isOpen() ? reply->readAll() : QByteArray{};
+            // Raw route history is transient. The cross-station runner bills its retained index.
+            if (type != QLatin1String("GET_SN_ROUTE_INFO") && !account_batch_bytes(bytes.size()))
+                return;
+            result = parse_post_response(bytes, status, object_routing);
+            if (!type.isEmpty())
+                validate_batch_response(type, result);
+            if (reply->error() != QNetworkReply::NoError && result.fail_description.isEmpty())
+                result.fail_description = reply->errorString();
+        }
+        if (generation == request_generation_ && callback)
+            callback(result);
     });
+    if (batch_reads_)
+        guard_batch_response(reply, limit);
 }
 
 QJsonObject MesApiService::post_body_with_defaults(const QJsonObject& body) {
@@ -185,19 +294,25 @@ void MesApiService::query_get(const QString& path, const QUrlQuery& query,
     timer->setSingleShot(true);
     timer->start(config_.timeout_ms);
     connect(timer, &QTimer::timeout, reply, &QNetworkReply::abort);
-    connect(reply, &QNetworkReply::finished, this, [reply, callback, generation, this]() {
+    const int timeout_ms = config_.timeout_ms;
+    connect(reply, &QNetworkReply::finished, this,
+            [reply, callback, generation, timeout_ms, this]() {
         untrack_reply(reply);
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        const QByteArray body_bytes = reply->readAll();
+        // A reply aborted by the timeout timer is already closed.
+        const QByteArray body_bytes = reply->isOpen() ? reply->readAll() : QByteArray{};
         ApiResult result;
         result.http_status = status;
         QJsonParseError error;
         const QJsonDocument document = QJsonDocument::fromJson(body_bytes, &error);
-        if (document.isObject()) {
+        if (apply_transport_failure(reply, status, timeout_ms, &result)) {
+            // Nothing to parse: the request never produced an HTTP response.
+        } else if (document.isObject()) {
             result.raw_json = document.object();
             const QString state = result.raw_json.value(QStringLiteral("Result")).toString(
                 result.raw_json.value(QStringLiteral("result")).toString());
-            result.result = state.compare(QStringLiteral("OK"), Qt::CaseInsensitive) == 0;
+            result.result = status >= 200 && status < 300
+                && state.compare(QStringLiteral("OK"), Qt::CaseInsensitive) == 0;
             if (!result.result) {
                 result.fail_description = result.raw_json.value(QStringLiteral("Message"))
                     .toString(result.raw_json.value(QStringLiteral("description")).toString());
@@ -208,10 +323,10 @@ void MesApiService::query_get(const QString& path, const QUrlQuery& query,
         if (reply->error() != QNetworkReply::NoError && result.fail_description.isEmpty()) {
             result.fail_description = reply->errorString();
         }
+        reply->deleteLater();
         if (generation == request_generation_ && callback) {
             callback(result);
         }
-        reply->deleteLater();
     });
 }
 
@@ -222,14 +337,31 @@ ApiResult MesApiService::parse_post_response(const QByteArray& body, int status,
     QJsonParseError error;
     const QJsonDocument document = QJsonDocument::fromJson(body, &error);
     if (!document.isObject()) {
-        result.fail_description = body.isEmpty() ? error.errorString()
-                                                 : QString::fromUtf8(body);
+        const QString detail = body.isEmpty()
+            ? QStringLiteral("MES 返回了空响应。")
+            : QString::fromUtf8(body.left(500));
+        result.fail_description = status >= 400
+            ? QStringLiteral("HTTP %1：%2").arg(status).arg(detail)
+            : detail;
         return result;
     }
     result.raw_json = document.object();
     const QString state = result.raw_json.value(QStringLiteral("result")).toString();
     result.result = state.compare(QStringLiteral("OK"), Qt::CaseInsensitive) == 0;
     const QJsonValue description = result.raw_json.value(QStringLiteral("description"));
+    if (batch_reads_) {
+        const QString text = description.toString();
+        if (result.result && status >= 200 && status < 300
+            && !text.startsWith(QLatin1String("FAIL:"), Qt::CaseInsensitive)
+            && text.compare(QLatin1String("FAIL"), Qt::CaseInsensitive) != 0)
+            return result;
+        result.result = false;
+        const auto message = description.isObject()
+            ? description.toObject().value(QStringLiteral("checkRes")).toString() : text;
+        result.fail_description = message.isEmpty()
+            ? QStringLiteral("MES 查询失败（HTTP %1）。").arg(status) : message.left(2048);
+        return result;
+    }
     const QString description_text = description.isString()
         ? description.toString() : QString::fromUtf8(
             QJsonDocument(description.toObject()).toJson(QJsonDocument::Compact));
@@ -294,6 +426,10 @@ void MesApiService::get_sn_info(const QString& sn, MesCallback callback) {
                      {QStringLiteral("testType"), QStringLiteral("GET_SN_INFO")},
                      {QStringLiteral("routingData"), sn + QLatin1Char('}')},
                      {QStringLiteral("testData"), QJsonArray{}}};
+    if (batch_reads_) {
+        post(body, false, std::move(callback));
+        return;
+    }
     post(body, false, [callback](const ApiResult& source) {
         ApiResult result = source;
         if (result.result && result.raw_json.value(QStringLiteral("description")).isObject()) {
@@ -515,6 +651,10 @@ void MesApiService::query_flexible_link(const SnInfo& info, const QString& group
                      {QStringLiteral("testType"), QStringLiteral("QUERY_FLEXIBLE_LINK")},
                      {QStringLiteral("routingData"), join_routing(fields)},
                      {QStringLiteral("testData"), QJsonArray{}}};
+    if (batch_reads_) {
+        post(body, false, std::move(callback));
+        return;
+    }
     post(body, false, [callback](const ApiResult& source) {
         ApiResult result = source;
         const QJsonValue description = result.raw_json.value(QStringLiteral("description"));

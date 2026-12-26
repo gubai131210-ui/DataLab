@@ -2,8 +2,11 @@
 
 #include "mes/mes_batch_types.h"
 #include "mes/test_value_input.h"
+#include "mes/xlsx_exporter.h"
 
 #include <QAbstractTableModel>
+#include <QBitArray>
+#include <QMap>
 #include <QSet>
 #include <QStringList>
 #include <QVector>
@@ -32,13 +35,14 @@ public:
     void clear_table();
 
     void update_task_row(int task_index, const BatchRow& row);
-    void sync_flexible_headers(const QVector<BatchRow>& rows);
+    void sync_flexible_headers();
 
     void mark_dirty(int row);
     void flush_dirty_rows();
 
     QStringList headers() const;
     QVector<QStringList> export_rows() const;
+    XlsxExporter::RowSource capture_xlsx_rows() const;
     bool has_filled_rows() const;
     MesBatchTableMode mode() const;
 
@@ -51,7 +55,10 @@ private:
     QStringList headers_;
     QVector<QStringList> rows_;
     QVector<QVector<bool>> cell_out_of_range_;
+    QBitArray row_out_of_range_;
+    QMap<int, int> link_counts_;
     QSet<int> dirty_rows_;
     QVector<TestValueInput> wide_items_;
+    BatchStatusText wide_status_;
     bool wide_include_route_time_ = false;
 };

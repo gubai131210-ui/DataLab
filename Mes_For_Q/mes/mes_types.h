@@ -34,6 +34,9 @@ struct ApiResult {
     QVariant object;
     QString hint;
     int http_status = 0;
+    // True when no HTTP response arrived at all (timeout, refused, dropped connection).
+    // Such failures say nothing about the data and are safe to retry.
+    bool network_error = false;
 };
 
 struct QueryLineBody {
@@ -115,6 +118,9 @@ struct MesConfig {
     int port = 10101;
     bool use_virtual_ip = false;
     int timeout_ms = 30000;
+    qint64 batch_response_limit = 16 * 1024 * 1024;
+    // Cumulative non-route bytes and estimated route index cost, across all workers.
+    qint64 batch_payload_limit = 512LL * 1024 * 1024;
 
     QString base_url() const {
         const QString host = use_virtual_ip ? virtual_ip : server_ip;

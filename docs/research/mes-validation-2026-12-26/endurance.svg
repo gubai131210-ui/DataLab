@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="456" viewBox="0 0 1040 456" role="img" aria-labelledby="title desc">
+<title id="title">MES 连续 3,000 批的私有内存</title>
+<desc id="desc">同一进程内共发出 60 万次模拟请求。按每 100 批分组，折线为每组批次结束时的私有内存中位数，色带为最小值到最大值。首尾各 600 批中位数均为 5,732 KiB。</desc>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<g font-family="Segoe UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<text x="30" y="43" font-size="27" font-weight="650" text-anchor="start" fill="#142f46">MES 连续 3,000 批的私有内存</text>
+<text x="30" y="78" font-size="18" font-weight="400" text-anchor="start" fill="#42576b">每批 20 个 SN、160 行结果，共 60 万次本机模拟请求</text>
+<text x="1000" y="43" font-size="18" font-weight="600" text-anchor="end" fill="#00665f">所有批次结束时均为 244 个句柄</text>
+<rect x="646" y="64" width="24" height="16" rx="2" fill="#cceae5"/>
+<text x="681" y="78" font-size="17" font-weight="400" text-anchor="start" fill="#42576b">最小至最大值</text>
+<line x1="840" x2="872" y1="72" y2="72" stroke="#00726c" stroke-width="3" />
+<circle cx="856" cy="72" r="4" fill="#00726c"/>
+<text x="883" y="78" font-size="17" font-weight="400" text-anchor="start" fill="#42576b">中位数</text>
+<line x1="96" x2="996" y1="336" y2="336" stroke="#e1e9ec" stroke-width="1" />
+<text x="78" y="342" font-size="16" font-weight="400" text-anchor="end" fill="#42576b">5,200</text>
+<line x1="96" x2="996" y1="292" y2="292" stroke="#e1e9ec" stroke-width="1" />
+<text x="78" y="298" font-size="16" font-weight="400" text-anchor="end" fill="#42576b">5,400</text>
+<line x1="96" x2="996" y1="248" y2="248" stroke="#e1e9ec" stroke-width="1" />
+<text x="78" y="254" font-size="16" font-weight="400" text-anchor="end" fill="#42576b">5,600</text>
+<line x1="96" x2="996" y1="204" y2="204" stroke="#e1e9ec" stroke-width="1" />
+<text x="78" y="210" font-size="16" font-weight="400" text-anchor="end" fill="#42576b">5,800</text>
+<line x1="96" x2="996" y1="160" y2="160" stroke="#e1e9ec" stroke-width="1" />
+<text x="78" y="166" font-size="16" font-weight="400" text-anchor="end" fill="#42576b">6,000</text>
+<line x1="96" x2="996" y1="116" y2="116" stroke="#e1e9ec" stroke-width="1" />
+<text x="78" y="122" font-size="16" font-weight="400" text-anchor="end" fill="#42576b">6,200</text>
+<polygon points="96,164.4 127.03,155.6 158.07,180.24 189.1,180.24 220.14,178.48 251.17,178.48 282.21,170.56 313.24,170.56 344.28,161.76 375.31,161.76 406.34,161.76 437.38,161.76 468.41,168.8 499.45,168.8 530.48,168.8 561.52,168.8 592.55,168.8 623.59,152.08 654.62,152.08 685.66,152.08 716.69,167.04 747.72,167.04 778.76,167.04 809.79,167.04 840.83,167.04 871.86,167.04 902.9,167.04 933.93,167.04 964.97,167.04 996,167.04 996,233.04 964.97,236.56 933.93,234.8 902.9,233.04 871.86,233.92 840.83,234.8 809.79,238.32 778.76,234.8 747.72,233.92 716.69,237.44 685.66,234.8 654.62,219.84 623.59,233.04 592.55,238.32 561.52,240.08 530.48,239.2 499.45,237.44 468.41,238.32 437.38,237.44 406.34,229.52 375.31,238.32 344.28,240.08 313.24,245.36 282.21,254.16 251.17,240.96 220.14,248.88 189.1,257.68 158.07,249.76 127.03,240.96 96,315.76" fill="#cceae5" fill-opacity="0.88"/>
+<polyline points="96,215.88 127.03,202.24 158.07,218.52 189.1,219.84 220.14,226.44 251.17,226 282.21,225.12 313.24,224.24 344.28,221.6 375.31,216.32 406.34,215.44 437.38,218.96 468.41,224.24 499.45,224.24 530.48,221.6 561.52,226.88 592.55,223.8 623.59,211.92 654.62,207.52 685.66,211.48 716.69,220.72 747.72,216.32 778.76,218.08 809.79,217.64 840.83,218.96 871.86,219.84 902.9,217.64 933.93,218.08 964.97,220.28 996,218.08" fill="none" stroke="#00726c" stroke-width="3" stroke-linejoin="round"/>
+<circle cx="96" cy="215.88" r="3.8" fill="#00726c"/>
+<line x1="96" x2="96" y1="336" y2="342" stroke="#90a4b5" stroke-width="1" />
+<text x="96" y="365" font-size="16" font-weight="400" text-anchor="middle" fill="#42576b">100</text>
+<circle cx="127.03" cy="202.24" r="3.8" fill="#00726c"/>
+<circle cx="158.07" cy="218.52" r="3.8" fill="#00726c"/>
+<circle cx="189.1" cy="219.84" r="3.8" fill="#00726c"/>
+<circle cx="220.14" cy="226.44" r="3.8" fill="#00726c"/>
+<line x1="220.14" x2="220.14" y1="336" y2="342" stroke="#90a4b5" stroke-width="1" />
+<text x="220.14" y="365" font-size="16" font-weight="400" text-anchor="middle" fill="#42576b">500</text>
+<circle cx="251.17" cy="226" r="3.8" fill="#00726c"/>
+<circle cx="282.21" cy="225.12" r="3.8" fill="#00726c"/>
+<circle cx="313.24" cy="224.24" r="3.8" fill="#00726c"/>
+<circle cx="344.28" cy="221.6" r="3.8" fill="#00726c"/>
+<circle cx="375.31" cy="216.32" r="3.8" fill="#00726c"/>
+<line x1="375.31" x2="375.31" y1="336" y2="342" stroke="#90a4b5" stroke-width="1" />
+<text x="375.31" y="365" font-size="16" font-weight="400" text-anchor="middle" fill="#42576b">1,000</text>
+<circle cx="406.34" cy="215.44" r="3.8" fill="#00726c"/>
+<circle cx="437.38" cy="218.96" r="3.8" fill="#00726c"/>
+<circle cx="468.41" cy="224.24" r="3.8" fill="#00726c"/>
+<circle cx="499.45" cy="224.24" r="3.8" fill="#00726c"/>
+<circle cx="530.48" cy="221.6" r="3.8" fill="#00726c"/>
+<line x1="530.48" x2="530.48" y1="336" y2="342" stroke="#90a4b5" stroke-width="1" />
+<text x="530.48" y="365" font-size="16" font-weight="400" text-anchor="middle" fill="#42576b">1,500</text>
+<circle cx="561.52" cy="226.88" r="3.8" fill="#00726c"/>
+<circle cx="592.55" cy="223.8" r="3.8" fill="#00726c"/>
+<circle cx="623.59" cy="211.92" r="3.8" fill="#00726c"/>
+<circle cx="654.62" cy="207.52" r="3.8" fill="#00726c"/>
+<circle cx="685.66" cy="211.48" r="3.8" fill="#00726c"/>
+<line x1="685.66" x2="685.66" y1="336" y2="342" stroke="#90a4b5" stroke-width="1" />
+<text x="685.66" y="365" font-size="16" font-weight="400" text-anchor="middle" fill="#42576b">2,000</text>
+<circle cx="716.69" cy="220.72" r="3.8" fill="#00726c"/>
+<circle cx="747.72" cy="216.32" r="3.8" fill="#00726c"/>
+<circle cx="778.76" cy="218.08" r="3.8" fill="#00726c"/>
+<circle cx="809.79" cy="217.64" r="3.8" fill="#00726c"/>
+<circle cx="840.83" cy="218.96" r="3.8" fill="#00726c"/>
+<line x1="840.83" x2="840.83" y1="336" y2="342" stroke="#90a4b5" stroke-width="1" />
+<text x="840.83" y="365" font-size="16" font-weight="400" text-anchor="middle" fill="#42576b">2,500</text>
+<circle cx="871.86" cy="219.84" r="3.8" fill="#00726c"/>
+<circle cx="902.9" cy="217.64" r="3.8" fill="#00726c"/>
+<circle cx="933.93" cy="218.08" r="3.8" fill="#00726c"/>
+<circle cx="964.97" cy="220.28" r="3.8" fill="#00726c"/>
+<circle cx="996" cy="218.08" r="3.8" fill="#00726c"/>
+<line x1="996" x2="996" y1="336" y2="342" stroke="#90a4b5" stroke-width="1" />
+<text x="996" y="365" font-size="16" font-weight="400" text-anchor="middle" fill="#42576b">3,000</text>
+<text x="96" y="398" font-size="16" font-weight="400" text-anchor="start" fill="#42576b">横轴为每 100 批的末批序号，纵轴为批次结束时的私有内存（KiB）。</text>
+<rect x="30" y="411" width="980" height="35" rx="4" fill="#f0f6f7"/>
+<text x="46" y="435" font-size="17" font-weight="500" text-anchor="start" fill="#224960">首尾各 600 批的中位数均为 5,732 KiB。采样不包含批次执行过程中的内存峰值。</text>
+</g>
+</svg>

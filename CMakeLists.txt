@@ -57,6 +57,7 @@ endif()
 add_library(datalab_domain STATIC
     src/domain/data_ops/expression.cpp
     src/domain/data_ops/expression.h
+    src/domain/data_ops/rolling_median.h
     src/domain/statistics/special_functions.cpp
     src/domain/statistics/special_functions.h
     src/domain/statistics/studentized_range.cpp
@@ -562,6 +563,8 @@ add_library(datalab_ui STATIC
     src/ui/project_navigator.h
     src/ui/worksheet_model.cpp
     src/ui/worksheet_model.h
+    src/ui/rolling_analysis_dialog.cpp
+    src/ui/rolling_analysis_dialog.h
     src/ui/worksheet_sort_filter_proxy.cpp
     src/ui/worksheet_sort_filter_proxy.h
     src/ui/clipboard_table_parser.cpp
@@ -858,7 +861,8 @@ qt_add_resources(DataLab translations
         translations/ui_menu_strings.json
 )
 
-qt_add_resources(DataLab app_resources
+# MainWindow also runs in the acceptance runner and offscreen UI tests.
+qt_add_resources(datalab_ui app_resources
     PREFIX "/"
     BASE resources
     FILES ${DATALAB_ICON_FILES}
@@ -1001,6 +1005,8 @@ add_datalab_test(graph_visibility_phase7_test tests/graph_visibility_phase7_test
 add_datalab_test(column_extract_import_test tests/column_extract_import_test.cpp datalab_domain datalab_infrastructure)
 if(DATALAB_HAS_MES_CORE)
     add_datalab_test(mes_table_adapter_test tests/mes_table_adapter_test.cpp datalab_domain datalab_application)
+    add_datalab_test(mes_tool_dialog_test tests/mes_tool_dialog_test.cpp datalab_ui mes_core Qt6::Network)
+    set_tests_properties(mes_tool_dialog_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
 endif()
 add_datalab_test(license_fingerprint_test tests/license_fingerprint_test.cpp datalab_domain)
 add_datalab_test(license_version_independence_test tests/license_version_independence_test.cpp datalab_domain)
@@ -1190,6 +1196,9 @@ add_datalab_test(learning_center_analysis_sample_test tests/learning_center_anal
 target_link_libraries(learning_center_analysis_sample_test PRIVATE Qt6::Sql)
 
 add_datalab_test(worksheet_column_ops_test tests/worksheet_column_ops_test.cpp datalab_ui)
+add_datalab_test(expression_numeric_test tests/expression_numeric_test.cpp datalab_domain)
+add_datalab_test(rolling_analysis_dialog_test tests/rolling_analysis_dialog_test.cpp datalab_ui)
+set_tests_properties(rolling_analysis_dialog_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_datalab_test(output_serialization_test tests/output_serialization_test.cpp datalab_infrastructure)
 

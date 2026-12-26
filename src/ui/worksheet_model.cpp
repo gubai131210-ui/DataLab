@@ -24,6 +24,42 @@ void WorksheetModel::set_table(const datalab::domain::DataTable& table)
     endResetModel();
 }
 
+bool WorksheetModel::append_numeric_column(std::string name, std::vector<std::string> values)
+{
+    const auto width = table_.columns.size();
+    if (name.empty() || width >= kMaxColumns || values.size() != table_.rows.size()
+        || table_.cell_states.size() != values.size()
+        || std::find(table_.columns.begin(), table_.columns.end(), name) != table_.columns.end()) {
+        return false;
+    }
+    // Finish all growth before changing the visible shape. A failed allocation
+    // leaves the old column count and every measurement intact.
+    table_.columns.reserve(width + 1);
+    table_.column_types.reserve(width + 1);
+    column_hidden_.reserve(width + 1);
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        if (table_.rows[i].size() != width || table_.cell_states[i].size() != width) {
+            return false;
+        }
+        table_.rows[i].reserve(width + 1);
+        table_.cell_states[i].reserve(width + 1);
+    }
+    beginResetModel();
+    table_.columns.emplace_back(std::move(name));
+    table_.column_types.push_back(datalab::domain::ColumnType::numeric);
+    table_.import_metadata.column_count = width + 1;
+    column_hidden_.resize(width + 1, false);
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        table_.cell_states[i].push_back(values[i].empty() ? datalab::domain::CellState::missing
+                                                        : datalab::domain::CellState::valid);
+        table_.rows[i].emplace_back(std::move(values[i]));
+    }
+    refresh_display_extents();
+    endResetModel();
+    emit table_changed(table_);
+    return true;
+}
+
 void WorksheetModel::replace_table(const datalab::domain::DataTable& table)
 {
     set_table(table);

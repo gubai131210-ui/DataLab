@@ -23,8 +23,8 @@ struct ExpressionResult {
     std::size_t text_operand_count = 0;
 };
 
-// excluded_rows 只影响 mean()/stdev() 这类整列函数：被排除的行不参与统计，
-// 但每一行（含被排除的行）都会得到结果。
+// excluded_rows 中的行不参与整列统计及滑动窗口的参考样本，但仍按其原始位置求值。
+// movmedian / hampel / hampelfilter 以当前行居中，忽略非数值参考项，缺测中心输出缺失。
 ExpressionResult evaluate_expression(
     const DataTable& table,
     const std::string& expression,

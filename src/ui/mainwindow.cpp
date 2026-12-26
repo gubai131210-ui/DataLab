@@ -20,6 +20,7 @@
 #include "ui/regularized_prediction_dialog.h"
 #include "ui/project_navigator.h"
 #include "ui/worksheet_model.h"
+#include "ui/rolling_analysis_dialog.h"
 #include "ui/clipboard_table_parser.h"
 #include "ui/worksheet_sort_filter_proxy.h"
 #include "ui/worksheet_view.h"
@@ -493,6 +494,23 @@ void MainWindow::create_commands()
     commands_->add_to_menu(data_menu, QStringLiteral("clear_exclude"));
     commands_->add_to_menu(data_menu, QStringLiteral("hide_row"));
     commands_->add_to_menu(data_menu, QStringLiteral("clear_hide"));
+    data_menu->addAction(datalab::ui::ui_tr("局部异常筛查…"), this, [this] {
+        if (license_restricted_) {
+            open_usage_permission();
+            return;
+        }
+        if (!worksheet_model_ || !data_table_ || !undo_stack_) {
+            return;
+        }
+        const auto current = data_table_->currentIndex();
+        const auto source = worksheet_sort_proxy_ && current.isValid()
+            ? worksheet_sort_proxy_->mapToSource(current) : current;
+        datalab::ui::RollingAnalysisDialog dialog(
+            *worksheet_model_, *undo_stack_, excluded_rows(), source.column(), this);
+        if (dialog.exec() == QDialog::Accepted) {
+            statusBar()->showMessage(dialog.summary());
+        }
+    });
     data_menu->addSeparator();
     data_menu->addAction(QStringLiteral("恢复导入顺序"), this, [this]() {
         reset_worksheet_sort_to_import_order();
@@ -1583,7 +1601,7 @@ void MainWindow::open_mes_tools()
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
-    const auto imported = dialog.imported_table();
+    auto imported = dialog.imported_table();
     if (!imported.has_value()) {
         return;
     }
@@ -1595,16 +1613,20 @@ void MainWindow::open_mes_tools()
     output_workspace_->clear_pages();
     output_workspace_->set_selected_source_rows({});
     navigator_->clear_contents();
-    table_ = *imported;
+    worksheet_registry_.clear();
+    worksheet_cleaning_.clear();
+    table_ = std::move(*imported);
     display_table();
     navigator_->add_worksheet(QString::fromStdString(table_.name));
+    // save_current() registers the live sheet on demand without a third full copy here.
+    set_project_modified(true);
     const bool mes_slim_import =
         QString::fromStdString(table_.import_metadata.filter_summary)
             .contains(QStringLiteral("slim_test_value_v1"));
     statusBar()->showMessage(
-        mes_slim_import
+        (mes_slim_import
             ? QStringLiteral("已从 MES 批量查询导入 %1 行（序号 + SN + 测试值列）：%2。")
-            : QStringLiteral("已从 MES 批量查询导入 %1 行：%2。")
+            : QStringLiteral("已从 MES 批量查询导入 %1 行：%2。"))
             .arg(static_cast<qulonglong>(table_.rows.size()))
             .arg(QString::fromStdString(table_.name)));
 }

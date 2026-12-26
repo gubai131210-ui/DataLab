@@ -1,28 +1,32 @@
 #include "batch_cross_station_page.h"
 
 #include "cross_station_import_dialog.h"
+#include "cross_station_tables.h"
 #include "cross_station_profile.h"
 #include "cross_station_result_builder.h"
 #include "file_association_win.h"
+#include "mes_batch_types.h"
+#include "table_copy.h"
 #include "xlsx_exporter.h"
 
 #include <QAbstractItemView>
 #include <QDateTime>
+#include <QSignalBlocker>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
+#include <QTableView>
 #include <QVBoxLayout>
 #include <QCoreApplication>
 
-namespace {
-
-constexpr auto kOutOfRangeColor = "#FFD6D6";
-
-}  // namespace
+#include <limits>
+#include <new>
+#include <utility>
 
 BatchCrossStationPage::BatchCrossStationPage(MesApiService* service, PresetRepository* repository,
                                              QWidget* parent)
@@ -47,9 +51,24 @@ BatchCrossStationPage::BatchCrossStationPage(MesApiService* service, PresetRepos
     sn_input_->setMaximumHeight(120);
     root->addWidget(sn_input_);
 
+    sn_count_label_ = new QLabel(this);
+    sn_count_label_->setStyleSheet(QStringLiteral("color:#666666;"));
+    root->addWidget(sn_count_label_);
+
     auto* toolbar = new QHBoxLayout();
+    concurrency_input_ = new QSpinBox(this);
+    concurrency_input_->setRange(1, 10);
+    concurrency_input_->setValue(BatchCrossStationJobConfig{}.max_concurrency);
+    concurrency_input_->setToolTip(
+        QStringLiteral("批次的并发查询槽数（1–10）。多个 SN 会共享这些查询槽。"));
+    toolbar->addWidget(new QLabel(QStringLiteral("并发"), this));
+    toolbar->addWidget(concurrency_input_);
+    toolbar->addSpacing(8);
     start_button_ = new QPushButton(QStringLiteral("开始查询"), this);
     stop_button_ = new QPushButton(QStringLiteral("停止"), this);
+    retry_button_ = new QPushButton(this);
+    retry_button_->setToolTip(
+        QStringLiteral("只重新查询失败或未查到的行，已成功的结果保持不变。"));
     export_button_ = new QPushButton(QStringLiteral("导出 Excel"), this);
     workspace_import_button_ = new QPushButton(QStringLiteral("导入到 DataLab 工作区"), this);
     workspace_import_button_->setVisible(false);
@@ -59,6 +78,7 @@ BatchCrossStationPage::BatchCrossStationPage(MesApiService* service, PresetRepos
         QStringLiteral("按 SN 透视：每个任务列名为 LineName/WipGroup/TestItem/TestSpec。"));
     toolbar->addWidget(start_button_);
     toolbar->addWidget(stop_button_);
+    toolbar->addWidget(retry_button_);
     toolbar->addWidget(export_button_);
     toolbar->addWidget(workspace_import_button_);
     toolbar->addWidget(wide_output_checkbox_);
@@ -68,6 +88,10 @@ BatchCrossStationPage::BatchCrossStationPage(MesApiService* service, PresetRepos
     status_label_ = new QLabel(this);
     status_label_->setWordWrap(true);
     root->addWidget(status_label_);
+
+    progress_bar_ = new QProgressBar(this);
+    progress_bar_->setVisible(false);
+    root->addWidget(progress_bar_);
 
     auto* splitter = new QSplitter(Qt::Vertical, this);
 
@@ -91,26 +115,21 @@ BatchCrossStationPage::BatchCrossStationPage(MesApiService* service, PresetRepos
     task_header->addWidget(save_profile_as_button_);
     task_header->addWidget(clear_tasks_button_);
     task_layout->addLayout(task_header);
-    task_table_ = new QTableWidget(0, 5, task_panel);
-    task_table_->setHorizontalHeaderLabels(
-        {QStringLiteral("LineName"), QStringLiteral("WipGroup"), QStringLiteral("TestItem"),
-         QStringLiteral("TestSpec"), QStringLiteral("操作")});
-    task_table_->horizontalHeader()->setStretchLastSection(false);
-    task_table_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    task_table_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    task_table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    task_table_ = new CrossStationTaskTable(task_panel);
+    connect(task_table_, &CrossStationTaskTable::removeRequested, this, &BatchCrossStationPage::remove_task_row);
     task_layout->addWidget(task_table_, 1);
 
     auto* result_panel = new QWidget(splitter);
     auto* result_layout = new QVBoxLayout(result_panel);
     result_layout->setContentsMargins(0, 0, 0, 0);
     result_layout->addWidget(new QLabel(QStringLiteral("查询结果"), result_panel));
-    result_table_ = new QTableWidget(0, cross_station_result_headers().size(), result_panel);
-    result_table_->setHorizontalHeaderLabels(cross_station_result_headers());
-    result_table_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    result_table_ = new QTableView(result_panel);
+    result_model_ = new CrossStationResultModel(results_, result_table_);
+    result_table_->setModel(result_model_);
+    install_table_copy(result_table_);
     result_table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     result_table_->setAlternatingRowColors(true);
-    reset_result_table_headers();
+    refresh_result_table();
     result_layout->addWidget(result_table_, 1);
 
     splitter->addWidget(task_panel);
@@ -130,11 +149,14 @@ BatchCrossStationPage::BatchCrossStationPage(MesApiService* service, PresetRepos
     connect(clear_tasks_button_, &QPushButton::clicked, this, &BatchCrossStationPage::clear_tasks);
     connect(start_button_, &QPushButton::clicked, this, &BatchCrossStationPage::start_query);
     connect(stop_button_, &QPushButton::clicked, this, &BatchCrossStationPage::stop_query);
+    connect(retry_button_, &QPushButton::clicked, this,
+            &BatchCrossStationPage::retry_unfinished);
+    connect(sn_input_, &QTextEdit::textChanged, this,
+            &BatchCrossStationPage::update_sn_count_label);
     connect(export_button_, &QPushButton::clicked, this, &BatchCrossStationPage::export_results);
     connect(workspace_import_button_, &QPushButton::clicked, this,
             &BatchCrossStationPage::import_to_workspace_requested);
     connect(wide_output_checkbox_, &QCheckBox::toggled, this, [this]() {
-        reset_result_table_headers();
         refresh_result_table();
     });
     connect(&runner_, &BatchCrossStationRunner::rowUpdated, this,
@@ -144,8 +166,73 @@ BatchCrossStationPage::BatchCrossStationPage(MesApiService* service, PresetRepos
     connect(&runner_, &BatchCrossStationRunner::finished, this, &BatchCrossStationPage::on_finished);
 
     set_busy(false);
+    update_sn_count_label();
     status_label_->setText(QStringLiteral("请先添加任务清单，再粘贴 SN 开始查询。"));
     register_mesxq_file_association();
+}
+
+void BatchCrossStationPage::update_sn_count_label() {
+    int repeated = 0;
+    const QStringList unique = dedupe_sn_list(batch_sn_values(), &repeated);
+    sn_count_label_->setText(
+        repeated > 0
+            ? QStringLiteral("共 %1 个 SN（另有 %2 个重复，查询时自动去掉）")
+                  .arg(unique.size())
+                  .arg(repeated)
+            : QStringLiteral("共 %1 个 SN").arg(unique.size()));
+}
+
+void BatchCrossStationPage::count_row(const CrossStationResultRow& row, int delta) {
+    if (!row.filled) {
+        return;
+    }
+    if (row.previous_measurement)
+        previous_count_ += delta;
+    if (row.status == CrossStationRowStatus::Succeeded) {
+        succeeded_count_ += delta;
+    } else if (row.status == CrossStationRowStatus::Failed) {
+        failed_count_ += delta;
+    }
+}
+
+void BatchCrossStationPage::recount_results() {
+    succeeded_count_ = 0;
+    failed_count_ = 0;
+    previous_count_ = 0;
+    for (const CrossStationResultRow& row : std::as_const(results_)) {
+        count_row(row, 1);
+    }
+}
+
+int BatchCrossStationPage::unfinished_count() const {
+    return results_.size() - succeeded_count_;
+}
+
+void BatchCrossStationPage::update_retry_button() {
+    const int unfinished = unfinished_count();
+    retry_button_->setText(unfinished > 0
+                               ? QStringLiteral("重试失败/未完成项（%1）").arg(unfinished)
+                               : QStringLiteral("重试失败/未完成项"));
+    retry_button_->setEnabled(!runner_.is_running() && unfinished > 0);
+}
+
+QString BatchCrossStationPage::result_summary() const {
+    const int not_queried = results_.size() - succeeded_count_ - failed_count_;
+    QString summary = QStringLiteral("成功 %1，失败 %2").arg(succeeded_count_).arg(failed_count_);
+    if (not_queried > 0) {
+        summary += QStringLiteral("，未查询 %1").arg(not_queried);
+    }
+    if (previous_count_)
+        summary += QStringLiteral("，其中 %1 项保留上次读数").arg(previous_count_);
+    return summary + QStringLiteral("，共 %1 项").arg(results_.size());
+}
+
+void BatchCrossStationPage::discard_results() {
+    results_.clear();
+    last_query_sns_.clear();
+    last_query_tasks_.clear();
+    recount_results();
+    update_retry_button();
 }
 
 QStringList BatchCrossStationPage::result_headers() const {
@@ -154,37 +241,22 @@ QStringList BatchCrossStationPage::result_headers() const {
 }
 
 QVector<QStringList> BatchCrossStationPage::result_rows() const {
-    QVector<QStringList> rows;
-    if (use_wide_output()) {
-        const int task_count = last_query_tasks_.size();
-        if (task_count == 0) {
-            return rows;
-        }
-        rows.reserve(last_query_sns_.size());
-        for (int sn_index = 0; sn_index < last_query_sns_.size(); ++sn_index) {
-            bool has_filled_row = false;
-            for (int task_index = 0; task_index < task_count; ++task_index) {
-                const int index = batch_cross_station_flat_index(sn_index, task_count, task_index);
-                if (index < results_.size() && results_.at(index).filled) {
-                    has_filled_row = true;
-                    break;
-                }
-            }
-            // A stopped query must not import SNs that were never queried.
-            if (has_filled_row) {
-                rows.append(pivot_cross_station_wide_row(
-                    last_query_sns_.at(sn_index), sn_index, last_query_tasks_, results_, nullptr));
-            }
-        }
-        return rows;
+    return capture_result_rows()();
+}
+
+MesResultRows BatchCrossStationPage::capture_result_rows() const {
+    if (!use_wide_output()) {
+        return {results_.size(), [rows = results_](qsizetype index) {
+            const auto& row = rows.at(index);
+            return row.filled ? cross_station_row_values(row) : QStringList{};
+        }};
     }
-    rows.reserve(results_.size());
-    for (const CrossStationResultRow& row : results_) {
-        if (row.filled) {
-            rows.append(cross_station_row_values(row));
-        }
-    }
-    return rows;
+    return {last_query_sns_.size(),
+            [rows = results_, tasks = last_query_tasks_, sns = last_query_sns_](qsizetype sn) {
+                if (!has_filled_cross_station_task(rows, sn, tasks.size()))
+                    return QStringList{};
+                return pivot_cross_station_wide_row(sns.at(sn), sn, tasks, rows, nullptr);
+            }};
 }
 
 bool BatchCrossStationPage::has_importable_results() const {
@@ -231,42 +303,28 @@ QStringList BatchCrossStationPage::batch_sn_values() const {
     return parse_batch_sn_lines(sn_input_->toPlainText());
 }
 
-void BatchCrossStationPage::append_tasks(const QVector<CrossStationTask>& incoming) {
-    int added = 0;
-    for (const CrossStationTask& task : incoming) {
-        bool exists = false;
-        for (const CrossStationTask& existing : tasks_) {
-            if (cross_station_task_key_equal(existing, task)) {
-                exists = true;
-                break;
-            }
-        }
-        if (!exists) {
-            tasks_.append(task);
-            ++added;
-        }
+bool BatchCrossStationPage::append_tasks(const QVector<CrossStationTask>& incoming) {
+    const int added = append_unique_cross_station_tasks(tasks_, incoming);
+    if (added < 0) {
+        status_label_->setText(QStringLiteral("合并后任务数超过单批限制，请分批导入。"));
+        return false;
     }
     refresh_task_table();
-    if (added > 0) {
-        status_label_->setText(QStringLiteral("已追加 %1 项任务。").arg(added));
-    }
+    status_label_->setText(QStringLiteral("已追加 %1 项任务。").arg(added));
+    return true;
 }
 
 bool BatchCrossStationPage::apply_profile_tasks(const QVector<CrossStationTask>& incoming,
                                                 bool merge) {
     if (!merge) {
         tasks_ = incoming;
-        results_.clear();
-        last_query_sns_.clear();
-        last_query_tasks_.clear();
-        reset_result_table_headers();
+        discard_results();
         refresh_result_table();
         update_workspace_import_button();
         refresh_task_table();
         return true;
     }
-    append_tasks(incoming);
-    return true;
+    return append_tasks(incoming);
 }
 
 bool BatchCrossStationPage::open_profile_file(const QString& path, bool merge, QString* error) {
@@ -280,8 +338,13 @@ bool BatchCrossStationPage::open_profile_file(const QString& path, bool merge, Q
     if (!load_cross_station_profile(path, &profile, error)) {
         return false;
     }
-    apply_profile_tasks(profile.tasks, merge);
-    current_profile_path_ = QFileInfo(path).absoluteFilePath();
+    if (!apply_profile_tasks(profile.tasks, merge)) {
+        if (error)
+            *error = status_label_->text();
+        return false;
+    }
+    if (!merge)
+        current_profile_path_ = QFileInfo(path).absoluteFilePath();
     QSettings settings;
     settings.setValue(QStringLiteral("cross_station/last_profile_dir"),
                       QFileInfo(path).absolutePath());
@@ -383,17 +446,15 @@ void BatchCrossStationPage::configure_result_table_layout(bool wide_mode) {
 }
 
 bool BatchCrossStationPage::use_wide_output() const {
-    return wide_output_checkbox_->isChecked();
+    return wide_output_checkbox_->isChecked() && mes_wide_fits(result_tasks().size(), true);
 }
 
 void BatchCrossStationPage::apply_result_table_default_widths() {
-    const int column_count = result_table_->columnCount();
+    const int column_count = result_model_->columnCount();
     if (use_wide_output()) {
+        result_table_->horizontalHeader()->setDefaultSectionSize(100);
         if (column_count > 0) {
             result_table_->setColumnWidth(0, 120);
-        }
-        for (int column = 1; column < column_count; ++column) {
-            result_table_->setColumnWidth(column, 100);
         }
         return;
     }
@@ -403,13 +464,6 @@ void BatchCrossStationPage::apply_result_table_default_widths() {
          ++column) {
         result_table_->setColumnWidth(column, kDefaults[column]);
     }
-}
-
-void BatchCrossStationPage::reset_result_table_headers() {
-    const QStringList headers = result_headers();
-    result_table_->setColumnCount(headers.size());
-    result_table_->setHorizontalHeaderLabels(headers);
-    configure_result_table_layout(use_wide_output());
 }
 
 void BatchCrossStationPage::open_import_dialog() {
@@ -426,10 +480,7 @@ void BatchCrossStationPage::clear_tasks() {
         return;
     }
     tasks_.clear();
-    results_.clear();
-    last_query_sns_.clear();
-    last_query_tasks_.clear();
-    reset_result_table_headers();
+    discard_results();
     update_workspace_import_button();
     current_profile_path_.clear();
     refresh_task_table();
@@ -446,123 +497,33 @@ void BatchCrossStationPage::remove_task_row(int row) {
 }
 
 void BatchCrossStationPage::refresh_task_table() {
-    task_table_->setRowCount(0);
-    task_table_->setRowCount(tasks_.size());
-    for (int row = 0; row < tasks_.size(); ++row) {
-        const CrossStationTask& task = tasks_.at(row);
-        task_table_->setItem(row, 0, new QTableWidgetItem(task.line_name));
-        task_table_->setItem(row, 1, new QTableWidgetItem(task.wip_group));
-        task_table_->setItem(row, 2, new QTableWidgetItem(task.test_item));
-        task_table_->setItem(row, 3, new QTableWidgetItem(task.test_spec));
-        auto* remove_button = new QPushButton(QStringLiteral("删除"), task_table_);
-        task_table_->setCellWidget(row, 4, remove_button);
-        connect(remove_button, &QPushButton::clicked, this, [this]() {
-            auto* button = qobject_cast<QPushButton*>(sender());
-            if (button == nullptr) {
-                return;
-            }
-            for (int index = 0; index < task_table_->rowCount(); ++index) {
-                if (task_table_->cellWidget(index, 4) == button) {
-                    remove_task_row(index);
-                    return;
-                }
-            }
-        });
-    }
-    task_table_->resizeColumnsToContents();
+    task_table_->set_tasks(tasks_);
     task_count_label_->setText(QStringLiteral("任务清单 (%1 项)").arg(tasks_.size()));
 }
 
 void BatchCrossStationPage::refresh_result_table() {
+    const bool fits = mes_wide_fits(result_tasks().size(), true);
+    if (!fits) {
+        const QSignalBlocker blocker(wide_output_checkbox_);
+        wide_output_checkbox_->setChecked(false);
+    }
+    wide_output_checkbox_->setEnabled(fits);
+    wide_output_checkbox_->setText(fits
+        ? QStringLiteral("宽表输出（一行一 SN）")
+        : QStringLiteral("宽表超过 16384 列，本批使用长表"));
     const bool wide = use_wide_output();
-    const QStringList sns = last_query_sns_.isEmpty() ? batch_sn_values() : last_query_sns_;
-    const int estimated_rows = wide ? sns.size() : results_.size();
-    const QString previous_status = status_label_->text();
-    const bool show_switching = estimated_rows >= 100;
-    if (show_switching) {
-        status_label_->setText(QStringLiteral("正在切换视图…"));
-    }
-
-    result_table_->setUpdatesEnabled(false);
-    result_table_->setRowCount(0);
-
-    if (wide) {
-        result_table_->setRowCount(sns.size());
-        for (int row = 0; row < sns.size(); ++row) {
-            QVector<bool> flags;
-            const QStringList values =
-                pivot_cross_station_wide_row(sns.at(row), row, result_tasks(), results_, &flags);
-            for (int column = 0; column < values.size(); ++column) {
-                auto* item = new QTableWidgetItem(values.at(column));
-                if (column < flags.size() && flags.at(column)) {
-                    item->setBackground(QColor(kOutOfRangeColor));
-                }
-                result_table_->setItem(row, column, item);
-            }
-        }
-    } else {
-        result_table_->setRowCount(results_.size());
-        for (int row = 0; row < results_.size(); ++row) {
-            update_result_row(row, results_.at(row));
-        }
-    }
-
+    const QStringList sns = wide && last_query_sns_.isEmpty() ? batch_sn_values() : last_query_sns_;
+    result_model_->set_view(result_headers(), sns, static_cast<int>(result_tasks().size()), wide);
+    configure_result_table_layout(wide);
     apply_result_table_default_widths();
-    result_table_->setUpdatesEnabled(true);
-
-    if (show_switching && !previous_status.isEmpty()
-        && previous_status != QStringLiteral("正在切换视图…")) {
-        status_label_->setText(previous_status);
-    }
-}
-
-void BatchCrossStationPage::update_wide_result_row(int sn_index) {
-    if (!use_wide_output() || sn_index < 0 || sn_index >= last_query_sns_.size()) {
-        return;
-    }
-    QVector<bool> flags;
-    const QStringList values = pivot_cross_station_wide_row(
-        last_query_sns_.at(sn_index), sn_index, last_query_tasks_, results_, &flags);
-    for (int column = 0; column < values.size(); ++column) {
-        QTableWidgetItem* item = result_table_->item(sn_index, column);
-        if (item == nullptr) {
-            item = new QTableWidgetItem();
-            result_table_->setItem(sn_index, column, item);
-        }
-        item->setText(values.at(column));
-        if (column < flags.size() && flags.at(column)) {
-            item->setBackground(QColor(kOutOfRangeColor));
-        } else {
-            item->setData(Qt::BackgroundRole, QVariant());
-        }
-    }
-}
-
-void BatchCrossStationPage::update_result_row(int index, const CrossStationResultRow& row) {
-    if (index < 0 || index >= result_table_->rowCount()) {
-        return;
-    }
-    const QStringList values = cross_station_row_values(row);
-    for (int column = 0; column < values.size(); ++column) {
-        QTableWidgetItem* item = result_table_->item(index, column);
-        if (item == nullptr) {
-            item = new QTableWidgetItem();
-            result_table_->setItem(index, column, item);
-        }
-        item->setText(values.at(column));
-        if (row.out_of_range && column == 6) {
-            item->setBackground(QColor(kOutOfRangeColor));
-        } else {
-            item->setData(Qt::BackgroundRole, QVariant());
-        }
-    }
 }
 
 void BatchCrossStationPage::start_query() {
     if (runner_.is_running()) {
         return;
     }
-    const QStringList sns = batch_sn_values();
+    int repeated = 0;
+    const QStringList sns = dedupe_sn_list(batch_sn_values(), &repeated);
     if (sns.isEmpty()) {
         QMessageBox::warning(this, QStringLiteral("提示"), QStringLiteral("请粘贴至少一个 SN。"));
         return;
@@ -581,32 +542,89 @@ void BatchCrossStationPage::start_query() {
         }
     }
 
-    results_.clear();
-    results_.reserve(sns.size() * tasks_.size());
+    if (!mes_batch_fits(sns.size(), tasks_.size())) {
+        status_label_->setText(QStringLiteral("单批最多 %1 行，请分批查询。").arg(kMesMaxBatchRows));
+        return;
+    }
+    QVector<CrossStationResultRow> pending;
+    try {
+        pending.reserve(sns.size() * tasks_.size());
+        for (const QString& sn : sns) {
+            for (int task_index = 0; task_index < tasks_.size(); ++task_index) {
+                pending.append(make_cross_station_pending_row(tasks_.at(task_index), sn, task_index));
+            }
+        }
+    } catch (const std::bad_alloc&) {
+        status_label_->setText(QStringLiteral("查询结果所需内存不足，请分批查询。"));
+        return;
+    }
+    results_ = std::move(pending);
     last_query_sns_ = sns;
     last_query_tasks_ = tasks_;
-    for (const QString& sn : sns) {
-        for (int task_index = 0; task_index < tasks_.size(); ++task_index) {
-            results_.append(make_cross_station_pending_row(tasks_.at(task_index), sn, task_index));
+    recount_results();
+    refresh_result_table();
+    run_query({});
+    status_label_->setText(repeated > 0
+                               ? QStringLiteral("已去掉 %1 个重复 SN，正在查询…").arg(repeated)
+                               : QStringLiteral("正在查询…"));
+}
+
+void BatchCrossStationPage::retry_unfinished() {
+    if (runner_.is_running() || last_query_tasks_.isEmpty()) {
+        return;
+    }
+    const int count = unfinished_count();
+    if (!count)
+        return;
+    QSet<int> indices;
+    // An empty selection already means all rows. A dense retry needs neither
+    // a million indices nor a second copy of all previous result records.
+    const bool subset = count < results_.size();
+    if (subset)
+        indices.reserve(count);
+    const auto previous = previous_count_;
+    for (int index = 0; index < results_.size(); ++index) {
+        const auto& row = results_.at(index);
+        if (!cross_station_row_needs_retry(row))
+            continue;
+        if (subset)
+            indices.insert(index);
+        // Mark readings before dispatch. Stop can leave an entire SN unstarted.
+        if (row.filled && row.query_path != CrossStationQueryPath::None && !row.previous_measurement) {
+            results_[index].previous_measurement = true;
+            ++previous_count_;
         }
     }
-    reset_result_table_headers();
-    refresh_result_table();
-    set_busy(true);
-    status_label_->setText(QStringLiteral("正在查询…"));
+    if (previous != previous_count_)
+        refresh_result_table();
+    run_query(indices);
+    if (runner_.is_running())
+        status_label_->setText(QStringLiteral("正在重试 %1 项…").arg(count));
+}
 
+void BatchCrossStationPage::run_query(const QSet<int>& only_flat_indices) {
     BatchCrossStationJobConfig config;
-    config.input_sns = sns;
-    config.tasks = tasks_;
+    config.input_sns = last_query_sns_;
+    config.tasks = last_query_tasks_;
+    config.max_concurrency = concurrency_input_->value();
+    config.only_flat_indices = only_flat_indices;
+    progress_bar_->setRange(0, only_flat_indices.isEmpty() ? results_.size()
+                                                           : only_flat_indices.size());
+    progress_bar_->setValue(0);
     runner_.start(config);
+    set_busy(runner_.is_running());
 }
 
 void BatchCrossStationPage::stop_query() {
-    runner_.request_stop();
+    // The runner may finish a small batch synchronously.
     status_label_->setText(QStringLiteral("正在停止查询…"));
+    runner_.request_stop();
 }
 
 void BatchCrossStationPage::export_results() {
+    if (export_running_ || runner_.is_running()) {
+        return;
+    }
     if (results_.isEmpty()) {
         QMessageBox::information(this, QStringLiteral("导出"), QStringLiteral("没有可导出的结果。"));
         return;
@@ -620,58 +638,77 @@ void BatchCrossStationPage::export_results() {
     if (file_path.isEmpty()) {
         return;
     }
-    QString error;
-    const bool ok = use_wide_output()
-        ? XlsxExporter::write(file_path, result_headers(),
-                              cross_station_export_rows_wide(
-                                  pivot_cross_station_wide(last_query_sns_, last_query_tasks_,
-                                                           results_)),
-                              &error)
-        : XlsxExporter::write(file_path, cross_station_result_headers(),
-                              cross_station_export_rows(results_), &error);
-    if (!ok) {
-        QMessageBox::warning(this, QStringLiteral("导出失败"), error);
-        return;
-    }
-    status_label_->setText(QStringLiteral("已导出到 %1").arg(file_path));
+    export_running_ = true;
+    export_button_->setEnabled(false);
+    status_label_->setText(QStringLiteral("正在导出 Excel…"));
+    auto* watcher = new QFutureWatcher<QString>(this);
+    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, file_path] {
+        const QString error = watcher->result();
+        watcher->deleteLater();
+        export_running_ = false;
+        export_button_->setEnabled(!runner_.is_running() && !results_.isEmpty());
+        if (error.isEmpty()) {
+            status_label_->setText(QStringLiteral("已导出到 %1").arg(file_path));
+        } else {
+            QMessageBox::warning(this, QStringLiteral("导出失败"), error);
+        }
+    });
+    watcher->setFuture(export_cross_station_table(file_path, result_headers(), results_,
+                                                   use_wide_output(), last_query_sns_, last_query_tasks_));
 }
 
 void BatchCrossStationPage::on_row_updated(int index, const CrossStationResultRow& row) {
     if (index < 0 || index >= results_.size()) {
         return;
     }
-    results_[index] = row;
-    if (use_wide_output() && !last_query_tasks_.isEmpty()) {
-        const int sn_index = index / last_query_tasks_.size();
-        update_wide_result_row(sn_index);
+    // Keep the last completed record visible until the retry produces a final
+    // result. In particular, a stop after measurement still owns a new reading.
+    const auto& before = results_.at(index);
+    const bool no_value = row.query_path == CrossStationQueryPath::None;
+    if (before.filled && (!row.filled || (row.cancelled && no_value)))
         return;
+    auto next = row;
+    if (no_value && row.filled && before.filled && before.query_path != CrossStationQueryPath::None) {
+        next = before;
+        next.cancelled = false;
+        next.previous_measurement = true;
+        next.status = CrossStationRowStatus::Failed;
+        next.error_message = row.error_message;
+        next.link_error = row.link_error;
     }
-    update_result_row(index, row);
+    count_row(before, -1);
+    results_[index] = std::move(next);
+    count_row(results_.at(index), 1);
+    result_model_->result_changed(index);
 }
 
 void BatchCrossStationPage::on_progress_changed(int completed, int total, const QString& status) {
-    status_label_->setText(QStringLiteral("%1（%2/%3）").arg(status).arg(completed).arg(total));
+    progress_bar_->setRange(0, total);
+    progress_bar_->setValue(completed);
+    status_label_->setText(QStringLiteral("%1｜本次 %2/%3｜累计成功 %4，失败 %5")
+                               .arg(status)
+                               .arg(completed)
+                               .arg(total)
+                               .arg(succeeded_count_)
+                               .arg(failed_count_));
 }
 
 void BatchCrossStationPage::on_finished(const CrossStationJobStats& stats) {
     set_busy(false);
-    // Keep Interactive; full ResizeToContents on ~1000-row tables freezes the UI.
-    if (runner_.was_stopped()) {
-        status_label_->setText(
-            QStringLiteral("查询已停止：成功 %1，失败 %2，共 %3 项。")
-                .arg(stats.succeeded)
-                .arg(stats.failed)
-                .arg(stats.total));
+    if (!stats.error.isEmpty()) {
+        status_label_->setText(stats.error);
         return;
     }
-    status_label_->setText(
-        QStringLiteral("查询完成：成功 %1，失败 %2，共 %3 项。")
-            .arg(stats.succeeded)
-            .arg(stats.failed)
-            .arg(stats.total));
+    // Keep Interactive; full ResizeToContents on ~1000-row tables freezes the UI.
+    status_label_->setText((runner_.was_stopped() ? QStringLiteral("查询已停止：")
+                                                  : QStringLiteral("查询完成："))
+                           + result_summary() + QStringLiteral("。"));
 }
 
 void BatchCrossStationPage::set_busy(bool busy) {
+    progress_bar_->setVisible(busy);
+    concurrency_input_->setEnabled(!busy);
+    update_retry_button();
     start_button_->setEnabled(!busy);
     import_button_->setEnabled(!busy);
     open_profile_button_->setEnabled(!busy);
@@ -681,6 +718,6 @@ void BatchCrossStationPage::set_busy(bool busy) {
     clear_tasks_button_->setEnabled(!busy);
     sn_input_->setEnabled(!busy);
     stop_button_->setEnabled(busy);
-    export_button_->setEnabled(!busy || !results_.isEmpty());
+    export_button_->setEnabled(!busy && !export_running_ && !results_.isEmpty());
     workspace_import_button_->setEnabled(!busy && has_importable_results());
 }

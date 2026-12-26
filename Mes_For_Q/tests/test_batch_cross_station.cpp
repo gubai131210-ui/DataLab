@@ -67,7 +67,11 @@ void BatchCrossStationTest::runner_start_requires_tasks() {
 }
 
 void BatchCrossStationTest::row_updated_index_matches_flat_mapping() {
+    // Tests must never reach a real MES server: aim at a closed local port.
     MesConfig mes_config;
+    mes_config.server_ip = QStringLiteral("127.0.0.1");
+    mes_config.use_virtual_ip = false;
+    mes_config.port = 9;
     MesApiService service(mes_config);
     BatchCrossStationRunner runner(&service);
     QSignalSpy spy(&runner, &BatchCrossStationRunner::rowUpdated);

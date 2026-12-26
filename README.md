@@ -4,7 +4,7 @@
 
 **DataLab数据分析** 是面向制造业质量、工艺和研发人员的 Windows 桌面软件。最初我为了公司同事开发了这套工具，让大家可以从MES上直接批量拉取数据，整理测量数据、追查过程异常、验证工艺改进效果，并导出中英文报告。
 
-随着功能逐步完善，现在将独立分析版作为开源项目向公众开放。欢迎用[示例数据](samples/README.md)体验，也欢迎通过 [Issues](https://github.com/gubai131210-ui/DataLab/issues) 提交建议或附上脱敏后的复现样例。
+DataLab 现作为开源项目向公众开放，包含可离线使用的独立分析版和可选的 MES 模块。接入 MES 时需要适配所在工厂的接口并单独配置，仓库不含现场连接参数。欢迎用[示例数据](samples/README.md)体验，也欢迎通过 [Issues](https://github.com/gubai131210-ui/DataLab/issues) 提交建议或附上脱敏后的复现样例。
 
 [项目功能](#项目功能) · [技术框架](#技术框架) · [计算准确性验证](#计算准确性验证) · [内存泄漏与稳定性测试](#内存泄漏与稳定性测试) · [图表参考](#图表参考)
 
@@ -14,6 +14,8 @@
 
 | 想解决的问题 | 可以用哪些功能 | 示例 |
 | --- | --- | --- |
+| 如何汇总一批工件在多个工站的测量值？ | 在含 MES 的版本打开 **MES 工具**，按 SN 批量或跨站查询，核对过站时间，重试未完成项，将长表或宽表导入工作表或导出 XLSX | [离线验证与容量边界](docs/research/mes-and-worksheet-validation-2026-12-26.md#容量边界) |
+| 如何找出测量序列里的孤立尖峰？ | **数据 → 局部异常筛查** 可以标记 Hampel 异常、计算滑动中位数，或将替换结果写入可撤销的新列 | [操作与判定规则](docs/research/mes-and-worksheet-validation-2026-12-26.md#如何使用) |
 | 同一件产品，为什么不同人量出来的数值不同？ | 用量具 R&R 分析重复性和再现性，用属性一致性分析检查判定结果 | [测量系统分析](samples/measurement_system/README.md) |
 | 生产过程从哪一批开始偏移？ | 用 I-MR、Xbar-R、Xbar-S 等控制图定位异常，用 EWMA、CUSUM 观察小幅持续变化 | [子组控制图](samples/control_charts/variables_subgroups/README.md) · [小幅漂移](samples/control_charts/time_weighted/README.md) |
 | 哪类缺陷最值得优先改善？ | 用柏拉图比较频数和累计占比，用 P、NP、C、U 图跟踪不合格品或缺陷 | [柏拉图](samples/capability/pareto/README.md) · [计数型控制图](samples/control_charts/attribute_charts/README.md) |
@@ -53,6 +55,7 @@
 | [桌面交互](src/ui) | Qt Widgets 提供工作表、参数对话框和结果页，Qt Concurrent 用于后台任务 |
 | [图表绘制](src/reporting) | 用 Qt GUI 和 QPainter 处理图表布局、坐标转换与绘制 |
 | [数据与文件](src/infrastructure) | 读写数据文件，通过 Qt SQL 访问数据库，将项目存入 SQLite，生成 PDF 报告 |
+| [可选 MES 模块](Mes_For_Q) | Qt Network 管理并发读取，表格按需显示，Qt Concurrent 在后台导入和导出，XLSX 逐行写入 |
 
 [分层设计](docs/adr/0002-layer-targets.md) · [构建配置](CMakeLists.txt) · [Windows 自动构建与测试](.github/workflows/build.yml)
 
@@ -83,7 +86,7 @@ cmake --build build/analytics-release --target package_dist
 
 </details>
 
-独立分析版源码已公开，项目级许可证尚未指定。
+含 MES 的构建使用 `DATALAB_ANALYTICS_ONLY=OFF`，可先运行[本机离线测试](docs/research/mes-and-worksheet-validation-2026-12-26.md#复现步骤)。项目级许可证尚未指定。
 
 ## 计算准确性验证
 
@@ -91,6 +94,7 @@ cmake --build build/analytics-release --target package_dist
 
 | 验证内容与记录 | 对照方法 | 通过项 / 检查项 |
 | --- | --- | ---: |
+| [工作表公式、滑动中位数与 Hampel 筛查](docs/research/mes-and-worksheet-validation-2026-12-26.md#工作表计算与异常筛查) | 用 Python、SciPy、Decimal 和公开 CO₂ 周数据核对大数抵消、方差、舍入、余数、异常标记及缺测位置 | 210,405 / 210,405 |
 | [统计推断、寿命、分类、量具、过程能力与控制图](docs/research/inference-validation-2026-12-14.md) | 用 SciPy 等工具和独立公式复算，覆盖区间端点、缺失值和判定结果 | 38,481 / 38,481 |
 | [多元回归、共线性和分组分类](docs/research/regression-generalization-2026-12-14.md) | 对照 NIST 认证值、statsmodels、NumPy 等，核对系数、残差、VIF 和留出预测 | 95,555 / 95,555 |
 | [固定参数的岭回归、Lasso 和弹性网络](docs/research/regularized-regression-2026-12-15.md) | 对齐 scikit-learn 的惩罚参数和数据划分，核对系数与逐行预测 | 54,104 / 54,104 |
@@ -105,6 +109,23 @@ cmake --build build/analytics-release --target package_dist
 [Windows Release 验证记录](https://github.com/gubai131210-ui/DataLab/actions/runs/49435847686)显示，代码版本 `70db41c` 的 **118 个 CTest 测试目标全部通过**，分层检查和便携包验证通过。另对三种报告模板的[中英文 PDF 样本](docs/research/editor-and-tuning-2026-12-15.md#中英文-pdf)共 6 份进行了抽查。
 
 ## 内存泄漏与稳定性测试
+
+### MES 批量读取与数据处理
+
+本轮用同一台电脑上的模拟服务对照 GitHub 版本 `46f7a83`，两版交替测试 6 轮。以下为耗时中位数，网络延迟由测试程序设置。
+
+| 任务 | 旧版 → 本轮 | 核对内容 |
+| --- | ---: | --- |
+| 400 次读取，设置 10 路并发，每次延迟 30 ms | 2.142 → 1.329 秒 | 实际并发峰值从 6 路提高到 10 路 |
+| 3,000 行，每个测项重复 4 次，每次延迟 1 ms | 1.795 → 0.461 秒 | 实发请求从 3,000 次降至 750 次，所有结果位置完整 |
+| 10 万行导入，过站时间变化 | 765 → 121 毫秒 | 逐行核对 SN、时间、测量值及列类型 |
+| 5 万行、8 列 XLSX 导出 | 2.068 → 0.350 秒 | 工作集峰值约 300 → 15.7 MiB，样本文件增大约 33% |
+
+**桌面与容量测试。** 在实际窗口查询并导入 10 万行，另存项目并回读，整表核对通过。独立测试分别完成单批 100 万行直接读取、100 万行跨站读取、100 万行导入和 100 万行 XLSX 导出。连续 3,000 批共发出 60 万次请求，首尾各 600 批的私有内存中位数均为 5,732 KiB，批次结束时的句柄数保持在 244。单批百万行跨站测试曾出现 1.317 秒的定时器回调间隔，需要及时交互时建议分批。
+
+[对照图、逐轮数据和复现步骤](docs/research/mes-and-worksheet-validation-2026-12-26.md)列出了各项的计时范围、并发和容量限制。测试未连接工厂 MES，实际吞吐量和可用并发需在现场验证。另在公开版[学习中心测试](docs/research/mes-and-worksheet-validation-2026-12-26.md#构建和回归)中观察到磁盘上残留临时数据库。
+
+### 桌面分析流程的历史长测
 
 在 Windows 11、Qt 6.11.1 的 Debug 离屏环境中，每轮用 **10 万行合成数据** 执行导入、统计、保存、重开、桌面交互和 PDF 导出等 9 个阶段，约每 5 分钟启动一轮。下表时长包含轮间等待。
 

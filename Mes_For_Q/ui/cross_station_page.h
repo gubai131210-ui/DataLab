@@ -9,9 +9,12 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSplitter>
-#include <QTableWidget>
 #include <QVector>
 #include <QWidget>
+
+class QTableView;
+class CrossStationTaskTable;
+class CrossStationResultModel;
 
 class CrossStationPage final : public QWidget {
     Q_OBJECT
@@ -22,6 +25,7 @@ public:
 
     bool open_profile_file(const QString& path, bool merge, QString* error = nullptr);
     QString current_profile_path() const;
+    bool is_running() const { return runner_.is_running(); }
 
 public slots:
     void open_profile_dialog();
@@ -45,8 +49,7 @@ private:
     void refresh_result_table();
     void configure_result_table_layout();
     void set_busy(bool busy);
-    void update_result_row(int index, const CrossStationResultRow& row);
-    void append_tasks(const QVector<CrossStationTask>& tasks);
+    bool append_tasks(const QVector<CrossStationTask>& tasks);
     bool apply_profile_tasks(const QVector<CrossStationTask>& tasks, bool merge);
     QString profile_dialog_dir() const;
 
@@ -65,8 +68,10 @@ private:
     QPushButton* clear_tasks_button_ = nullptr;
     QLabel* status_label_ = nullptr;
     QLabel* task_count_label_ = nullptr;
-    QTableWidget* task_table_ = nullptr;
-    QTableWidget* result_table_ = nullptr;
+    CrossStationTaskTable* task_table_ = nullptr;
+    QTableView* result_table_ = nullptr;
+    CrossStationResultModel* result_model_ = nullptr;
+    bool export_running_ = false;
     QVector<CrossStationTask> tasks_;
     QVector<CrossStationResultRow> results_;
     QString current_profile_path_;

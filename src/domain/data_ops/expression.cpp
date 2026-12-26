@@ -1,13 +1,15 @@
 #include "domain/data_ops/expression.h"
 
 #include "domain/column_extract.h"
+#include "domain/data_ops/decimal_arithmetic.h"
+#include "domain/data_ops/rolling_median.h"
+#include "domain/statistics/centered_scale.h"
 #include "domain/statistics/normal_distribution.h"
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
-#include <cstdio>
-#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <string>
@@ -333,8 +335,7 @@ private:
             }
         }
         Token token = make(TokenKind::number, source_.substr(offset, position_ - offset), offset);
-        token.number = std::strtod(token.text.c_str(), nullptr);
-        if (!std::isfinite(token.number)) {
+        if (!parse_finite_number(token.text, token.number)) {
             throw SyntaxError{"数值“" + token.text + "”超出了可表示的范围。", offset};
         }
         return token;
@@ -383,6 +384,7 @@ enum class NodeKind { number, text, missing, column, unary, binary, call };
 
 struct Node {
     NodeKind kind = NodeKind::missing;
+    int height = 0;
     double number = 0.0;
     std::string text;  // 文本常量、运算符或函数名
     std::size_t column = 0;
@@ -407,6 +409,7 @@ const FunctionSpec kFunctions[] = {
     {"min", 1, -1}, {"max", 1, -1},
     {"normcdf", 1, 1}, {"norminv", 1, 1},
     {"lag", 1, 2}, {"rownum", 0, 0},
+    {"movmedian", 1, 2}, {"hampel", 1, 3}, {"hampelfilter", 1, 3},
     {"concat", 1, -1}, {"upper", 1, 1}, {"lower", 1, 1}, {"trim", 1, 1},
     {"len", 1, 1}, {"left", 2, 2}, {"right", 2, 2}, {"text", 1, 1}, {"value", 1, 1},
     {"mean", 1, 1}, {"median", 1, 1}, {"stdev", 1, 1}, {"var", 1, 1}, {"sum", 1, 1},
@@ -448,6 +451,9 @@ const FunctionDoc kFunctionDocs[] = {
     {"norminv", "分布", "norminv(p)", "标准正态分布的分位数，p 在 0 和 1 之间"},
     {"lag", "行", "lag(x, k)", "前面第 k 行的值；k 可省略，省略时取上一行"},
     {"rownum", "行", "rownum()", "行号，从 1 开始"},
+    {"movmedian", "行", "movmedian(x, k)", "按当前行序取左右各 k 行的中位数，含本行，k 默认 3。缺测保留为空"},
+    {"hampel", "行", "hampel(x, k, t)", "局部异常记 1，正常记 0。半径 k 和阈值倍数 t 默认 3，有效值少于 3 个留空"},
+    {"hampelfilter", "行", "hampelfilter(x, k, t)", "用局部中位数替换 Hampel 异常值。k 和 t 默认 3，无法判定时留空"},
     {"concat", "文本", "concat(a, b, …)", "把各项连成一段文本"},
     {"upper", "文本", "upper(s)", "英文字母转大写"},
     {"lower", "文本", "lower(s)", "英文字母转小写"},
@@ -496,6 +502,11 @@ std::string canonical_function_name(const std::string& lower)
     return lower;
 }
 
+bool is_window_function(const std::string& name)
+{
+    return name == "movmedian" || name == "hampel" || name == "hampelfilter";
+}
+
 class Parser {
 public:
     Parser(const DataTable& table, std::vector<Token> tokens)
@@ -517,6 +528,8 @@ public:
         return root;
     }
 
+    bool retain_precision() const { return retain_precision_; }
+
 private:
     const Token& peek() const { return tokens_[index_]; }
     Token take() { return tokens_[index_++]; }
@@ -526,13 +539,22 @@ private:
         return peek().kind == TokenKind::op && peek().text == op;
     }
 
+    void add_operand(Node& parent, NodePtr child) const
+    {
+        // 左结合的 x+x+… 没有括号，解析深度很浅，但求值和销毁仍会递归走完整棵树。
+        if (child->height >= kMaxNestingDepth)
+            throw SyntaxError{"表达式嵌套太深，请拆分为多个计算列。", peek().offset};
+        parent.height = std::max(parent.height, child->height + 1);
+        parent.children.push_back(std::move(child));
+    }
+
     NodePtr make_binary(const std::string& op, NodePtr left, NodePtr right) const
     {
         auto node = std::make_unique<Node>();
         node->kind = NodeKind::binary;
         node->text = op;
-        node->children.push_back(std::move(left));
-        node->children.push_back(std::move(right));
+        add_operand(*node, std::move(left));
+        add_operand(*node, std::move(right));
         return node;
     }
 
@@ -541,7 +563,7 @@ private:
         auto node = std::make_unique<Node>();
         node->kind = NodeKind::unary;
         node->text = op;
-        node->children.push_back(std::move(operand));
+        add_operand(*node, std::move(operand));
         return node;
     }
 
@@ -787,15 +809,20 @@ private:
         node->kind = NodeKind::call;
         node->text = name;
         if (peek().kind != TokenKind::right_paren) {
-            node->children.push_back(parse_or());
+            add_operand(*node, parse_or());
             while (peek().kind == TokenKind::comma) {
                 take();
-                node->children.push_back(parse_or());
+                add_operand(*node, parse_or());
             }
         }
         --depth_;
         expect_right_paren(opening.offset);
         check_argument_count(*spec, node->children.size(), name_token.offset);
+        if (is_window_function(name) || name == "round" || name == "mod")
+            retain_precision_ = true;
+        if (is_window_function(name)) {
+            check_window_arguments(*node, name_token.offset);
+        }
         if (name == "lag" && node->children.size() == 2) {
             const Node& shift = *node->children[1];
             if (shift.kind != NodeKind::number || shift.number < 0.0
@@ -805,6 +832,26 @@ private:
             }
         }
         return node;
+    }
+
+    static void check_window_arguments(const Node& node, std::size_t offset)
+    {
+        if (node.children.size() > 1) {
+            const auto& radius = *node.children[1];
+            if (radius.kind != NodeKind::number || radius.number < 1.0
+                || radius.number > detail::kMaxWindowRadius || radius.number != std::floor(radius.number)) {
+                throw SyntaxError{node.text + " 的窗口半径须为 1 到 "
+                                      + std::to_string(detail::kMaxWindowRadius) + " 的整数常量。",
+                                  offset};
+            }
+        }
+        if (node.children.size() > 2) {
+            const auto& threshold = *node.children[2];
+            if (threshold.kind != NodeKind::number || !(threshold.number > 0.0)
+                || !std::isfinite(threshold.number)) {
+                throw SyntaxError{node.text + " 的阈值倍数须为正数常量。", offset};
+            }
+        }
     }
 
     void check_argument_count(
@@ -835,14 +882,18 @@ private:
     std::vector<Token> tokens_;
     std::size_t index_ = 0;
     int depth_ = 0;
+    bool retain_precision_ = false;
 };
 
 enum class Truth { no, yes, unknown };
 
+std::string roundtrip_number(double value);
+
 class Evaluator {
 public:
-    Evaluator(const DataTable& table, const std::vector<std::size_t>& excluded_rows)
-        : table_(table)
+    Evaluator(const DataTable& table, const std::vector<std::size_t>& excluded_rows, bool precise)
+        : retain_precision_(precise)
+        , table_(table)
         , row_count_(table.rows.size())
         , included_(table.rows.size(), true)
     {
@@ -877,6 +928,8 @@ public:
     std::size_t text_operand_count() const { return text_operand_count_; }
 
 private:
+    const bool retain_precision_;
+
     Column read_column(std::size_t column) const
     {
         Column values(row_count_);
@@ -1071,20 +1124,41 @@ private:
         return {};
     }
 
-    static std::string text_of(const Value& value)
+    std::string text_of(const Value& value) const
     {
-        return value.kind == ValueKind::number ? format_number(value.number) : value.text;
+        if (value.kind != ValueKind::number)
+            return value.text;
+        return retain_precision_ ? roundtrip_number(value.number) : format_number(value.number);
     }
 
     std::vector<double> included_numbers(const Column& values) const
     {
         std::vector<double> numbers;
+        numbers.reserve(row_count_);
         for (std::size_t row = 0; row < row_count_; ++row) {
             if (included_[row] && values[row].kind == ValueKind::number) {
                 numbers.push_back(values[row].number);
             }
         }
         return numbers;
+    }
+
+    static Value sample_spread(const std::vector<double>& numbers,
+                               const statistics::detail::CenteredScale& scale, bool variance)
+    {
+        if (numbers.size() < 2) {
+            return {};
+        }
+        statistics::detail::CompensatedSum squares;
+        for (const double number : numbers) {
+            const auto difference = scale.deviation(number);
+            squares.add(difference * difference);
+        }
+        const auto scaled_variance = squares.value() / (numbers.size() - 1);
+        // 先开方再还原量纲，标准差可能有限而方差已经超出 double 的范围。
+        return Value::of_number(statistics::detail::restore_moment(
+            variance ? scaled_variance : std::sqrt(scaled_variance),
+            variance ? 2 * scale.exponent() : scale.exponent()));
     }
 
     static Value aggregate(const std::string& name, std::vector<double> numbers)
@@ -1095,44 +1169,60 @@ private:
         if (numbers.empty()) {
             return {};
         }
-        const double count = static_cast<double>(numbers.size());
-        double sum = 0.0;
-        for (const double number : numbers) {
-            sum += number;
-        }
-        if (name == "sum") {
-            return Value::of_number(sum);
-        }
-        const double mean = sum / count;
-        if (name == "mean") {
-            return Value::of_number(mean);
+        if (name == "median") {
+            return Value::of_number(detail::sample_median(numbers));
         }
         const auto [smallest, largest] = std::minmax_element(numbers.begin(), numbers.end());
-        if (name == "min") {
-            return Value::of_number(*smallest);
-        }
-        if (name == "max") {
-            return Value::of_number(*largest);
+        if (name == "min" || name == "max") {
+            return Value::of_number(name == "min" ? *smallest : *largest);
         }
         if (name == "range") {
             return Value::of_number(*largest - *smallest);
         }
-        if (name == "median") {
-            std::sort(numbers.begin(), numbers.end());
-            const std::size_t middle = numbers.size() / 2;
-            return Value::of_number(numbers.size() % 2 == 1
-                                        ? numbers[middle]
-                                        : (numbers[middle - 1] + numbers[middle]) / 2.0);
+        const statistics::detail::CenteredScale scale(numbers, *smallest, *largest);
+        if (name == "mean" || name == "sum") {
+            return Value::of_number(name == "mean" ? scale.mean() : scale.sum());
         }
-        if (numbers.size() < 2) {
-            return {};
+        return sample_spread(numbers, scale, name == "var");
+    }
+
+    Column evaluate_window(const Node& node, const Column& values) const
+    {
+        const auto radius = node.children.size() > 1
+            ? static_cast<std::size_t>(node.children[1]->number) : 3;
+        const auto threshold = node.children.size() > 2 ? node.children[2]->number : 3.0;
+        const bool median_only = node.text == "movmedian";
+        const bool flags = node.text == "hampel";
+        auto reference = [&](std::size_t row) {
+            return included_[row] && values[row].kind == ValueKind::number;
+        };
+        Column result(row_count_);
+        detail::RollingMedian window(radius);
+        std::size_t next = 0;
+        for (std::size_t row = 0; row < row_count_; ++row) {
+            if (row > radius && reference(row - radius - 1)) {
+                window.remove(values[row - radius - 1].number);
+            }
+            while (next < row_count_ && next <= row + radius) {
+                if (reference(next)) {
+                    window.add(values[next].number);
+                }
+                ++next;
+            }
+            // 保留采样的行位置，缺测不插值。少于三个参考值不作异常判定。
+            if (values[row].kind != ValueKind::number || window.size() < (median_only ? 1u : 3u)) {
+                continue;
+            }
+            if (median_only) {
+                result[row] = Value::of_number(window.median());
+                continue;
+            }
+            const double value = values[row].number;
+            const bool spike = window.is_spike(value, threshold);
+            result[row] = flags ? Value::of_bool(spike)
+                                : Value::of_number(spike ? window.median() : value);
         }
-        double squared = 0.0;
-        for (const double number : numbers) {
-            squared += (number - mean) * (number - mean);
-        }
-        const double variance = squared / (count - 1.0);
-        return Value::of_number(name == "var" ? variance : std::sqrt(variance));
+        return result;
     }
 
     Column evaluate_call(const Node& node)
@@ -1160,6 +1250,9 @@ private:
         }
 
         Column first = evaluate(*node.children[0]);
+        if (is_window_function(name)) {
+            return evaluate_window(node, first);
+        }
         if (name == "mean" || name == "median" || name == "stdev" || name == "var"
             || name == "sum" || name == "count" || name == "range"
             || name == "min" || name == "max") {
@@ -1172,9 +1265,12 @@ private:
             return first;
         }
         if (name == "lag") {
-            const std::size_t shift = argument_count == 2
-                ? static_cast<std::size_t>(node.children[1]->number) : 1;
+            const double count = argument_count == 2 ? node.children[1]->number : 1.0;
             Column shifted(row_count_);
+            if (count >= static_cast<double>(row_count_)) {
+                return shifted;
+            }
+            const auto shift = static_cast<std::size_t>(count);
             for (std::size_t row = shift; row < row_count_; ++row) {
                 shifted[row] = first[row - shift];
             }
@@ -1192,21 +1288,14 @@ private:
             if (argument_count == 1) {
                 return map_numbers(std::move(first), [](double x) { return std::round(x); });
             }
-            return zip_numbers(std::move(first), evaluate(*node.children[1]),
-                               [](double x, double digits) {
-                                   const double scale =
-                                       std::pow(10.0, std::clamp(std::round(digits), -15.0, 15.0));
-                                   return std::round(x * scale) / scale;
-                               });
+            return zip_numbers(std::move(first), evaluate(*node.children[1]), detail::round_decimal);
         }
         if (name == "power") {
             return zip_numbers(std::move(first), evaluate(*node.children[1]),
                                [](double x, double y) { return std::pow(x, y); });
         }
         if (name == "mod") {
-            // 结果与除数同号（与 Excel 的 MOD 一致）；除数为 0 得到非有限值，即缺失。
-            return zip_numbers(std::move(first), evaluate(*node.children[1]),
-                               [](double x, double y) { return x - y * std::floor(x / y); });
+            return zip_numbers(std::move(first), evaluate(*node.children[1]), detail::worksheet_mod);
         }
         return map_numbers(std::move(first), unary_function(name));
     }
@@ -1314,7 +1403,7 @@ private:
         return result;
     }
 
-    static Column evaluate_text_function(const std::string& name, Column values)
+    Column evaluate_text_function(const std::string& name, Column values) const
     {
         for (Value& value : values) {
             if (value.kind == ValueKind::missing) {
@@ -1350,8 +1439,8 @@ private:
             const std::string text = text_of(values[row]);
             const std::vector<std::size_t> boundaries = utf8_boundaries(text);
             const std::size_t length = boundaries.size() - 1;
-            const std::size_t take = wanted <= 0.0
-                ? 0 : std::min(length, static_cast<std::size_t>(wanted));
+            const auto take = static_cast<std::size_t>(
+                std::clamp(wanted, 0.0, static_cast<double>(length)));
             values[row] = Value::of_text(
                 from_left ? text.substr(0, boundaries[take])
                           : text.substr(boundaries[length - take]));
@@ -1367,6 +1456,7 @@ private:
 
 struct Evaluation {
     bool ok = false;
+    bool retain_precision = false;
     std::string error;
     Column values;
     std::size_t text_operand_count = 0;
@@ -1381,7 +1471,8 @@ Evaluation evaluate_all(
     try {
         Parser parser(table, Tokenizer(expression).run());
         const NodePtr root = parser.run();
-        Evaluator evaluator(table, excluded_rows);
+        evaluation.retain_precision = parser.retain_precision();
+        Evaluator evaluator(table, excluded_rows, evaluation.retain_precision);
         evaluation.values = evaluator.evaluate(*root);
         evaluation.text_operand_count = evaluator.text_operand_count();
         evaluation.ok = true;
@@ -1395,6 +1486,20 @@ Evaluation evaluate_all(
     return evaluation;
 }
 
+// A filtered series may become the next analysis input. Do not round distinct
+// sensor readings to a common 12-digit display value when writing it back.
+std::string roundtrip_number(double value)
+{
+    if (value == 0.0) {
+        return "0";
+    }
+    char buffer[40];
+    const auto result = value == std::trunc(value) && std::abs(value) < 1.0e15
+        ? std::to_chars(buffer, buffer + sizeof(buffer), value, std::chars_format::fixed, 0)
+        : std::to_chars(buffer, buffer + sizeof(buffer), value);
+    return std::string(buffer, result.ptr);
+}
+
 }  // namespace
 
 std::string format_number(double value)
@@ -1405,14 +1510,10 @@ std::string format_number(double value)
     char buffer[40];
     // 整数原样写出（序列号、时间戳这类长整数不能变成科学计数法）；
     // 其余取 12 位有效数字，这样 10.2 - 10 写出来是 0.2 而不是 0.199999999999999。
-    constexpr double kExactIntegerLimit = 1.0e15;
-    if (value == std::floor(value) && std::fabs(value) < kExactIntegerLimit) {
-        std::snprintf(buffer, sizeof(buffer), "%.0f", value);
-    } else {
-        std::snprintf(buffer, sizeof(buffer), "%.12g", value);
-    }
-    const std::string text = buffer;
-    return text == "-0" ? "0" : text;
+    if (value == std::trunc(value) || std::abs(value) >= 1.0e12)
+        return roundtrip_number(value);
+    const auto result = std::to_chars(buffer, buffer + sizeof(buffer), value, std::chars_format::general, 12);
+    return std::string(buffer, result.ptr);
 }
 
 ExpressionResult evaluate_expression(
@@ -1436,7 +1537,8 @@ ExpressionResult evaluate_expression(
             result.cells.emplace_back();
             break;
         case ValueKind::number:
-            result.cells.push_back(format_number(value.number));
+            result.cells.push_back(evaluation.retain_precision
+                ? roundtrip_number(value.number) : format_number(value.number));
             break;
         case ValueKind::text:
             result.numeric = false;

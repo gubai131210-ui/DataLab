@@ -50,6 +50,7 @@ public:
     bool clear_cells(const QModelIndexList& indexes);
     bool clear_columns(const QList<int>& column_indexes);
     bool remove_columns(const QList<int>& column_indexes);
+    bool append_numeric_column(std::string name, std::vector<std::string> values);
 
     void set_column_hidden_flags(const std::vector<bool>& hidden);
     const std::vector<bool>& column_hidden_flags() const;

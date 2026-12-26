@@ -1,4 +1,5 @@
 #include "cross_station_profile.h"
+#include "mes_batch_types.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -7,10 +8,13 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 
 namespace {
 
 constexpr auto kProfileFormat = "MesForQ.CrossStationProfile";
+// Loading uses Qt's JSON DOM. Reject an oversized document before parsing it.
+constexpr qint64 kMaxProfileBytes = 128 * 1024 * 1024;
 constexpr int kProfileVersion = 1;
 
 CrossStationTask task_from_json(const QJsonObject& object) {
@@ -80,8 +84,14 @@ bool load_cross_station_profile(const QString& path, CrossStationProfile* out, Q
         return false;
     }
 
+    if (file.size() > kMaxProfileBytes) {
+        if (error)
+            *error = QStringLiteral("方案文件超过 128 MiB，请分批加载。");
+        return false;
+    }
     QJsonParseError parse_error;
-    const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parse_error);
+    const QJsonDocument document = QJsonDocument::fromJson(file.read(qMin(file.size(), kMaxProfileBytes)),
+                                                           &parse_error);
     if (parse_error.error != QJsonParseError::NoError || !document.isObject()) {
         if (error != nullptr) {
             *error = QStringLiteral("方案文件 JSON 无效：%1").arg(parse_error.errorString());
@@ -105,6 +115,12 @@ bool load_cross_station_profile(const QString& path, CrossStationProfile* out, Q
 
     CrossStationProfile profile;
     const QJsonArray tasks = root.value(QStringLiteral("tasks")).toArray();
+    if (tasks.size() > kMesMaxBatchRows) {
+        if (error)
+            *error = QStringLiteral("方案任务数超过单批限制，请分批加载。");
+        return false;
+    }
+    profile.tasks.reserve(tasks.size());
     for (const QJsonValue& value : tasks) {
         if (!value.isObject()) {
             continue;
@@ -148,23 +164,45 @@ bool save_cross_station_profile(const QString& path, const CrossStationProfile& 
         return false;
     }
 
-    QJsonArray tasks;
-    for (const CrossStationTask& task : profile.tasks) {
-        tasks.append(task_to_json(task));
-    }
-    const QJsonObject root{
-        {QStringLiteral("format"), QStringLiteral("MesForQ.CrossStationProfile")},
-        {QStringLiteral("version"), kProfileVersion},
-        {QStringLiteral("tasks"), tasks},
-    };
-
-    QFile file(normalized_path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        if (error != nullptr) {
-            *error = QStringLiteral("无法写入方案文件：%1").arg(normalized_path);
-        }
+    if (profile.tasks.size() > kMesMaxBatchRows) {
+        if (error)
+            *error = QStringLiteral("方案任务数超过单批限制，请分批保存。");
         return false;
     }
-    file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-    return true;
+    QSaveFile file(normalized_path);
+    const auto write = [&](const QByteArray& bytes) {
+        if (bytes.size() > kMaxProfileBytes - file.pos()) {
+            if (error)
+                *error = QStringLiteral("方案超过 128 MiB，请分批保存。");
+            return false;
+        }
+        if (file.write(bytes) == bytes.size())
+            return true;
+        if (error)
+            *error = file.errorString();
+        return false;
+    };
+    if (!file.open(QIODevice::WriteOnly)) {
+        if (error)
+            *error = file.errorString();
+        return false;
+    }
+    QByteArray header = QJsonDocument(QJsonObject{
+        {"format", QLatin1String(kProfileFormat)}, {"version", kProfileVersion}
+    }).toJson(QJsonDocument::Compact);
+    header.chop(1);
+    if (!write(header + ",\"tasks\":[\n"))
+        return false;
+    for (qsizetype i = 0; i < profile.tasks.size(); ++i) {
+        const auto json = QJsonDocument(task_to_json(profile.tasks.at(i))).toJson(QJsonDocument::Compact);
+        if (!write(i ? ",\n" + json : json))
+            return false;
+    }
+    if (!write("\n]}\n"))
+        return false;
+    if (file.commit())
+        return true;
+    if (error)
+        *error = file.errorString();
+    return false;
 }

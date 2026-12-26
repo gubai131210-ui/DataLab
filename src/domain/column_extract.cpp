@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <cctype>
+#include <charconv>
+#include <string_view>
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
@@ -15,23 +17,13 @@
 namespace datalab::domain {
 namespace {
 
-std::string trim_copy(std::string value)
+std::string_view trimmed_view(std::string_view text)
 {
-    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front())) != 0) {
-        value.erase(value.begin());
-    }
-    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back())) != 0) {
-        value.pop_back();
-    }
-    return value;
-}
-
-std::string to_upper(std::string value)
-{
-    for (char& character : value) {
-        character = static_cast<char>(std::toupper(static_cast<unsigned char>(character)));
-    }
-    return value;
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front())) != 0)
+        text.remove_prefix(1);
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())) != 0)
+        text.remove_suffix(1);
+    return text;
 }
 
 // 把排除行列表展开成按行号索引的位图，逐行查询是 O(1)；
@@ -53,7 +45,7 @@ std::vector<bool> excluded_row_mask(
 constexpr double kColumnTypeMajorityShare = 0.9;
 
 // 时间戳文本必须以“四位年份 + 分隔符”开头；先做这个廉价检查，避免对每个单元格跑正则。
-bool has_timestamp_prefix(const std::string& trimmed)
+bool has_timestamp_prefix(std::string_view trimmed)
 {
     constexpr std::size_t kShortestTimestamp = 8;  // 例如 2026-1-5
     if (trimmed.size() < kShortestTimestamp) {
@@ -69,7 +61,7 @@ bool has_timestamp_prefix(const std::string& trimmed)
 
 bool is_time_cell(const std::string& value)
 {
-    if (!has_timestamp_prefix(trim_copy(value))) {
+    if (!has_timestamp_prefix(trimmed_view(value))) {
         return false;
     }
     double epoch_seconds = 0.0;
@@ -84,50 +76,121 @@ bool reaches_majority(std::size_t matching_count, std::size_t valid_count)
             >= kColumnTypeMajorityShare * static_cast<double>(valid_count);
 }
 
-ColumnType infer_column_type(const DataTable& table, std::size_t column)
+ColumnType infer_column_type(DataTable& table, std::size_t column)
 {
     std::size_t valid_count = 0;
     std::size_t numeric_count = 0;
     std::size_t time_count = 0;
-    for (const auto& row : table.rows) {
-        if (column >= row.size() || is_missing_cell(row[column])) {
+    std::string_view last_time;
+    bool last_valid = false;
+    for (std::size_t i = 0; i < table.rows.size(); ++i) {
+        auto& state = table.cell_states[i][column];
+        const auto& text = table.rows[i][column];
+        if (is_missing_cell(text)) {
+            state = CellState::missing;
             continue;
         }
         ++valid_count;
-        double numeric_value = 0.0;
-        if (parse_finite_number(row[column], numeric_value)) {
+        double number = 0.0;
+        if (parse_finite_number(text, number)) {
+            state = CellState::valid;
             ++numeric_count;
-        } else if (is_time_cell(row[column])) {
-            ++time_count;
+            continue;
+        }
+        // A nonnumeric cell is invalid only if the entire column is numeric.
+        state = CellState::invalid;
+        if (has_timestamp_prefix(trimmed_view(text))) {
+            if (text != last_time) {
+                last_time = text;
+                last_valid = is_time_cell(text);
+            }
+            time_count += last_valid;
         }
     }
-    if (valid_count == 0) {
+    if (!valid_count)
         return ColumnType::unknown;
-    }
-    if (reaches_majority(numeric_count, valid_count)) {
+    if (reaches_majority(numeric_count, valid_count))
         return ColumnType::numeric;
+    for (auto& states : table.cell_states) {
+        if (states[column] == CellState::invalid)
+            states[column] = CellState::valid;
     }
-    if (reaches_majority(time_count, valid_count)) {
-        return ColumnType::time;
+    return reaches_majority(time_count, valid_count) ? ColumnType::time : ColumnType::categorical;
+}
+
+bool local_seconds(int year, int month, int day, int hour, int minute, int second, double& epoch)
+{
+    std::tm local{};
+    local.tm_year = year - 1900;
+    local.tm_mon = month - 1;
+    local.tm_mday = day;
+    local.tm_hour = hour;
+    local.tm_min = minute;
+    local.tm_sec = second;
+    local.tm_isdst = -1;
+    const auto seconds = std::mktime(&local);
+    if (seconds == static_cast<std::time_t>(-1) || local.tm_year != year - 1900
+        || local.tm_mon != month - 1 || local.tm_mday != day || local.tm_hour != hour
+        || local.tm_min != minute || local.tm_sec != second) {
+        return false;
     }
-    return ColumnType::categorical;
+    epoch = static_cast<double>(seconds);
+    return true;
+}
+
+// Fixed-width local MES timestamps dominate imported histories. Other formats,
+// including timestamps with explicit offsets, still use the general parser.
+bool fixed_local_time(std::string_view text, double& epoch)
+{
+    if (text.size() != 19 || (text[4] != '-' && text[4] != '/') || text[7] != text[4]
+        || (text[10] != ' ' && text[10] != 'T' && text[10] != 't')
+        || text[13] != ':' || text[16] != ':') {
+        return false;
+    }
+    const auto pair = [text](std::size_t index) {
+        const int a = text[index] - '0', b = text[index + 1] - '0';
+        return a >= 0 && a <= 9 && b >= 0 && b <= 9 ? 10 * a + b : -1;
+    };
+    const int century = pair(0), year = pair(2), month = pair(5), day = pair(8);
+    const int hour = pair(11), minute = pair(14), second = pair(17);
+    if (century < 0 || year < 0 || century + year == 0 || month < 1 || month > 12
+        || day < 1 || day > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59
+        || second < 0 || second > 59) {
+        return false;
+    }
+    return local_seconds(century * 100 + year, month, day, hour, minute, second, epoch);
 }
 
 }  // namespace
 
 bool parse_finite_number(const std::string& cell, double& value)
 {
-    const std::string trimmed = trim_copy(cell);
-    if (trimmed.empty()) {
+    auto text = trimmed_view(cell);
+    if (text.empty())
         return false;
+    if (text.front() == '+') {
+        text.remove_prefix(1);
+        if (text.empty() || text.front() == '-' || text.front() == '+')
+            return false;
     }
-    char* end = nullptr;
-    value = std::strtod(trimmed.c_str(), &end);
-    while (end != nullptr && std::isspace(static_cast<unsigned char>(*end)) != 0) {
-        ++end;
+    const bool negative = text.front() == '-';
+    const auto magnitude = text.substr(negative ? 1 : 0);
+    const bool hex = magnitude.size() >= 2 && magnitude[0] == '0'
+        && (magnitude[1] == 'x' || magnitude[1] == 'X');
+    // from_chars(hex) takes the significand without the 0x prefix.
+    if (hex) {
+        text = magnitude.substr(2);
+        if (text.empty() || text.front() == '-' || text.front() == '+')
+            return false;
     }
-    return end != trimmed.c_str() && end != nullptr && *end == '\0'
-        && std::isfinite(value);
+    const auto* end = text.data() + text.size();
+    const auto format = hex ? std::chars_format::hex : std::chars_format::general;
+    const auto result = std::from_chars(text.data(), end, value, format);
+    if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(value))
+        return false;
+    if (hex && negative)
+        value = -value;
+    return true;
 }
 
 bool parse_time_cell_to_epoch(
@@ -135,10 +198,15 @@ bool parse_time_cell_to_epoch(
     double& epoch_seconds,
     std::string& original_text)
 {
-    const std::string trimmed = trim_copy(cell);
-    if (trimmed.empty() || is_missing_cell(trimmed)) {
+    const auto view = trimmed_view(cell);
+    if (!has_timestamp_prefix(view)) {
         return false;
     }
+    if (fixed_local_time(view, epoch_seconds)) {
+        original_text = view;
+        return true;
+    }
+    const std::string trimmed(view);
     static const std::regex timestamp_pattern(
         R"(^([0-9]{4})([-/])([0-9]{1,2})\2([0-9]{1,2})(?:[ Tt]([0-9]{1,2}):([0-9]{2})(?::([0-9]{2})(\.[0-9]{1,9})?)?(?:([Zz])|([+-])([0-9]{2}):?([0-9]{2}))?)?$)");
     std::smatch fields;
@@ -158,7 +226,9 @@ bool parse_time_cell_to_epoch(
         || hour > 23 || minute > 59 || second > 59) {
         return false;
     }
-    const double fraction = fields[8].matched ? std::stod(fields[8].str()) : 0.0;
+    double fraction = 0.0;
+    if (fields[8].matched && !parse_finite_number(fields[8].str(), fraction))
+        return false;
     if (fields[9].matched || fields[10].matched) {
         const int offset_hour = fields[11].matched ? std::stoi(fields[11].str()) : 0;
         const int offset_minute = fields[12].matched ? std::stoi(fields[12].str()) : 0;
@@ -178,21 +248,9 @@ bool parse_time_cell_to_epoch(
         epoch_seconds = static_cast<double>(days * 86400 + hour * 3600 + minute * 60 + second)
             - offset + fraction;
     } else {
-        std::tm local{};
-        local.tm_year = year - 1900;
-        local.tm_mon = month - 1;
-        local.tm_mday = day;
-        local.tm_hour = hour;
-        local.tm_min = minute;
-        local.tm_sec = second;
-        local.tm_isdst = -1;
-        const std::time_t seconds = std::mktime(&local);
-        if (seconds == static_cast<std::time_t>(-1) || local.tm_year != year - 1900
-            || local.tm_mon != month - 1 || local.tm_mday != day || local.tm_hour != hour
-            || local.tm_min != minute || local.tm_sec != second) {
+        if (!local_seconds(year, month, day, hour, minute, second, epoch_seconds))
             return false;
-        }
-        epoch_seconds = static_cast<double>(seconds) + fraction;
+        epoch_seconds += fraction;
     }
     original_text = trimmed;
     return std::isfinite(epoch_seconds);
@@ -200,12 +258,16 @@ bool parse_time_cell_to_epoch(
 
 bool is_missing_cell(const std::string& cell)
 {
-    const std::string trimmed = trim_copy(cell);
-    if (trimmed.empty() || trimmed == "*") {
+    const auto text = trimmed_view(cell);
+    if (text.empty() || text == "*")
         return true;
-    }
-    const std::string upper = to_upper(trimmed);
-    return upper == "NA" || upper == "N/A" || upper == "NAN" || upper == "NULL";
+    if (text.size() > 4 || (text.front() != 'n' && text.front() != 'N'))
+        return false;
+    const auto matches = [text](std::string_view expected) {
+        return std::equal(text.begin(), text.end(), expected.begin(), expected.end(),
+                          [](unsigned char c, char upper) { return std::toupper(c) == upper; });
+    };
+    return matches("NA") || matches("N/A") || matches("NAN") || matches("NULL");
 }
 
 bool cell_looks_like_time(const std::string& value)
@@ -267,19 +329,6 @@ void refresh_data_table_contract(
             continue;
         }
         table.column_types[column] = infer_column_type(table, column);
-        for (std::size_t row = 0; row < table.rows.size(); ++row) {
-            if (column >= table.rows[row].size()
-                || is_missing_cell(table.rows[row][column])) {
-                table.cell_states[row][column] = CellState::missing;
-            } else if (table.column_types[column] == ColumnType::numeric) {
-                double numeric_value = 0.0;
-                table.cell_states[row][column] =
-                    parse_finite_number(table.rows[row][column], numeric_value)
-                    ? CellState::valid : CellState::invalid;
-            } else {
-                table.cell_states[row][column] = CellState::valid;
-            }
-        }
     }
 }
 

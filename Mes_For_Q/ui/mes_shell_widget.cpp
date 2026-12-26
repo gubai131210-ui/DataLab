@@ -5,6 +5,7 @@
 #include "ui/batch_cross_station_page.h"
 #include "ui/preset_library_page.h"
 #include "ui/cross_station_page.h"
+#include "ui/table_copy.h"
 
 #include <QComboBox>
 #include <QEvent>
@@ -342,8 +343,7 @@ MesShellWidget::MesShellWidget(QWidget* parent)
     right_panel_layout_->addWidget(status_label_);
 
     result_table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    result_table_->setSelectionBehavior(QAbstractItemView::SelectItems);
-    result_table_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    install_table_copy(result_table_);
     result_table_->setAlternatingRowColors(true);
     result_table_->setSortingEnabled(false);
     result_table_->setWordWrap(true);
@@ -555,6 +555,7 @@ void MesShellWidget::select_api(int index) {
 }
 
 void MesShellWidget::set_busy(bool busy) {
+    single_request_running_ = busy;
     invoke_button_->setEnabled(!busy);
     fetch_sn_info_button_->setEnabled(!busy);
     api_list_->setEnabled(!busy);
@@ -1019,6 +1020,12 @@ void MesShellWidget::invoke_selected_api() {
     }
 }
 
+
+bool MesShellWidget::has_running_query() const {
+    return single_request_running_ || (batch_page_ && batch_page_->is_running())
+        || (cross_station_page_ && cross_station_page_->is_running())
+        || (batch_cross_station_page_ && batch_cross_station_page_->is_running());
+}
 
 bool MesShellWidget::is_batch_page_active() const {
     const int index = api_list_->currentRow();

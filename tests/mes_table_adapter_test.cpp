@@ -1,6 +1,7 @@
 #include "application/mes/mes_table_adapter.h"
 
 #include <QtTest>
+#include <limits>
 
 using datalab::application::MesTableImportRequest;
 using datalab::application::materialize_mes_batch_table;
@@ -17,6 +18,12 @@ private slots:
     void slimLongTestValueQueryKeepsRouteTime();
     void getSnInfoImportNotSlimmed();
     void slimDisabledKeepsAllColumns();
+    void preservesMeasurementNamesAndValidatesWideGroups();
+    void disambiguatesMeasurementColumnsWithoutMovingValues();
+    void projectsOnlyRequiredColumnsAndRenumbersCompletedRows();
+    void rejectsOversizedShapesBeforeReadingRows();
+    void boundsExpandedUtf8BeforePublishingRows();
+    void cancellationDiscardsPartialResults();
 };
 
 void MesTableAdapterTest::materializesBatchRowsWithContract() {
@@ -157,6 +164,124 @@ void MesTableAdapterTest::slimDisabledKeepsAllColumns() {
     QVERIFY(result.table.has_value());
     QCOMPARE(result.table->columns.size(), 5U);
     QCOMPARE(result.table->import_metadata.filter_summary, "TestValueQuery");
+}
+
+void MesTableAdapterTest::preservesMeasurementNamesAndValidatesWideGroups() {
+    MesTableImportRequest request;
+    request.api_name = "TestValueQuery";
+    request.headers = {"输入SN", "过站时间", "功率_状态", "功率_状态_上限",
+                       "功率_状态_下限", "功率_状态_状态"};
+    request.rows = {{"SN", "T", "3.5", "10", "1", "成功"}};
+    auto result = materialize_mes_batch_table(request);
+    QVERIFY(result.table.has_value());
+    QCOMPARE(result.table->columns.back(), std::string("功率_状态"));
+    QCOMPARE(result.table->rows.at(0).back(), std::string("3.5"));
+    std::swap(request.headers[3], request.headers[4]);
+    QVERIFY(!materialize_mes_batch_table(request).table);
+
+    request.api_name = "BatchCrossStationQuery";
+    request.headers = {"输入SN", "电压_上限_过站时间", "电压_上限", "电压_上限_上限",
+                       "电压_上限_下限", "电压_上限_状态"};
+    result = materialize_mes_batch_table(request);
+    QVERIFY(result.table.has_value());
+    QCOMPARE(result.table->columns.back(), std::string("电压_上限"));
+    QCOMPARE(result.table->rows.at(0).back(), std::string("3.5"));
+    request.headers[1] = "不匹配_过站时间";
+    QVERIFY(!materialize_mes_batch_table(request).table);
+}
+
+void MesTableAdapterTest::disambiguatesMeasurementColumnsWithoutMovingValues() {
+    MesTableImportRequest request;
+    request.api_name = "TestValueQuery";
+    request.headers = {"输入SN", "过站时间"};
+    request.rows = {{"SN1", "T"}};
+    for (std::string name : {"序号", "输入SN", "序号_2", "A/B/C", "a/b/c"}) {
+        request.headers.insert(request.headers.end(), {name, name + "_上限", name + "_下限", name + "_状态"});
+        request.rows.front().insert(request.rows.front().end(), {name, "10", "1", "成功"});
+    }
+    const auto result = materialize_mes_batch_table(request);
+    QVERIFY(result.table);
+    QCOMPARE(result.table->columns, (std::vector<std::string>{
+        "序号", "输入SN", "过站时间", "序号_3", "输入SN_2", "序号_2", "A/B/C", "a/b/c_2"}));
+    QCOMPARE(result.table->rows.front(), (std::vector<std::string>{
+        "1", "SN1", "T", "序号", "输入SN", "序号_2", "A/B/C", "a/b/c"}));
+
+    request.api_name = "BatchCrossStationQuery";
+    request.headers = {"输入SN"};
+    request.rows = {{"SN1"}};
+    for (int i = 0; i < 2; ++i) {
+        request.headers.insert(request.headers.end(), {"A_过站时间", "A", "A_上限", "A_下限", "A_状态"});
+        request.rows.front().insert(request.rows.front().end(), {"T", std::to_string(i + 5), "10", "1", "成功"});
+    }
+    const auto cross = materialize_mes_batch_table(request);
+    QVERIFY(cross.table);
+    QCOMPARE(cross.table->columns, (std::vector<std::string>{
+        "序号", "输入SN", "A_过站时间", "A", "A_过站时间_2", "A_2"}));
+    QCOMPARE(cross.table->rows.front().back(), std::string("6"));
+}
+
+void MesTableAdapterTest::projectsOnlyRequiredColumnsAndRenumbersCompletedRows() {
+    const std::vector<std::string> headers =
+        {"输入SN", "过站时间", "TestItem/TestSpec", "测试参数值", "上限", "下限", "查询状态", "错误信息"};
+    std::size_t reads = 0;
+    const auto result = datalab::application::read_mes_batch_table(
+        headers, "TimeRangeTestValueQuery", 5, [&reads](auto index, const auto& columns, auto& row) {
+            if (index == 2)
+                return false;
+            for (auto column : columns) {
+                ++reads;
+                row.push_back(std::to_string(index * 10 + column));
+            }
+            return true;
+        });
+    QVERIFY(result.table.has_value());
+    QCOMPARE(reads, 16U);
+    QCOMPARE(result.table->rows.size(), 4U);
+    QCOMPARE(result.table->rows.at(2), (std::vector<std::string>{"3", "30", "31", "32", "33"}));
+    const auto missing = datalab::application::read_mes_batch_table(
+        headers, "TimeRangeTestValueQuery", 1, [](auto, const auto&, auto&) { return true; });
+    QVERIFY(!missing.table);
+}
+
+void MesTableAdapterTest::rejectsOversizedShapesBeforeReadingRows() {
+    int reads = 0;
+    const auto reader = [&reads](auto, const auto&, auto&) { ++reads; return false; };
+    const auto result = datalab::application::read_mes_batch_table(
+        std::vector<std::string>(1024, "H"), "QueryFlexibleLink", 1000000, reader);
+    QVERIFY(!result.table);
+    QVERIFY(!result.error_message.empty());
+    const auto overflow = datalab::application::read_mes_batch_table(
+        {"SN"}, "GetSnInfo", std::numeric_limits<std::size_t>::max(), reader);
+    QVERIFY(!overflow.table);
+    QCOMPARE(reads, 0);
+}
+
+void MesTableAdapterTest::boundsExpandedUtf8BeforePublishingRows() {
+    const std::string label(16384, 'A');
+    std::size_t reads = 0;
+    const auto result = datalab::application::read_mes_batch_table(
+        {"TestItem"}, "GetSnInfo", 100000, [&](auto, const auto&, auto& row) {
+            ++reads;
+            row.push_back(label);
+            return true;
+        }, false);
+    QVERIFY(!result.table);
+    QVERIFY(result.error_message.find("128 MiB") != std::string::npos);
+    QCOMPARE(reads, 8192U);
+}
+
+void MesTableAdapterTest::cancellationDiscardsPartialResults() {
+    std::atomic_bool stop{false};
+    int reads = 0;
+    const auto result = datalab::application::read_mes_batch_table(
+        {"SN"}, "GetSnInfo", 100000, [&](std::size_t, const auto&, auto& cells) {
+            cells.push_back("SN");
+            stop.store(++reads == 17);
+            return true;
+        }, false, &stop);
+    QCOMPARE(reads, 17);
+    QVERIFY(!result.table);
+    QCOMPARE(result.error_message, std::string("已取消导入。"));
 }
 
 QTEST_MAIN(MesTableAdapterTest)

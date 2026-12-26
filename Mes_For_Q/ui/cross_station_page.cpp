@@ -1,15 +1,19 @@
 #include "cross_station_page.h"
 
 #include "cross_station_import_dialog.h"
+#include "cross_station_tables.h"
 #include "cross_station_profile.h"
 #include "cross_station_result_builder.h"
 #include "file_association_win.h"
+#include "table_copy.h"
 #include "xlsx_exporter.h"
 
 #include <QAbstractItemView>
 #include <QDateTime>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFutureWatcher>
+#include <QTableView>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QMessageBox>
@@ -17,12 +21,6 @@
 #include <QSettings>
 #include <QVBoxLayout>
 #include <QCoreApplication>
-
-namespace {
-
-constexpr auto kOutOfRangeColor = "#FFD6D6";
-
-}  // namespace
 
 CrossStationPage::CrossStationPage(MesApiService* service, PresetRepository* repository,
                                    QWidget* parent)
@@ -76,23 +74,19 @@ CrossStationPage::CrossStationPage(MesApiService* service, PresetRepository* rep
     task_header->addWidget(save_profile_as_button_);
     task_header->addWidget(clear_tasks_button_);
     task_layout->addLayout(task_header);
-    task_table_ = new QTableWidget(0, 5, task_panel);
-    task_table_->setHorizontalHeaderLabels(
-        {QStringLiteral("LineName"), QStringLiteral("WipGroup"), QStringLiteral("TestItem"),
-         QStringLiteral("TestSpec"), QStringLiteral("操作")});
-    task_table_->horizontalHeader()->setStretchLastSection(false);
-    task_table_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    task_table_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    task_table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    task_table_ = new CrossStationTaskTable(task_panel);
+    connect(task_table_, &CrossStationTaskTable::removeRequested, this, &CrossStationPage::remove_task_row);
     task_layout->addWidget(task_table_, 1);
 
     auto* result_panel = new QWidget(splitter);
     auto* result_layout = new QVBoxLayout(result_panel);
     result_layout->setContentsMargins(0, 0, 0, 0);
     result_layout->addWidget(new QLabel(QStringLiteral("查询结果"), result_panel));
-    result_table_ = new QTableWidget(0, cross_station_result_headers().size(), result_panel);
-    result_table_->setHorizontalHeaderLabels(cross_station_result_headers());
-    result_table_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    result_table_ = new QTableView(result_panel);
+    result_model_ = new CrossStationResultModel(results_, result_table_);
+    result_table_->setModel(result_model_);
+    refresh_result_table();
+    install_table_copy(result_table_);
     result_table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     result_table_->setAlternatingRowColors(true);
     configure_result_table_layout();
@@ -138,25 +132,15 @@ QString CrossStationPage::profile_dialog_dir() const {
     return profiles.isEmpty() ? QCoreApplication::applicationDirPath() : profiles;
 }
 
-void CrossStationPage::append_tasks(const QVector<CrossStationTask>& incoming) {
-    int added = 0;
-    for (const CrossStationTask& task : incoming) {
-        bool exists = false;
-        for (const CrossStationTask& existing : tasks_) {
-            if (cross_station_task_key_equal(existing, task)) {
-                exists = true;
-                break;
-            }
-        }
-        if (!exists) {
-            tasks_.append(task);
-            ++added;
-        }
+bool CrossStationPage::append_tasks(const QVector<CrossStationTask>& incoming) {
+    const int added = append_unique_cross_station_tasks(tasks_, incoming);
+    if (added < 0) {
+        status_label_->setText(QStringLiteral("合并后任务数超过单批限制，请分批导入。"));
+        return false;
     }
     refresh_task_table();
-    if (added > 0) {
-        status_label_->setText(QStringLiteral("已追加 %1 项任务。").arg(added));
-    }
+    status_label_->setText(QStringLiteral("已追加 %1 项任务。").arg(added));
+    return true;
 }
 
 bool CrossStationPage::apply_profile_tasks(const QVector<CrossStationTask>& incoming, bool merge) {
@@ -167,8 +151,7 @@ bool CrossStationPage::apply_profile_tasks(const QVector<CrossStationTask>& inco
         refresh_task_table();
         return true;
     }
-    append_tasks(incoming);
-    return true;
+    return append_tasks(incoming);
 }
 
 bool CrossStationPage::open_profile_file(const QString& path, bool merge, QString* error) {
@@ -182,8 +165,13 @@ bool CrossStationPage::open_profile_file(const QString& path, bool merge, QStrin
     if (!load_cross_station_profile(path, &profile, error)) {
         return false;
     }
-    apply_profile_tasks(profile.tasks, merge);
-    current_profile_path_ = QFileInfo(path).absoluteFilePath();
+    if (!apply_profile_tasks(profile.tasks, merge)) {
+        if (error)
+            *error = status_label_->text();
+        return false;
+    }
+    if (!merge)
+        current_profile_path_ = QFileInfo(path).absoluteFilePath();
     QSettings settings;
     settings.setValue(QStringLiteral("cross_station/last_profile_dir"),
                       QFileInfo(path).absolutePath());
@@ -313,66 +301,18 @@ void CrossStationPage::remove_task_row(int row) {
 }
 
 void CrossStationPage::refresh_task_table() {
-    task_table_->setRowCount(tasks_.size());
-    for (int row = 0; row < tasks_.size(); ++row) {
-        const CrossStationTask& task = tasks_.at(row);
-        task_table_->setItem(row, 0, new QTableWidgetItem(task.line_name));
-        task_table_->setItem(row, 1, new QTableWidgetItem(task.wip_group));
-        task_table_->setItem(row, 2, new QTableWidgetItem(task.test_item));
-        task_table_->setItem(row, 3, new QTableWidgetItem(task.test_spec));
-        auto* remove_button = new QPushButton(QStringLiteral("删除"), task_table_);
-        task_table_->setCellWidget(row, 4, remove_button);
-        connect(remove_button, &QPushButton::clicked, this, [this]() {
-            auto* button = qobject_cast<QPushButton*>(sender());
-            if (button == nullptr) {
-                return;
-            }
-            for (int index = 0; index < task_table_->rowCount(); ++index) {
-                if (task_table_->cellWidget(index, 4) == button) {
-                    remove_task_row(index);
-                    return;
-                }
-            }
-        });
-    }
-    task_table_->resizeColumnsToContents();
+    task_table_->set_tasks(tasks_);
     task_count_label_->setText(QStringLiteral("任务清单 (%1 项)").arg(tasks_.size()));
 }
 
 void CrossStationPage::refresh_result_table() {
-    result_table_->setUpdatesEnabled(false);
-    result_table_->setRowCount(0);
-    result_table_->setRowCount(results_.size());
-    for (int row = 0; row < results_.size(); ++row) {
-        update_result_row(row, results_.at(row));
-    }
+    result_model_->set_view(cross_station_result_headers(), {}, 0, false);
     static const int kDefaults[] = {120, 150, 100, 100, 120, 120, 100, 80, 80, 90, 120, 100, 160};
-    const int column_count = result_table_->columnCount();
+    const int column_count = result_model_->columnCount();
     for (int column = 0; column < column_count
          && column < static_cast<int>(sizeof(kDefaults) / sizeof(kDefaults[0]));
          ++column) {
         result_table_->setColumnWidth(column, kDefaults[column]);
-    }
-    result_table_->setUpdatesEnabled(true);
-}
-
-void CrossStationPage::update_result_row(int index, const CrossStationResultRow& row) {
-    if (index < 0 || index >= result_table_->rowCount()) {
-        return;
-    }
-    const QStringList values = cross_station_row_values(row);
-    for (int column = 0; column < values.size(); ++column) {
-        QTableWidgetItem* item = result_table_->item(index, column);
-        if (item == nullptr) {
-            item = new QTableWidgetItem();
-            result_table_->setItem(index, column, item);
-        }
-        item->setText(values.at(column));
-        if (row.out_of_range && column == 6) {
-            item->setBackground(QColor(kOutOfRangeColor));
-        } else {
-            item->setData(Qt::BackgroundRole, QVariant());
-        }
     }
 }
 
@@ -415,11 +355,14 @@ void CrossStationPage::start_query() {
 }
 
 void CrossStationPage::stop_query() {
-    runner_.request_stop();
+    // The runner may finish a small batch synchronously.
     status_label_->setText(QStringLiteral("正在停止查询…"));
+    runner_.request_stop();
 }
 
 void CrossStationPage::export_results() {
+    if (export_running_ || runner_.is_running())
+        return;
     if (results_.isEmpty()) {
         QMessageBox::information(this, QStringLiteral("导出"), QStringLiteral("没有可导出的结果。"));
         return;
@@ -432,14 +375,22 @@ void CrossStationPage::export_results() {
     if (file_path.isEmpty()) {
         return;
     }
-    QString error;
-    const bool ok = XlsxExporter::write(file_path, cross_station_result_headers(),
-                                        cross_station_export_rows(results_), &error);
-    if (!ok) {
-        QMessageBox::warning(this, QStringLiteral("导出失败"), error);
-        return;
-    }
-    status_label_->setText(QStringLiteral("已导出到 %1").arg(file_path));
+    export_running_ = true;
+    export_button_->setEnabled(false);
+    status_label_->setText(QStringLiteral("正在导出 Excel…"));
+    auto* watcher = new QFutureWatcher<QString>(this);
+    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, file_path] {
+        const QString error = watcher->result();
+        watcher->deleteLater();
+        export_running_ = false;
+        export_button_->setEnabled(!runner_.is_running() && !results_.isEmpty());
+        if (error.isEmpty()) {
+            status_label_->setText(QStringLiteral("已导出到 %1").arg(file_path));
+        } else {
+            QMessageBox::warning(this, QStringLiteral("导出失败"), error);
+        }
+    });
+    watcher->setFuture(export_cross_station_table(file_path, cross_station_result_headers(), results_));
 }
 
 void CrossStationPage::on_row_updated(int index, const CrossStationResultRow& row) {
@@ -447,7 +398,7 @@ void CrossStationPage::on_row_updated(int index, const CrossStationResultRow& ro
         return;
     }
     results_[index] = row;
-    update_result_row(index, row);
+    result_model_->result_changed(index);
 }
 
 void CrossStationPage::on_progress_changed(int completed, int total, const QString& status) {
@@ -456,9 +407,14 @@ void CrossStationPage::on_progress_changed(int completed, int total, const QStri
 
 void CrossStationPage::on_finished(const CrossStationJobStats& stats) {
     set_busy(false);
+    if (!stats.error.isEmpty()) {
+        status_label_->setText(stats.error);
+        return;
+    }
     // Keep Interactive; avoid full ResizeToContents freeze risk on larger task lists.
     status_label_->setText(
-        QStringLiteral("查询完成：成功 %1，失败 %2，共 %3 项。")
+        (stats.stopped ? QStringLiteral("查询已停止：成功 %1，失败或未完成 %2，共 %3 项。")
+                       : QStringLiteral("查询完成：成功 %1，失败 %2，共 %3 项。"))
             .arg(stats.succeeded)
             .arg(stats.failed)
             .arg(stats.total));
@@ -474,5 +430,5 @@ void CrossStationPage::set_busy(bool busy) {
     clear_tasks_button_->setEnabled(!busy);
     sn_input_->setEnabled(!busy);
     stop_button_->setEnabled(busy);
-    export_button_->setEnabled(!busy || !results_.isEmpty());
+    export_button_->setEnabled(!busy && !export_running_ && !results_.isEmpty());
 }

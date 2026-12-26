@@ -34,6 +34,7 @@ public:
     BatchQueryPage* batch_page() const { return batch_page_; }
     BatchCrossStationPage* batch_cross_station_page() const { return batch_cross_station_page_; }
     bool is_batch_page_active() const;
+    bool has_running_query() const;
     void open_cross_station_profile(const QString& path);
 
     struct ApiPage {
@@ -74,6 +75,7 @@ private:
     void on_batch_running_changed(bool running);
 
     MesConfig config_;
+    bool single_request_running_ = false;
     MesApiService service_;
     PresetRepository preset_repository_;
     QListWidget* api_list_ = nullptr;

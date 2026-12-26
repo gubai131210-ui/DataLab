@@ -11178,6 +11178,82 @@
 </context>
 <context>
     <name>DataLabUi</name>
+    <message id="rolling.menu">
+        <source>局部异常筛查…</source>
+        <translation>局部异常筛查…</translation>
+    </message>
+    <message id="rolling.title">
+        <source>局部异常筛查</source>
+        <translation>局部异常筛查</translation>
+    </message>
+    <message id="rolling.empty">
+        <source>请先导入测量数据。</source>
+        <translation>请先导入测量数据。</translation>
+    </message>
+    <message id="rolling.full">
+        <source>工作表列数已到上限。</source>
+        <translation>工作表列数已到上限。</translation>
+    </message>
+    <message id="rolling.flag">
+        <source>Hampel 标记（异常为 1，正常为 0）</source>
+        <translation>Hampel 标记（异常为 1，正常为 0）</translation>
+    </message>
+    <message id="rolling.filter">
+        <source>用局部中位数替换异常值</source>
+        <translation>用局部中位数替换异常值</translation>
+    </message>
+    <message id="rolling.median">
+        <source>滑动中位数</source>
+        <translation>滑动中位数</translation>
+    </message>
+    <message id="rolling.column">
+        <source>测量列</source>
+        <translation>测量列</translation>
+    </message>
+    <message id="rolling.output">
+        <source>输出</source>
+        <translation>输出</translation>
+    </message>
+    <message id="rolling.radius">
+        <source>每侧行数</source>
+        <translation>每侧行数</translation>
+    </message>
+    <message id="rolling.threshold">
+        <source>阈值倍数</source>
+        <translation>阈值倍数</translation>
+    </message>
+    <message id="rolling.note">
+        <source>按工作表原始行序计算，临时排序不改变窗口。排除行和缺测值不参与参考统计。Hampel 判定至少需要 3 个有效值。</source>
+        <translation>按工作表原始行序计算，临时排序不改变窗口。排除行和缺测值不参与参考统计。Hampel 判定至少需要 3 个有效值。</translation>
+    </message>
+    <message id="rolling.add">
+        <source>新增结果列</source>
+        <translation>新增结果列</translation>
+    </message>
+    <message id="rolling.stale">
+        <source>工作表已更改，请重新打开筛查窗口。</source>
+        <translation>工作表已更改，请重新打开筛查窗口。</translation>
+    </message>
+    <message id="rolling.busy">
+        <source>正在计算局部统计量…</source>
+        <translation>正在计算局部统计量…</translation>
+    </message>
+    <message id="rolling.failure">
+        <source>计算失败，请减少数据量后重试。</source>
+        <translation>计算失败，请减少数据量后重试。</translation>
+    </message>
+    <message id="rolling.insufficient">
+        <source>没有可计算的数值，请检查测量列或调整窗口。</source>
+        <translation>没有可计算的数值，请检查测量列或调整窗口。</translation>
+    </message>
+    <message id="rolling.done">
+        <source>已新增 %1，有效 %2 行，缺失 %3 行。</source>
+        <translation>已新增 %1，有效 %2 行，缺失 %3 行。</translation>
+    </message>
+    <message id="rolling.flagged">
+        <source> 标记异常 %1 行。</source>
+        <translation> 标记异常 %1 行。</translation>
+    </message>
     <message id="menu.file">
         <source>文件</source>
         <translation>文件</translation>

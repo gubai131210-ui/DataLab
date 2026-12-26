@@ -11178,6 +11178,82 @@
 </context>
 <context>
     <name>DataLabUi</name>
+    <message id="rolling.menu">
+        <source>局部异常筛查…</source>
+        <translation>Local outlier screening…</translation>
+    </message>
+    <message id="rolling.title">
+        <source>局部异常筛查</source>
+        <translation>Local outlier screening</translation>
+    </message>
+    <message id="rolling.empty">
+        <source>请先导入测量数据。</source>
+        <translation>Import measurement data first.</translation>
+    </message>
+    <message id="rolling.full">
+        <source>工作表列数已到上限。</source>
+        <translation>The worksheet has reached its column limit.</translation>
+    </message>
+    <message id="rolling.flag">
+        <source>Hampel 标记（异常为 1，正常为 0）</source>
+        <translation>Hampel flags (1 for outliers, 0 otherwise)</translation>
+    </message>
+    <message id="rolling.filter">
+        <source>用局部中位数替换异常值</source>
+        <translation>Replace outliers with the local median</translation>
+    </message>
+    <message id="rolling.median">
+        <source>滑动中位数</source>
+        <translation>Moving median</translation>
+    </message>
+    <message id="rolling.column">
+        <source>测量列</source>
+        <translation>Measurement column</translation>
+    </message>
+    <message id="rolling.output">
+        <source>输出</source>
+        <translation>Output</translation>
+    </message>
+    <message id="rolling.radius">
+        <source>每侧行数</source>
+        <translation>Rows on each side</translation>
+    </message>
+    <message id="rolling.threshold">
+        <source>阈值倍数</source>
+        <translation>Threshold multiplier</translation>
+    </message>
+    <message id="rolling.note">
+        <source>按工作表原始行序计算，临时排序不改变窗口。排除行和缺测值不参与参考统计。Hampel 判定至少需要 3 个有效值。</source>
+        <translation>Windows follow the original worksheet order, even when the view is sorted. The reference sample omits excluded rows and missing values. Hampel screening requires at least 3 valid values.</translation>
+    </message>
+    <message id="rolling.add">
+        <source>新增结果列</source>
+        <translation>Add result column</translation>
+    </message>
+    <message id="rolling.stale">
+        <source>工作表已更改，请重新打开筛查窗口。</source>
+        <translation>The worksheet changed. Reopen the screening window.</translation>
+    </message>
+    <message id="rolling.busy">
+        <source>正在计算局部统计量…</source>
+        <translation>Computing local statistics…</translation>
+    </message>
+    <message id="rolling.failure">
+        <source>计算失败，请减少数据量后重试。</source>
+        <translation>Calculation failed. Try a smaller data set.</translation>
+    </message>
+    <message id="rolling.insufficient">
+        <source>没有可计算的数值，请检查测量列或调整窗口。</source>
+        <translation>No usable values. Check the measurement column or adjust the window.</translation>
+    </message>
+    <message id="rolling.done">
+        <source>已新增 %1，有效 %2 行，缺失 %3 行。</source>
+        <translation>Added %1 with %2 valid and %3 missing rows.</translation>
+    </message>
+    <message id="rolling.flagged">
+        <source> 标记异常 %1 行。</source>
+        <translation> Flagged %1 outliers.</translation>
+    </message>
     <message id="menu.file">
         <source>文件</source>
         <translation>File</translation>

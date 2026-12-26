@@ -9,6 +9,101 @@
   ],
   "entries": [
     {
+      "id": "rolling.menu",
+      "zh_cn": "局部异常筛查…",
+      "en_us": "Local outlier screening…"
+    },
+    {
+      "id": "rolling.title",
+      "zh_cn": "局部异常筛查",
+      "en_us": "Local outlier screening"
+    },
+    {
+      "id": "rolling.empty",
+      "zh_cn": "请先导入测量数据。",
+      "en_us": "Import measurement data first."
+    },
+    {
+      "id": "rolling.full",
+      "zh_cn": "工作表列数已到上限。",
+      "en_us": "The worksheet has reached its column limit."
+    },
+    {
+      "id": "rolling.flag",
+      "zh_cn": "Hampel 标记（异常为 1，正常为 0）",
+      "en_us": "Hampel flags (1 for outliers, 0 otherwise)"
+    },
+    {
+      "id": "rolling.filter",
+      "zh_cn": "用局部中位数替换异常值",
+      "en_us": "Replace outliers with the local median"
+    },
+    {
+      "id": "rolling.median",
+      "zh_cn": "滑动中位数",
+      "en_us": "Moving median"
+    },
+    {
+      "id": "rolling.column",
+      "zh_cn": "测量列",
+      "en_us": "Measurement column"
+    },
+    {
+      "id": "rolling.output",
+      "zh_cn": "输出",
+      "en_us": "Output"
+    },
+    {
+      "id": "rolling.radius",
+      "zh_cn": "每侧行数",
+      "en_us": "Rows on each side"
+    },
+    {
+      "id": "rolling.threshold",
+      "zh_cn": "阈值倍数",
+      "en_us": "Threshold multiplier"
+    },
+    {
+      "id": "rolling.note",
+      "zh_cn": "按工作表原始行序计算，临时排序不改变窗口。排除行和缺测值不参与参考统计。Hampel 判定至少需要 3 个有效值。",
+      "en_us": "Windows follow the original worksheet order, even when the view is sorted. The reference sample omits excluded rows and missing values. Hampel screening requires at least 3 valid values."
+    },
+    {
+      "id": "rolling.add",
+      "zh_cn": "新增结果列",
+      "en_us": "Add result column"
+    },
+    {
+      "id": "rolling.stale",
+      "zh_cn": "工作表已更改，请重新打开筛查窗口。",
+      "en_us": "The worksheet changed. Reopen the screening window."
+    },
+    {
+      "id": "rolling.busy",
+      "zh_cn": "正在计算局部统计量…",
+      "en_us": "Computing local statistics…"
+    },
+    {
+      "id": "rolling.failure",
+      "zh_cn": "计算失败，请减少数据量后重试。",
+      "en_us": "Calculation failed. Try a smaller data set."
+    },
+    {
+      "id": "rolling.insufficient",
+      "zh_cn": "没有可计算的数值，请检查测量列或调整窗口。",
+      "en_us": "No usable values. Check the measurement column or adjust the window."
+    },
+    {
+      "id": "rolling.done",
+      "zh_cn": "已新增 %1，有效 %2 行，缺失 %3 行。",
+      "en_us": "Added %1 with %2 valid and %3 missing rows."
+    },
+    {
+      "id": "rolling.flagged",
+      "zh_cn": " 标记异常 %1 行。",
+      "en_us": " Flagged %1 outliers."
+    },
+    {
       "id": "menu.file",
       "zh_cn": "文件",
       "en_us": "File"
