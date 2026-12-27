@@ -10,7 +10,6 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QSqlRecord>
-#include <QUuid>
 
 namespace datalab::application::learning {
 namespace {
@@ -311,22 +310,9 @@ LearningTutorialEntry parse_tutorial_row(QSqlQuery& query)
 std::vector<LearningTutorialEntry> query_all_tutorials(QString* error_message)
 {
     std::vector<LearningTutorialEntry> entries;
-    const QString path = LearningDatasetStore::materialize_resource_database(error_message);
-    if (path.isEmpty()) {
-        return entries;
-    }
-
-    const QString connection_name = QStringLiteral("learning_center_catalog_%1")
-                                        .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
-    QSqlDatabase database = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection_name);
-    database.setDatabaseName(path);
-    if (!database.open()) {
-        if (error_message != nullptr) {
-            *error_message = database.lastError().text();
-        }
-        QSqlDatabase::removeDatabase(connection_name);
-        return entries;
-    }
+    LearningDatabaseSession session(error_message);
+    if (!session.is_open()) return entries;
+    auto& database = session.database();
 
     const QStringList columns = available_tutorial_columns(database);
     QSqlQuery query(database);
@@ -336,8 +322,6 @@ std::vector<LearningTutorialEntry> query_all_tutorials(QString* error_message)
         if (error_message != nullptr) {
             *error_message = query.lastError().text();
         }
-        database.close();
-        QSqlDatabase::removeDatabase(connection_name);
         return entries;
     }
 
@@ -345,8 +329,6 @@ std::vector<LearningTutorialEntry> query_all_tutorials(QString* error_message)
         entries.push_back(parse_tutorial_row(query));
     }
 
-    database.close();
-    QSqlDatabase::removeDatabase(connection_name);
     return entries;
 }
 

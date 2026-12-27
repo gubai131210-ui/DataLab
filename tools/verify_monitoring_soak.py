@@ -49,7 +49,11 @@ def observe(process, start, seconds, samples):
 def run_qt(binary, folder, rounds, seconds):
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", DATALAB_MONITORING_STRESS="1",
                DATALAB_MONITORING_EVIDENCE=str(folder))
-    args = [str(binary), *(["largeWorksheetToReport"] * rounds), "-o", "monitoring.qtlog,txt"]
+    # QtTest also counts qInfo timings against its default 2,000-message cap.
+    # Each round emits at least four timings and two offscreen plugin messages.
+    budget = max(2000, 16 * rounds)
+    args = [str(binary), *(["largeWorksheetToReport"] * rounds),
+            "-maxwarnings", str(budget), "-o", "monitoring.qtlog,txt"]
     samples = []
     with (folder / "console.log").open("wb") as log:
         start = time.monotonic()
@@ -81,6 +85,8 @@ def resources(samples):
 
 
 def timings(log, rounds):
+    if "Maximum amount of warnings exceeded" in log:
+        raise ValueError("QtTest truncated the timing log. The run cannot be certified.")
     if len(re.findall(r"PASS\s*:\s*MonitoringInteractionTest::largeWorksheetToReport\(\)", log)) != rounds:
         raise ValueError("Unexpected number of completed rounds")
     result = {}

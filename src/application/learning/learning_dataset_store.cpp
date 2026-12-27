@@ -13,57 +13,60 @@
 #include <utility>
 
 namespace datalab::application::learning {
-namespace {
 
-class ScopedLearningConnection {
-public:
-    explicit ScopedLearningConnection(const QString& database_path, QString* error_message)
+struct LearningDatabaseSession::State {
+    const QString name = QStringLiteral("learning_center_%1")
+                             .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+    std::unique_ptr<QTemporaryFile> copy;
+    QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), name);
+
+    ~State()
     {
-        connection_name_ = QStringLiteral("learning_center_%1")
-                               .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
-        database_ = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection_name_);
-        database_.setDatabaseName(database_path);
-        if (!database_.open()) {
-            if (error_message != nullptr) {
-                *error_message = database_.lastError().text();
-            }
-            QSqlDatabase::removeDatabase(connection_name_);
-            connection_name_.clear();
-            return;
-        }
-        opened_ = true;
+        // Queries die before the session. Windows needs the SQLite handle closed
+        // before QTemporaryFile can remove a fallback copy, including on errors.
+        db.close();
+        db = QSqlDatabase();
+        QSqlDatabase::removeDatabase(name);
     }
-
-    ~ScopedLearningConnection()
-    {
-        close();
-    }
-
-    ScopedLearningConnection(const ScopedLearningConnection&) = delete;
-    ScopedLearningConnection& operator=(const ScopedLearningConnection&) = delete;
-
-    [[nodiscard]] bool is_open() const { return opened_; }
-
-    QSqlDatabase& database() { return database_; }
-
-private:
-    void close()
-    {
-        if (!connection_name_.isEmpty()) {
-            if (database_.isOpen()) {
-                database_.close();
-            }
-            database_ = QSqlDatabase();
-            QSqlDatabase::removeDatabase(connection_name_);
-            connection_name_.clear();
-            opened_ = false;
-        }
-    }
-
-    QString connection_name_;
-    QSqlDatabase database_;
-    bool opened_ = false;
 };
+
+LearningDatabaseSession::LearningDatabaseSession(QString* error_message, Storage storage)
+    : state_(std::make_unique<State>())
+{
+    if (error_message) error_message->clear();
+    const auto resource = QString::fromLatin1(LearningDatasetStore::kResourcePath);
+    auto& db = state_->db;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    if (storage == Storage::PreferEmbedded) {
+        db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY;QSQLITE_USE_QT_VFS"));
+        db.setDatabaseName(resource);
+        if (db.open()) return;
+        db.close();
+    }
+#else
+    Q_UNUSED(storage)
+#endif
+    QFile source(resource);
+    const auto size = source.size();
+    auto& copy = state_->copy;
+    copy.reset(QTemporaryFile::createNativeFile(source));
+    if (!copy || size <= 0 || copy->size() != size || !copy->flush()) {
+        if (error_message) *error_message = QStringLiteral("无法准备学习中心的临时数据库。");
+        return;
+    }
+    copy->close();
+    db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY"));
+    db.setDatabaseName(copy->fileName());
+    if (!db.open() && error_message) *error_message = db.lastError().text();
+}
+
+LearningDatabaseSession::~LearningDatabaseSession() = default;
+
+bool LearningDatabaseSession::is_open() const { return state_->db.isOpen(); }
+QString LearningDatabaseSession::path() const { return state_->db.databaseName(); }
+QSqlDatabase& LearningDatabaseSession::database() { return state_->db; }
+
+namespace {
 
 QString read_meta_value(QSqlDatabase& database, const QString& key)
 {
@@ -78,40 +81,9 @@ QString read_meta_value(QSqlDatabase& database, const QString& key)
 
 }  // namespace
 
-QString LearningDatasetStore::materialize_resource_database(QString* error_message)
-{
-    QFile resource(QString::fromLatin1(kResourcePath));
-    if (!resource.open(QIODevice::ReadOnly)) {
-        if (error_message != nullptr) {
-            *error_message = QStringLiteral("无法打开嵌入的学习中心数据库资源。");
-        }
-        return {};
-    }
-    QTemporaryFile temp_file;
-    temp_file.setAutoRemove(false);
-    if (!temp_file.open()) {
-        if (error_message != nullptr) {
-            *error_message = QStringLiteral("无法创建临时数据库文件。");
-        }
-        return {};
-    }
-    if (temp_file.write(resource.readAll()) < 0) {
-        if (error_message != nullptr) {
-            *error_message = QStringLiteral("无法写入临时数据库文件。");
-        }
-        return {};
-    }
-    temp_file.close();
-    return temp_file.fileName();
-}
-
 QString LearningDatasetStore::catalog_version(QString* error_message)
 {
-    const QString path = materialize_resource_database(error_message);
-    if (path.isEmpty()) {
-        return {};
-    }
-    ScopedLearningConnection connection(path, error_message);
+    LearningDatabaseSession connection(error_message);
     if (!connection.is_open()) {
         return {};
     }
@@ -121,11 +93,7 @@ QString LearningDatasetStore::catalog_version(QString* error_message)
 std::vector<LearningDatasetSummary> LearningDatasetStore::list_datasets(QString* error_message)
 {
     std::vector<LearningDatasetSummary> summaries;
-    const QString path = materialize_resource_database(error_message);
-    if (path.isEmpty()) {
-        return summaries;
-    }
-    ScopedLearningConnection connection(path, error_message);
+    LearningDatabaseSession connection(error_message);
     if (!connection.is_open()) {
         return summaries;
     }
@@ -161,11 +129,7 @@ std::optional<domain::DataTable> LearningDatasetStore::load_dataset(
         return std::nullopt;
     }
 
-    const QString path = materialize_resource_database(error_message);
-    if (path.isEmpty()) {
-        return std::nullopt;
-    }
-    ScopedLearningConnection connection(path, error_message);
+    LearningDatabaseSession connection(error_message);
     if (!connection.is_open()) {
         return std::nullopt;
     }

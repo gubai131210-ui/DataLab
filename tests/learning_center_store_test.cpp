@@ -5,7 +5,11 @@
 #include "ui/analysis_commands.h"
 
 #include <QSet>
+#include <QFile>
 #include <QSqlDatabase>
+#include <QSqlQuery>
+
+#include <future>
 
 #include <QtTest>
 
@@ -22,6 +26,8 @@ private slots:
     void loadsImrSpiShiftRowsAndColumns();
     void loadsImrGoldTutorialFields();
     void loadsAllTutorials();
+    void temporaryDatabaseFileRemovedAfterSession();
+    void concurrentMonitoringExamples();
     void noConnectionLeakAfterOperations();
     void tutorialIdsMatchCommandAndHelpUnion();
     void allDatasetColumnsMatchDeclaredRowCounts();
@@ -158,6 +164,55 @@ void LearningCenterStoreTest::loadsAllTutorials()
     QVERIFY2(with_dataset >= 2,
              "expected dedicated/isomorhic datasets beyond Wave-0 gold");
     QVERIFY2(gold_imr_mapped, "gold imr must map to imr_spi_shift");
+}
+
+void LearningCenterStoreTest::temporaryDatabaseFileRemovedAfterSession()
+{
+    using Session = datalab::application::learning::LearningDatabaseSession;
+    const auto before = QSqlDatabase::connectionNames().size();
+    for (const auto storage : {Session::Storage::PreferEmbedded, Session::Storage::TemporaryCopy}) {
+        QString path;
+        {
+            QString error;
+            Session session(&error, storage);
+            QVERIFY2(session.is_open(), qPrintable(error));
+            path = session.path();
+            QVERIFY(QFile::exists(path));
+            const auto& db = session.database();
+            QVERIFY(db.connectOptions().contains(QStringLiteral("QSQLITE_OPEN_READONLY")));
+            QSqlQuery query(db);
+            QVERIFY(query.exec(QStringLiteral("SELECT COUNT(*) FROM datasets")));
+            QVERIFY(query.next());
+            QVERIFY(query.value(0).toInt() > 0);
+            QVERIFY(!query.exec(QStringLiteral("SELECT * FROM missing_dataset_for_cleanup_test")));
+        }
+        QVERIFY(!path.isEmpty());
+        if (storage == Session::Storage::TemporaryCopy || QT_VERSION < QT_VERSION_CHECK(6, 8, 0))
+            QVERIFY2(!QFile::exists(path), qPrintable(path));
+        else
+            QCOMPARE(path, QString::fromLatin1(LearningDatasetStore::kResourcePath));
+        QCOMPARE(QSqlDatabase::connectionNames().size(), before);
+    }
+}
+
+void LearningCenterStoreTest::concurrentMonitoringExamples()
+{
+    const auto before = QSqlDatabase::connectionNames().size();
+    const auto read = [](const QString& id, std::size_t rows) {
+        QString error;
+        const auto data = LearningDatasetStore::load_dataset(id, &error);
+        if (!data || !error.isEmpty() || data->rows.size() != rows) return false;
+        const auto missing = LearningDatasetStore::load_dataset(QStringLiteral("missing_monitoring_sample"), &error);
+        if (missing || error.isEmpty()) return false;
+        return LearningDatasetStore::catalog_version(&error)
+                   == QString::fromLatin1(LearningDatasetStore::kExpectedCatalogVersion)
+               && error.isEmpty();
+    };
+    auto t2 = std::async(std::launch::async, read, QStringLiteral("t2_two_var_shift"), 50);
+    auto pelt = std::async(std::launch::async, read, QStringLiteral("imr_spi_shift"), 60);
+    QVERIFY(t2.get());
+    QVERIFY(pelt.get());
+    QCOMPARE(QSqlDatabase::connectionNames().size(), before);
 }
 
 void LearningCenterStoreTest::noConnectionLeakAfterOperations()

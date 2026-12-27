@@ -1,0 +1,439 @@
+{
+  "pistonrings": {
+    "source": "https://raw.githubusercontent.com/cran/qcc/ed4429abb50490e8db6c9de708dc2649a1a03b23/data/pistonrings.txt.gz",
+    "sha256": "e83ac298f6344e4cbc86d134b823d3603a193ebc0acc8daa775738aa2f43ce95",
+    "ruptures": "v1.1.10",
+    "skchange": "0.18.0",
+    "cases": [
+      {
+        "input": "subgroup",
+        "min_length": 3,
+        "penalty_multiplier": 0.5,
+        "penalty": 0.00021017388494619152,
+        "first_rows": [
+          34
+        ],
+        "objective": 0.0012398157897079518,
+        "max_abs_diff": 0.0
+      },
+      {
+        "input": "subgroup",
+        "min_length": 3,
+        "penalty_multiplier": 1.0,
+        "penalty": 0.00042034776989238303,
+        "first_rows": [
+          34
+        ],
+        "objective": 0.0014499896746541434,
+        "max_abs_diff": 0.0
+      },
+      {
+        "input": "subgroup",
+        "min_length": 3,
+        "penalty_multiplier": 2.0,
+        "penalty": 0.0008406955397847661,
+        "first_rows": [
+          34
+        ],
+        "objective": 0.0018703374445465265,
+        "max_abs_diff": 0.0
+      },
+      {
+        "input": "subgroup",
+        "min_length": 5,
+        "penalty_multiplier": 0.5,
+        "penalty": 0.00021017388494619152,
+        "first_rows": [
+          34
+        ],
+        "objective": 0.0012398157897079518,
+        "max_abs_diff": 0.0
+      },
+      {
+        "input": "subgroup",
+        "min_length": 5,
+        "penalty_multiplier": 1.0,
+        "penalty": 0.00042034776989238303,
+        "first_rows": [
+          34
+        ],
+        "objective": 0.0014499896746541434,
+        "max_abs_diff": 0.0
+      },
+      {
+        "input": "subgroup",
+        "min_length": 5,
+        "penalty_multiplier": 2.0,
+        "penalty": 0.0008406955397847661,
+        "first_rows": [
+          34
+        ],
+        "objective": 0.0018703374445465265,
+        "max_abs_diff": 0.0
+      },
+      {
+        "input": "subgroup",
+        "min_length": 8,
+        "penalty_multiplier": 0.5,
+        "penalty": 0.00021017388494619152,
+        "first_rows": [
+          33
+        ],
+        "objective": 0.0014655726349460945,
+        "max_abs_diff": 0.0
+      },
+      {
+        "input": "subgroup",
+        "min_length": 8,
+        "penalty_multiplier": 1.0,
+        "penalty": 0.00042034776989238303,
+        "first_rows": [
+          33
+        ],
+        "objective": 0.001675746519892286,
+        "max_abs_diff": 0.0
+      },
+      {
+        "input": "subgroup",
+        "min_length": 8,
+        "penalty_multiplier": 2.0,
+        "penalty": 0.0008406955397847661,
+        "first_rows": [],
+        "objective": 0.00200275899999989,
+        "max_abs_diff": 0.0
+      },
+      {
+        "input": "raw",
+        "min_length": 15,
+        "penalty_multiplier": 0.5,
+        "penalty": 0.0005823140440396086,
+        "first_rows": [
+          27,
+          84,
+          180
+        ],
+        "objective": 0.021276610606190495,
+        "max_abs_diff": 3.469446951953614e-18
+      },
+      {
+        "input": "raw",
+        "min_length": 15,
+        "penalty_multiplier": 1.0,
+        "penalty": 0.0011646280880792171,
+        "first_rows": [
+          180
+        ],
+        "objective": 0.021981625161770983,
+        "max_abs_diff": 3.469446951953614e-18
+      },
+      {
+        "input": "raw",
+        "min_length": 15,
+        "penalty_multiplier": 2.0,
+        "penalty": 0.0023292561761584342,
+        "first_rows": [
+          180
+        ],
+        "objective": 0.0231462532498502,
+        "max_abs_diff": 6.938893903907228e-18
+      },
+      {
+        "input": "raw",
+        "min_length": 25,
+        "penalty_multiplier": 0.5,
+        "penalty": 0.0005823140440396086,
+        "first_rows": [
+          168
+        ],
+        "objective": 0.02163317087583191,
+        "max_abs_diff": 0.0
+      },
+      {
+        "input": "raw",
+        "min_length": 25,
+        "penalty_multiplier": 1.0,
+        "penalty": 0.0011646280880792171,
+        "first_rows": [
+          168
+        ],
+        "objective": 0.02221548491987152,
+        "max_abs_diff": 0.0
+      },
+      {
+        "input": "raw",
+        "min_length": 25,
+        "penalty_multiplier": 2.0,
+        "penalty": 0.0023292561761584342,
+        "first_rows": [
+          168
+        ],
+        "objective": 0.023380113007950735,
+        "max_abs_diff": 0.0
+      },
+      {
+        "input": "raw",
+        "min_length": 40,
+        "penalty_multiplier": 0.5,
+        "penalty": 0.0005823140440396086,
+        "first_rows": [
+          153
+        ],
+        "objective": 0.02248084584228672,
+        "max_abs_diff": 3.469446951953614e-18
+      },
+      {
+        "input": "raw",
+        "min_length": 40,
+        "penalty_multiplier": 1.0,
+        "penalty": 0.0011646280880792171,
+        "first_rows": [
+          153
+        ],
+        "objective": 0.023063159886326328,
+        "max_abs_diff": 3.469446951953614e-18
+      },
+      {
+        "input": "raw",
+        "min_length": 40,
+        "penalty_multiplier": 2.0,
+        "penalty": 0.0023292561761584342,
+        "first_rows": [
+          153
+        ],
+        "objective": 0.024227787974405543,
+        "max_abs_diff": 3.469446951953614e-18
+      }
+    ],
+    "all_boundary_sets_equal": true,
+    "numerical_builds": [
+      "Release public",
+      "Debug public",
+      "Debug workspace"
+    ]
+  },
+  "soak_before_log_budget_fix": {
+    "commit": "c400f61",
+    "qt_completed_rounds": 500,
+    "qt_seconds": 1354.681,
+    "complete_timing_log": false,
+    "recorded_times": {
+      "historical_t2": 334,
+      "mean_shift_pelt": 333
+    },
+    "process": {
+      "sample_count": 13365,
+      "peak_working_set_mib": 218.98,
+      "max_sampled_private_mib": 230.26,
+      "private_mib_medians_by_quarter": [
+        135.61,
+        146.71,
+        148.68,
+        150.77
+      ],
+      "handle_medians_by_quarter": [
+        237,
+        249,
+        255,
+        255.0
+      ]
+    },
+    "last_round_readback": {
+      "verified_reports": 12,
+      "pages": 54,
+      "failures": []
+    }
+  },
+  "idle_control": {
+    "commit": "c400f61",
+    "completed_rounds": 50,
+    "explicit_cleanup": false,
+    "samples": [
+      {
+        "seconds": 0,
+        "private_bytes": 121249792,
+        "handles": 251,
+        "qt_widgets": 0,
+        "qt_windows": 0
+      },
+      {
+        "seconds": 5,
+        "private_bytes": 121249792,
+        "handles": 251,
+        "qt_widgets": 0,
+        "qt_windows": 0
+      },
+      {
+        "seconds": 10,
+        "private_bytes": 121249792,
+        "handles": 251,
+        "qt_widgets": 0,
+        "qt_windows": 0
+      },
+      {
+        "seconds": 15,
+        "private_bytes": 121249792,
+        "handles": 251,
+        "qt_widgets": 0,
+        "qt_windows": 0
+      },
+      {
+        "seconds": 20,
+        "private_bytes": 121249792,
+        "handles": 251,
+        "qt_widgets": 0,
+        "qt_windows": 0
+      },
+      {
+        "seconds": 25,
+        "private_bytes": 121249792,
+        "handles": 251,
+        "qt_widgets": 0,
+        "qt_windows": 0
+      },
+      {
+        "seconds": 30,
+        "private_bytes": 120950784,
+        "handles": 221,
+        "qt_widgets": 0,
+        "qt_windows": 0
+      },
+      {
+        "seconds": 35,
+        "private_bytes": 120950784,
+        "handles": 221,
+        "qt_widgets": 0,
+        "qt_windows": 0
+      },
+      {
+        "seconds": 40,
+        "private_bytes": 120950784,
+        "handles": 221,
+        "qt_widgets": 0,
+        "qt_windows": 0
+      },
+      {
+        "seconds": 45,
+        "private_bytes": 120950784,
+        "handles": 221,
+        "qt_widgets": 0,
+        "qt_windows": 0
+      },
+      {
+        "seconds": 50,
+        "private_bytes": 120950784,
+        "handles": 221,
+        "qt_widgets": 0,
+        "qt_windows": 0
+      },
+      {
+        "seconds": 55,
+        "private_bytes": 120950784,
+        "handles": 221,
+        "qt_widgets": 0,
+        "qt_windows": 0
+      },
+      {
+        "seconds": 60,
+        "private_bytes": 27566080,
+        "handles": 221,
+        "qt_widgets": 0,
+        "qt_windows": 0
+      },
+      {
+        "seconds": 65,
+        "private_bytes": 27566080,
+        "handles": 221,
+        "qt_widgets": 0,
+        "qt_windows": 0
+      },
+      {
+        "seconds": 70,
+        "private_bytes": 23597056,
+        "handles": 221,
+        "qt_widgets": 0,
+        "qt_windows": 0
+      },
+      {
+        "seconds": 75,
+        "private_bytes": 23597056,
+        "handles": 221,
+        "qt_widgets": 0,
+        "qt_windows": 0
+      },
+      {
+        "seconds": 80,
+        "private_bytes": 21614592,
+        "handles": 221,
+        "qt_widgets": 0,
+        "qt_windows": 0
+      },
+      {
+        "seconds": 85,
+        "private_bytes": 21614592,
+        "handles": 221,
+        "qt_widgets": 0,
+        "qt_windows": 0
+      },
+      {
+        "seconds": 90,
+        "private_bytes": 20348928,
+        "handles": 221,
+        "qt_widgets": 0,
+        "qt_windows": 0
+      },
+      {
+        "seconds": 95,
+        "private_bytes": 20348928,
+        "handles": 221,
+        "qt_widgets": 0,
+        "qt_windows": 0
+      }
+    ]
+  },
+  "learning_center": {
+    "baseline_c400f61": {
+      "learning_center_store_test": {
+        "leftover_files": 104,
+        "bytes": 339509248,
+        "active_connection_warnings": 4
+      },
+      "monitoring_interaction_test": {
+        "leftover_files": 2,
+        "bytes": 6529024,
+        "active_connection_warnings": 0
+      }
+    },
+    "after": {
+      "learning_center_store_test": {
+        "leftover_files": 0,
+        "bytes": 0,
+        "active_connection_warnings": 0
+      },
+      "monitoring_interaction_test": {
+        "leftover_files": 0,
+        "bytes": 0,
+        "active_connection_warnings": 0
+      }
+    },
+    "repetitions": [
+      {
+        "test": "learning_center_store_test",
+        "rounds": 50,
+        "passes": 150,
+        "warnings": 0,
+        "files": 0
+      },
+      {
+        "test": "monitoring_interaction_test",
+        "rounds": 50,
+        "passes": 50,
+        "warnings": 0,
+        "files": 0
+      }
+    ],
+    "isolated_initial_open_failure": {
+      "checks": 32,
+      "files_left": 0
+    }
+  }
+}
