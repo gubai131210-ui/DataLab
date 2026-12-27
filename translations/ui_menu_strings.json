@@ -9,6 +9,486 @@
   ],
   "entries": [
     {
+      "id": "monitoring.chart_language",
+      "zh_cn": "zh-CN",
+      "en_us": "en-US"
+    },
+    {
+      "id": "monitoring.chart_fixed",
+      "zh_cn": "固定基准 T² 监控图",
+      "en_us": "Fixed-baseline T² chart"
+    },
+    {
+      "id": "monitoring.chart_means",
+      "zh_cn": "观测值与分段均值",
+      "en_us": "Observations and segment means"
+    },
+    {
+      "id": "monitoring.chart_axis",
+      "zh_cn": "工作表行号",
+      "en_us": "Worksheet row"
+    },
+    {
+      "id": "monitoring.chart_fit",
+      "zh_cn": "分段均值",
+      "en_us": "Segment mean"
+    },
+    {
+      "id": "monitoring.interval_label",
+      "zh_cn": "分析行范围",
+      "en_us": "Worksheet rows"
+    },
+    {
+      "id": "monitoring.interval_empty",
+      "zh_cn": "留空用全表，例 21-80（含首尾）",
+      "en_us": "All rows if blank, e.g. 21-80 inclusive"
+    },
+    {
+      "id": "monitoring.interval_tip",
+      "zh_cn": "按工作表原始行号指定连续区间。框选单元格不会限定分析范围。",
+      "en_us": "Use the original row numbers to define an interval. Selecting cells does not restrict this analysis."
+    },
+    {
+      "id": "monitoring.interval_order",
+      "zh_cn": "请输入表内的起止行号，例如 21-80。",
+      "en_us": "Enter an inclusive worksheet range such as 21-80."
+    },
+    {
+      "id": "monitoring.interval_short",
+      "zh_cn": "行范围太短，请至少保留最短段长的两倍。",
+      "en_us": "The range must cover at least twice the minimum segment length."
+    },
+    {
+      "id": "monitoring.message.shift_interval",
+      "zh_cn": "指定的行范围超出了工作表，请重新设置起止行。",
+      "en_us": "The selected range exceeds the worksheet. Check the first and last rows."
+    },
+    {
+      "id": "monitoring.t2_result",
+      "zh_cn": "历史 %1 行    监控 %2 行    超限 %3 行    UCL %4",
+      "en_us": "Baseline %1    Monitored %2    Alarms %3    UCL %4"
+    },
+    {
+      "id": "monitoring.shift_result",
+      "zh_cn": "观测 %1 行    变点 %2 个    最短段长 %3    β %4",
+      "en_us": "Observations %1    Shifts %2    Minimum length %3    β %4"
+    },
+    {
+      "id": "monitoring.shift_index",
+      "zh_cn": "变点序号",
+      "en_us": "Change point number"
+    },
+    {
+      "id": "monitoring.alarm_index",
+      "zh_cn": "超限点序号",
+      "en_us": "Alarm number"
+    },
+    {
+      "id": "monitoring.locate",
+      "zh_cn": "定位第 %1 行",
+      "en_us": "Go to row %1"
+    },
+    {
+      "id": "monitoring.message.shift_precision",
+      "zh_cn": "段内残差相对惩罚过大，无法可靠比较分段代价。请核对异常量级、最短段长和惩罚。",
+      "en_us": "Residual variation is too large relative to the penalty for reliable cost comparisons. Check extreme values, minimum length and penalty."
+    },
+    {
+      "id": "monitoring.progress",
+      "zh_cn": "正在计算，请稍候…",
+      "en_us": "Calculating, please wait…"
+    },
+    {
+      "id": "monitoring.visibility",
+      "zh_cn": "分析 N = %1 · 显示 N = %2 · 工作表排除 %3 行，隐藏 %4 行。有效隐藏行参与分析和绘图。",
+      "en_us": "Analysis N = %1 · Displayed N = %2 · Worksheet rows excluded %3, hidden %4. Valid hidden rows are analyzed and plotted."
+    },
+    {
+      "id": "monitoring.review",
+      "zh_cn": "请检查设置",
+      "en_us": "Review settings"
+    },
+    {
+      "id": "monitoring.title",
+      "zh_cn": "历史基准监控 T²",
+      "en_us": "Historical T² monitoring"
+    },
+    {
+      "id": "monitoring.need_file",
+      "zh_cn": "请先载入有效的基准文件。",
+      "en_us": "Load a valid baseline file first."
+    },
+    {
+      "id": "monitoring.match",
+      "zh_cn": "请按基准中的名称和顺序选择变量，并核对单位。",
+      "en_us": "Match the baseline names and order, then verify the units."
+    },
+    {
+      "id": "monitoring.source_required",
+      "zh_cn": "请选择基准来源。",
+      "en_us": "Choose a baseline source."
+    },
+    {
+      "id": "monitoring.enough_rows",
+      "zh_cn": "历史行数必须大于变量数。",
+      "en_us": "The historical row count must exceed the number of variables."
+    },
+    {
+      "id": "monitoring.reserve",
+      "zh_cn": "请至少留一行待测数据。整表建模可直接保存基准。",
+      "en_us": "Leave at least one row to monitor. Use Save baseline to fit the entire sheet."
+    },
+    {
+      "id": "monitoring.distinct",
+      "zh_cn": "请选择测量列，标签列不得与测量列相同。",
+      "en_us": "Choose a measurement column and a different label column."
+    },
+    {
+      "id": "monitoring.length",
+      "zh_cn": "最短段长至少为 2，且需能容纳两段。",
+      "en_us": "Allow at least two readings per segment and enough rows for two segments."
+    },
+    {
+      "id": "monitoring.mean_shift",
+      "zh_cn": "均值变点检测",
+      "en_us": "Mean shift detection"
+    },
+    {
+      "id": "monitoring.mode_needed",
+      "zh_cn": "请选择惩罚方式。",
+      "en_us": "Choose a penalty mode."
+    },
+    {
+      "id": "monitoring.valid_penalty",
+      "zh_cn": "手动惩罚须为大于零的有限数。",
+      "en_us": "Enter a finite positive penalty."
+    },
+    {
+      "id": "monitoring.source",
+      "zh_cn": "基准来源",
+      "en_us": "Baseline source"
+    },
+    {
+      "id": "monitoring.prefix",
+      "zh_cn": "工作表前段",
+      "en_us": "First rows of worksheet"
+    },
+    {
+      "id": "monitoring.saved",
+      "zh_cn": "已保存的基准",
+      "en_us": "Saved baseline"
+    },
+    {
+      "id": "monitoring.variables",
+      "zh_cn": "监控变量",
+      "en_us": "Variables"
+    },
+    {
+      "id": "monitoring.end",
+      "zh_cn": "基准末行",
+      "en_us": "Last baseline row"
+    },
+    {
+      "id": "monitoring.version",
+      "zh_cn": "批次或版本",
+      "en_us": "Batch or version"
+    },
+    {
+      "id": "monitoring.alpha",
+      "zh_cn": "单点 α",
+      "en_us": "Alpha per row"
+    },
+    {
+      "id": "monitoring.penalty_mode",
+      "zh_cn": "惩罚方式",
+      "en_us": "Penalty mode"
+    },
+    {
+      "id": "monitoring.automatic",
+      "zh_cn": "自动估计",
+      "en_us": "Estimate automatically"
+    },
+    {
+      "id": "monitoring.manual",
+      "zh_cn": "手动指定",
+      "en_us": "Set manually"
+    },
+    {
+      "id": "monitoring.pelt",
+      "zh_cn": "均值变点检测 · PELT",
+      "en_us": "Mean shift detection · PELT"
+    },
+    {
+      "id": "monitoring.row_label",
+      "zh_cn": "行标签",
+      "en_us": "Row label"
+    },
+    {
+      "id": "monitoring.minimum",
+      "zh_cn": "最短段长",
+      "en_us": "Minimum segment length"
+    },
+    {
+      "id": "monitoring.penalty",
+      "zh_cn": "惩罚 β",
+      "en_us": "Penalty β"
+    },
+    {
+      "id": "monitoring.positive",
+      "zh_cn": "正数，单位为测量单位的平方",
+      "en_us": "Positive, in squared measurement units"
+    },
+    {
+      "id": "monitoring.detect",
+      "zh_cn": "检测变点",
+      "en_us": "Detect changes"
+    },
+    {
+      "id": "monitoring.manual_hint",
+      "zh_cn": "按工作表顺序分析，标签不参与排序。惩罚越大，保留的变点通常越少。",
+      "en_us": "Worksheet order is preserved. Increasing the penalty generally retains fewer changes."
+    },
+    {
+      "id": "monitoring.auto_hint",
+      "zh_cn": "按工作表顺序分析，标签只用于回查。自动惩罚根据相邻差值估计，最短段长按行数计算。",
+      "en_us": "Rows stay in worksheet order. Labels are for reference. Successive differences set the penalty. Segment length is in rows."
+    },
+    {
+      "id": "monitoring.file_type",
+      "zh_cn": "DataLab T² 基准 (*.dlt2)",
+      "en_us": "DataLab T² baseline (*.dlt2)"
+    },
+    {
+      "id": "monitoring.save_as",
+      "zh_cn": "保存历史基准",
+      "en_us": "Save historical baseline"
+    },
+    {
+      "id": "monitoring.failed",
+      "zh_cn": "无法保存基准",
+      "en_us": "Cannot save baseline"
+    },
+    {
+      "id": "monitoring.complete",
+      "zh_cn": "基准已保存",
+      "en_us": "Baseline saved"
+    },
+    {
+      "id": "monitoring.saved_hint",
+      "zh_cn": "基准 %1\n有效历史行 %2，跳过 %3 行。\n文件仅包含统计量、列名和基准信息。",
+      "en_us": "Baseline %1\n%2 historical rows used, %3 omitted.\nThe file contains only statistics, column names and baseline information."
+    },
+    {
+      "id": "monitoring.whole_sheet",
+      "zh_cn": "整表用于建立基准。请点“保存基准”，再到待测工作表载入。",
+      "en_us": "The entire sheet is used for fitting. Save the baseline and load it in a new worksheet."
+    },
+    {
+      "id": "monitoring.end_error",
+      "zh_cn": "基准末行超出了工作表范围。当前有 %1 行。",
+      "en_us": "The cutoff exceeds the worksheet size of %1 rows."
+    },
+    {
+      "id": "monitoring.prefix_hint",
+      "zh_cn": "历史行 1–%1，待测行 %2–%3。先分区，再跳过不完整行。请将单位写入列名。",
+      "en_us": "Baseline 1–%1, monitored %2–%3. Incomplete rows are skipped after splitting. Include units in column names."
+    },
+    {
+      "id": "monitoring.match_hint",
+      "zh_cn": "载入文件后按列名自动匹配。核对单位后监控当前整表，基准不会更新。",
+      "en_us": "Columns are matched by name. Verify units before monitoring this sheet. The saved baseline remains fixed."
+    },
+    {
+      "id": "monitoring.loaded_hint",
+      "zh_cn": "基准 %1，历史 %2 行，%3 个变量。监控当前整表，请核对单位。",
+      "en_us": "Baseline %1, %2 historical rows, %3 variables. Check units before monitoring this sheet."
+    },
+    {
+      "id": "monitoring.optional_batch",
+      "zh_cn": "可选，如 2026-12 A 批",
+      "en_us": "Optional, e.g. 2026-12 Batch A"
+    },
+    {
+      "id": "monitoring.monitor",
+      "zh_cn": "开始监控",
+      "en_us": "Monitor"
+    },
+    {
+      "id": "monitoring.all",
+      "zh_cn": "使用整表",
+      "en_us": "Use all rows"
+    },
+    {
+      "id": "monitoring.save",
+      "zh_cn": "保存基准…",
+      "en_us": "Save baseline…"
+    },
+    {
+      "id": "monitoring.load",
+      "zh_cn": "载入基准…",
+      "en_us": "Load baseline…"
+    },
+    {
+      "id": "monitoring.load_title",
+      "zh_cn": "载入历史基准",
+      "en_us": "Load historical baseline"
+    },
+    {
+      "id": "monitoring.missing",
+      "zh_cn": "工作表缺少唯一的基准列“%1”。请核对名称和单位。",
+      "en_us": "Expected one column named “%1”. Check names and units."
+    },
+    {
+      "id": "monitoring.message.baseline_dimensions",
+      "zh_cn": "请选择 2 至 32 个数值变量。",
+      "en_us": "Select 2 to 32 numeric variables."
+    },
+    {
+      "id": "monitoring.message.baseline_count",
+      "zh_cn": "有效历史行数必须大于变量数。请增加稳定的历史样本或减少变量。",
+      "en_us": "Use more complete historical rows than variables. Add stable observations or select fewer variables."
+    },
+    {
+      "id": "monitoring.message.baseline_invalid",
+      "zh_cn": "基准的数值、相关矩阵或维度不正确。请重新建立基准。",
+      "en_us": "Invalid baseline values, correlation matrix or dimensions. Rebuild the baseline."
+    },
+    {
+      "id": "monitoring.message.baseline_singular",
+      "zh_cn": "历史变量共线或近似共线。请移除重复或可由其他列推算的变量。",
+      "en_us": "The historical columns are singular or nearly collinear. Remove redundant variables."
+    },
+    {
+      "id": "monitoring.message.baseline_variation",
+      "zh_cn": "历史列没有波动或数值超出范围。请检查单位、常数列和量程。",
+      "en_us": "A historical variable has zero variation or is out of range. Check units and constant columns."
+    },
+    {
+      "id": "monitoring.message.baseline_data",
+      "zh_cn": "历史数据需要完整的有限数值。",
+      "en_us": "The baseline requires complete finite observations."
+    },
+    {
+      "id": "monitoring.message.baseline_alpha",
+      "zh_cn": "单点 α 必须在 0.000001 到 0.5 之间。",
+      "en_us": "Use a per-observation alpha from 0.000001 to 0.5."
+    },
+    {
+      "id": "monitoring.message.baseline_small",
+      "zh_cn": "有效历史行数不超过变量数的两倍，估计可能不稳。建议补充历史样本。",
+      "en_us": "There are at most two historical rows per variable. Collect more baseline data to improve precision."
+    },
+    {
+      "id": "monitoring.message.reference_range",
+      "zh_cn": "请将基准末行设在工作表的有效行号内。",
+      "en_us": "Choose a baseline end row in the worksheet."
+    },
+    {
+      "id": "monitoring.message.reference_size",
+      "zh_cn": "历史部分最多 100 万行、400 万个选中单元格。请缩小建模范围。",
+      "en_us": "Use at most one million historical rows and four million selected cells."
+    },
+    {
+      "id": "monitoring.message.reference_split",
+      "zh_cn": "请在基准之后至少保留一行待测数据。整表建模请点“保存基准”。",
+      "en_us": "Leave at least one new row after the baseline. Use Save baseline to fit all rows."
+    },
+    {
+      "id": "monitoring.message.reference_conflict",
+      "zh_cn": "载入基准时不再使用当前表的历史行。请重新选择基准方式。",
+      "en_us": "Select a saved baseline or a worksheet prefix. Only one source can be used."
+    },
+    {
+      "id": "monitoring.message.reference_label",
+      "zh_cn": "批次或版本最多 64 个字符，请使用单行文字。",
+      "en_us": "Use a single line of at most 64 characters for the batch or version."
+    },
+    {
+      "id": "monitoring.message.reference_columns",
+      "zh_cn": "请检查列名，每个变量需有唯一的名称，最长 128 个字符。",
+      "en_us": "Use a unique name of up to 128 characters for every selected variable."
+    },
+    {
+      "id": "monitoring.message.reference_order",
+      "zh_cn": "当前变量与基准列名或顺序不符。请按基准顺序选择，核对单位。",
+      "en_us": "Match the baseline names and order, then verify the measurement units."
+    },
+    {
+      "id": "monitoring.message.reference_file",
+      "zh_cn": "请选择有效的 DataLab T² 基准文件（版本 1，最多 128 KB）。",
+      "en_us": "Select a DataLab T² baseline file (version 1, at most 128 KB)."
+    },
+    {
+      "id": "monitoring.message.reference_checksum",
+      "zh_cn": "基准内容已更改或损坏。请重新选择原文件或建立新基准。",
+      "en_us": "The saved baseline has changed or is damaged. Load the original file or fit a new baseline."
+    },
+    {
+      "id": "monitoring.message.monitor_data",
+      "zh_cn": "待测区没有完整的数值行。请检查缺失值、无效值和排除设置。",
+      "en_us": "No complete numeric rows to monitor. Check missing values, invalid data and exclusions."
+    },
+    {
+      "id": "monitoring.message.monitor_size",
+      "zh_cn": "单次最多监控 10 万行。可保存同一基准并分批监控。",
+      "en_us": "Monitor at most 100,000 rows per run. Save the baseline and reuse it across batches."
+    },
+    {
+      "id": "monitoring.message.monitor_range",
+      "zh_cn": "T² 或上限超出可表示范围，请检查输入量程和历史波动。",
+      "en_us": "T² or the upper limit is out of range. Check measurement scale and historical variation."
+    },
+    {
+      "id": "monitoring.message.monitor_skipped",
+      "zh_cn": "已分别跳过两部分中的排除行和不完整行，历史截止行保持不变。",
+      "en_us": "Excluded and incomplete rows were omitted within each partition. The historical cutoff did not move."
+    },
+    {
+      "id": "monitoring.message.shift_column",
+      "zh_cn": "请选择一个测量列。可选的标签列应与测量列不同。",
+      "en_us": "Choose a measurement and, optionally, a different label column."
+    },
+    {
+      "id": "monitoring.message.shift_length",
+      "zh_cn": "最短段长至少为 2。连续有效行数需达到最短段长的两倍。",
+      "en_us": "Use at least two readings per segment and enough consecutive rows to fit two segments."
+    },
+    {
+      "id": "monitoring.message.shift_penalty",
+      "zh_cn": "手动惩罚需为大于零的有限数，单位为测量单位的平方。",
+      "en_us": "Enter a finite positive penalty in squared measurement units."
+    },
+    {
+      "id": "monitoring.message.shift_missing",
+      "zh_cn": "测量值缺失或无效。请核实数据或选择连续有效区间。",
+      "en_us": "A measurement is missing or invalid. Check the value or choose a continuous range."
+    },
+    {
+      "id": "monitoring.message.shift_gap",
+      "zh_cn": "序列中间存在排除行。请分段运行，避免把缺口两侧拼接起来。",
+      "en_us": "An excluded row interrupts the sequence. Analyze each continuous interval separately."
+    },
+    {
+      "id": "monitoring.message.shift_size",
+      "zh_cn": "单次最多分析 25 万个连续观测值。",
+      "en_us": "Use at most 250,000 consecutive observations."
+    },
+    {
+      "id": "monitoring.message.shift_range",
+      "zh_cn": "段内平方和或惩罚超出可表示范围，请调整测量单位后重试。",
+      "en_us": "The residual sum of squares or penalty is out of range. Rescale the measurements."
+    },
+    {
+      "id": "monitoring.message.shift_budget",
+      "zh_cn": "候选分段计算已到保护上限，本次未输出结论。请缩小连续分析区间。",
+      "en_us": "The work limit was reached. No segmentation was reported. Use a shorter continuous interval."
+    },
+    {
+      "id": "monitoring.message.shift_resolution",
+      "zh_cn": "相邻绝对差的中位数为零。已用最小非零差估计分辨率，请用手动惩罚复核。",
+      "en_us": "The median absolute increment is zero. The smallest nonzero increment estimates resolution. Check sensitivity with a manual penalty."
+    },
+    {
       "id": "pdf_style.filter",
       "zh_cn": "DataLab PDF 样式 (*.dlstyle)",
       "en_us": "DataLab PDF style (*.dlstyle)"

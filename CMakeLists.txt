@@ -131,6 +131,10 @@ add_library(datalab_domain STATIC
     src/domain/database/keyset_sql.h
     src/domain/statistics/multivariate_control.cpp
     src/domain/statistics/multivariate_control.h
+    src/domain/statistics/historical_t2.cpp
+    src/domain/statistics/historical_t2.h
+    src/domain/statistics/mean_shift.cpp
+    src/domain/statistics/mean_shift.h
     src/domain/statistics/quality_visuals.cpp
     src/domain/statistics/normal_probability.cpp
     src/domain/statistics/normality_test.cpp
@@ -376,6 +380,14 @@ add_library(datalab_application STATIC
     src/application/analysis_intent.cpp
     src/application/analysis_intent.h
     src/application/analysis_service.cpp
+    src/application/monitoring_analysis.cpp
+    src/application/monitoring_analysis.h
+    src/application/monitoring_pages.cpp
+    src/application/monitoring_pages.h
+    src/application/monitoring_report.cpp
+    src/application/monitoring_report.h
+    src/application/t2_reference.cpp
+    src/application/t2_reference.h
     src/application/welch_page.cpp
     src/application/welch_page.h
     src/application/regularized_prediction.cpp
@@ -554,6 +566,10 @@ add_library(datalab_ui STATIC
     src/ui/analysis_chart_widget.h
     src/ui/analysis_commands.cpp
     src/ui/analysis_commands.h
+    src/ui/monitoring_commands.cpp
+    src/ui/monitoring_commands.h
+    src/ui/monitoring_setup.cpp
+    src/ui/monitoring_task.h
     src/ui/analysis_setup_dialog.cpp
     src/ui/analysis_setup_dialog.h
     src/ui/output_workspace.cpp
@@ -882,6 +898,9 @@ target_link_libraries(DataLab
         Qt6::Svg
 )
 
+add_executable(monitoring_probe EXCLUDE_FROM_ALL tools/monitoring_probe.cpp)
+target_link_libraries(monitoring_probe PRIVATE datalab_domain)
+
 add_executable(generate_license_keys
     tools/generate_license_keys.cpp
 )
@@ -1150,6 +1169,9 @@ add_datalab_test(
 )
 
 add_datalab_test(pdf_layout_test tests/pdf_layout_test.cpp datalab_infrastructure datalab_reporting)
+add_datalab_test(monitoring_statistics_test tests/monitoring_statistics_test.cpp datalab_domain datalab_application datalab_infrastructure)
+add_datalab_test(monitoring_interaction_test tests/monitoring_interaction_test.cpp datalab_ui datalab_application datalab_infrastructure)
+set_tests_properties(monitoring_interaction_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
 add_datalab_test(pdf_branding_test tests/pdf_branding_test.cpp datalab_ui datalab_application datalab_infrastructure)
 set_tests_properties(pdf_branding_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
 

@@ -2,7 +2,6 @@
 
 #include "ui/analysis_chart_widget.h"
 #include "ui/page_renderer.h"
-#include "reporting/chart_adapter.h"
 
 #include <QAction>
 #include <QApplication>
@@ -167,16 +166,16 @@ void OutputWorkspace::add_page(const datalab::domain::OutputPage& page)
     options.interactive_charts = true;
     options.include_method = true;
     options.on_display_properties_changed =
-        [this, scroll, lifetime](std::size_t plot_index, const ChartModel& model) {
+        [this, scroll, lifetime](std::size_t plot_index, datalab::domain::PlotSpec edited) {
             if (lifetime.expired()) return;
             const int index = indexOf(scroll);
             if (index >= 0 && static_cast<std::size_t>(index) < pages_.size()
                 && plot_index < pages_[index].plots.size()) {
-                pages_[index].plots[plot_index] = plot_from_chart_model(model);
+                pages_[index].plots[plot_index] = std::move(edited);
                 emit chart_edited();
             }
         };
-    options.on_rows_selected = [this, scroll, lifetime](const std::vector<std::size_t>& rows) {
+    const auto select_rows = [this, scroll, lifetime](const std::vector<std::size_t>& rows, bool locate) {
         if (lifetime.expired()) return;
         const int index = indexOf(scroll);
         if (index < 0 || static_cast<std::size_t>(index) >= pages_.size()) {
@@ -185,12 +184,18 @@ void OutputWorkspace::add_page(const datalab::domain::OutputPage& page)
         const std::string fingerprint = active_source_fingerprint();
         refresh_source_link_labels(fingerprint);
         if (page_matches_source(index, fingerprint)) {
+            if (locate) {
+                for (auto* chart : scroll->findChildren<AnalysisChartWidget*>())
+                    chart->set_selected_source_rows(rows);
+            }
             emit rows_selected(rows);
         } else if (const auto* label = scroll->findChild<QLabel*>(
                        QStringLiteral("source_link_status"))) {
             emit source_link_unavailable(label->text());
         }
     };
+    options.on_rows_selected = [select_rows](const auto& rows) { select_rows(rows, false); };
+    options.on_locate_row = [select_rows](std::size_t row) { select_rows({row}, true); };
     options.on_formula_substitution = [this, lifetime](const datalab::domain::OutputPage& p) {
         if (lifetime.expired()) return;
         emit formula_substitution_requested(p);

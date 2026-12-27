@@ -1,7 +1,7 @@
 {
-  "command_count": 181,
-  "help_count": 183,
-  "union_count": 184,
+  "command_count": 185,
+  "help_count": 187,
+  "union_count": 188,
   "help_only": [
     "database_import",
     "report_templates",
@@ -64,6 +64,7 @@
       "mann_whitney",
       "manova_one_way",
       "mcnemar",
+      "mean_shift_pelt",
       "mixed_effects_reml",
       "mixture_analyze",
       "mixture_design",
@@ -95,6 +96,7 @@
       "random_forest",
       "randomization_test",
       "regression",
+      "regularized_regression",
       "reliability",
       "reliability_test_plan",
       "reliability_warranty",
@@ -163,6 +165,7 @@
       "capability",
       "capability_sixpack",
       "cause_and_effect",
+      "control_chart_oc",
       "distribution_identification",
       "emp_crossed",
       "expanded_gage_rr",
@@ -184,6 +187,7 @@
       "ewma",
       "g_chart",
       "generalized_variance",
+      "historical_t2",
       "hotelling_t2",
       "imr",
       "imr_rs",
@@ -238,6 +242,7 @@
     "cluster_variables",
     "cochran_q",
     "contour_plot",
+    "control_chart_oc",
     "correlation",
     "correlation_plot",
     "correlogram",
@@ -278,6 +283,7 @@
     "heatmap_plot",
     "hexbin_plot",
     "histogram",
+    "historical_t2",
     "hotelling_t2",
     "imr",
     "imr_rs",
@@ -296,6 +302,7 @@
     "marginal_plot",
     "matrix_plot",
     "mcnemar",
+    "mean_shift_pelt",
     "mewma",
     "mixed_effects_reml",
     "mixture_analyze",
@@ -342,6 +349,7 @@
     "random_forest",
     "randomization_test",
     "regression",
+    "regularized_regression",
     "reliability",
     "reliability_test_plan",
     "reliability_warranty",
@@ -421,6 +429,7 @@
     "cluster_variables",
     "cochran_q",
     "contour_plot",
+    "control_chart_oc",
     "correlation",
     "correlation_plot",
     "correlogram",
@@ -462,6 +471,7 @@
     "heatmap_plot",
     "hexbin_plot",
     "histogram",
+    "historical_t2",
     "hotelling_t2",
     "imr",
     "imr_rs",
@@ -480,6 +490,7 @@
     "marginal_plot",
     "matrix_plot",
     "mcnemar",
+    "mean_shift_pelt",
     "mewma",
     "mixed_effects_reml",
     "mixture_analyze",
@@ -526,6 +537,7 @@
     "random_forest",
     "randomization_test",
     "regression",
+    "regularized_regression",
     "reliability",
     "reliability_test_plan",
     "reliability_warranty",
@@ -576,7 +588,7 @@
     "wave2": 24,
     "wave3": 56,
     "wave4": 83,
-    "wave5": 0
+    "wave5": 4
   },
   "waves": {
     "0": [
@@ -773,7 +785,12 @@
       "violin_plot",
       "weibayes"
     ],
-    "5": []
+    "5": [
+      "historical_t2",
+      "mean_shift_pelt",
+      "control_chart_oc",
+      "regularized_regression"
+    ]
   },
   "dataset_by_command": {
     "accelerated_life": null,
@@ -959,9 +976,33 @@
     "xbar_r": "xbar_r_n5_range_spike",
     "xbar_s": "xbar_s_n8_sd_shift",
     "z_mr": "z_mr_short_run",
-    "zone_chart": "zone_chart_runs"
+    "zone_chart": "zone_chart_runs",
+    "historical_t2": "t2_two_var_shift",
+    "mean_shift_pelt": "imr_spi_shift",
+    "control_chart_oc": null,
+    "regularized_regression": "regr_temp_strength"
   },
   "shared_families": [
+    {
+      "family_id": "historical_monitoring",
+      "dataset_id": "t2_two_var_shift",
+      "command_ids": [
+        "hotelling_t2",
+        "historical_t2"
+      ],
+      "why": "固定前 30 行后，对比同表估计与新行预测的区别。",
+      "buried_ok": true
+    },
+    {
+      "family_id": "mean_shift_monitoring",
+      "dataset_id": "imr_spi_shift",
+      "command_ids": [
+        "imr",
+        "mean_shift_pelt"
+      ],
+      "why": "同一序列分别核对单点异常和持续水平变化。",
+      "buried_ok": true
+    },
     {
       "family_id": "msa_crossed_aiag",
       "dataset_id": "msa_crossed_aiag",
@@ -1041,6 +1082,16 @@
         "probability_plot"
       ],
       "why": "同一单变量形状课；禁止扩到 density/ecdf/violin，禁止 I-MR 失控集",
+      "buried_ok": true
+    },
+    {
+      "family_id": "regr_temp_strength",
+      "dataset_id": "regr_temp_strength",
+      "command_ids": [
+        "regression",
+        "regularized_regression"
+      ],
+      "why": "两种回归练习共用同一温度与强度工作表。",
       "buried_ok": true
     }
   ],
@@ -2247,6 +2298,30 @@
       "wave": 1,
       "dataset_id": "zone_chart_runs",
       "menu": "控制图"
+    },
+    {
+      "command_id": "historical_t2",
+      "wave": 5,
+      "dataset_id": "t2_two_var_shift",
+      "menu": "控制图"
+    },
+    {
+      "command_id": "mean_shift_pelt",
+      "wave": 5,
+      "dataset_id": "imr_spi_shift",
+      "menu": "统计"
+    },
+    {
+      "command_id": "control_chart_oc",
+      "wave": 5,
+      "dataset_id": null,
+      "menu": "质量工具"
+    },
+    {
+      "command_id": "regularized_regression",
+      "wave": 5,
+      "dataset_id": "regr_temp_strength",
+      "menu": "统计"
     }
   ],
   "banned_old_dataset_ids": [

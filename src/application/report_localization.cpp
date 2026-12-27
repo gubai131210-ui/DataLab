@@ -1,5 +1,6 @@
 #include "application/report_localization.h"
 #include "application/model_report_text.h"
+#include "application/monitoring_report.h"
 
 #include <algorithm>
 #include <cctype>
@@ -11532,6 +11533,7 @@ ReportLocalizationResult localize_report_document(const domain::ReportDocument& 
         document.profile.template_kind, language, &result.missing_translations);
 
     for (domain::ReportPageView& page : result.document.pages) {
+        if (report_language_is_english(language) && localize_monitoring(page)) continue;
         if (report_language_is_english(language)) localize_model_report(page);
         localize_page_title(
             page.source_page.title, language, &result.missing_translations);

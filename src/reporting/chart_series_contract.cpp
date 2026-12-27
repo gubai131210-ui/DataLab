@@ -10,6 +10,31 @@ bool same_coordinate(double first, double second)
 
 } // namespace
 
+bool chart_has_fixed_upper_limit(const ChartModel& model)
+{
+    const auto n = model.values.size();
+    if (model.kind != ChartKind::Control || !n || model.upper.size() != n
+        || !model.center.empty() || !model.lower.empty() || model.x_values.size() != n
+        || model.source_rows.size() != n || !model.special_cause_points.empty()
+        || !std::isfinite(model.upper[0])) return false;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (!std::isfinite(model.values[i]) || model.upper[i] != model.upper[0]
+            || model.x_values[i] != static_cast<double>(model.source_rows[i]) + 1.0
+            || (i && model.x_values[i] <= model.x_values[i - 1])) return false;
+    }
+    return true;
+}
+
+bool worksheet_series(const ChartModel& model)
+{
+    return model.kind == ChartKind::TimeSeries && !model.values.empty()
+        && !model.series.empty() && model.series.front().role == ChartSeriesRole::Fitted
+        && model.values.size() == model.source_rows.size()
+        && model.values.size() == model.x_values.size()
+        && std::equal(model.x_values.begin(), model.x_values.end(), model.source_rows.begin(),
+                      [](double x, std::size_t row) { return x == static_cast<double>(row) + 1; });
+}
+
 bool chart_primary_mirrors_series(const ChartModel& model)
 {
     if (model.kind != ChartKind::TimeSeries || model.values.empty() || model.series.empty()) {

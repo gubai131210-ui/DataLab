@@ -4,6 +4,8 @@ import json
 import re
 from pathlib import Path
 
+from monitoring_lessons import monitoring_commands
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -38,7 +40,7 @@ def extract_commands() -> list[dict]:
                 "roles": role_specs,
             }
         )
-    return results
+    return results + monitoring_commands()
 
 
 def extract_help() -> dict[str, dict]:

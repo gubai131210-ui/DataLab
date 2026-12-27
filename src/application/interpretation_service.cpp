@@ -1,4 +1,5 @@
 #include "application/interpretation_service.h"
+#include "application/monitoring_report.h"
 
 #include <algorithm>
 #include <cmath>
@@ -939,6 +940,7 @@ void add_anova_rules(const domain::OutputPage& page,
 
 void InterpretationService::enrich(domain::OutputPage& page)
 {
+    if (describe_monitoring(page)) return;
     page.interpretation.clear();
     domain::InterpretationSection conclusion{"统计结论", {}, Severity::info};
     domain::InterpretationSection advice{"工程建议", {}, Severity::info};

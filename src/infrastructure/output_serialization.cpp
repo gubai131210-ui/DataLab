@@ -6215,6 +6215,69 @@ std::optional<double> read_optional(const QJsonValue& value)
     return std::nullopt;
 }
 
+void write_monitoring(QJsonObject& object, const domain::OutputPage& page)
+{
+    if (page.analysis_command_id == "historical_t2") {
+        const auto& c = page.configuration.historical_t2;
+        QJsonObject item{{"end", static_cast<qint64>(c.history_end)}, {"alpha", c.alpha},
+                         {"label", QString::fromStdString(c.label)},
+                         {"model", QString::fromStdString(c.model_json)}};
+        if (page.facts.historical_t2) {
+            const auto& f = *page.facts.historical_t2;
+            item.insert("facts", QJsonObject{
+                {"id", QString::fromStdString(f.model_id)}, {"m", static_cast<qint64>(f.history_count)},
+                {"skippedHistory", static_cast<qint64>(f.history_skipped)},
+                {"p", static_cast<qint64>(f.variable_count)}, {"n", static_cast<qint64>(f.monitored_count)},
+                {"skipped", static_cast<qint64>(f.skipped_count)}, {"alarms", static_cast<qint64>(f.alarm_count)},
+                {"first", static_cast<qint64>(f.first_alarm_row)}, {"ucl", f.upper_limit},
+                {"maximum", f.maximum}, {"imported", f.imported}});
+        }
+        object.insert("historical_t2", item);
+    }
+    if (page.analysis_command_id == "mean_shift_pelt") {
+        const auto& c = page.configuration.mean_shift;
+        QJsonObject item{{"minimum", static_cast<qint64>(c.minimum_length)},
+                         {"manual", optional_number(c.penalty)}};
+        if (page.facts.mean_shift) {
+            const auto& f = *page.facts.mean_shift;
+            item.insert("facts", QJsonObject{{"n", static_cast<qint64>(f.observation_count)},
+                        {"penalty", f.penalty}, {"sse", f.residual_sse}, {"starts", size_array(f.starts)}});
+        }
+        object.insert("mean_shift_pelt", item);
+    }
+}
+
+void read_monitoring(const QJsonObject& object, domain::OutputPage& page)
+{
+    if (page.analysis_command_id == "historical_t2") {
+        auto& c = page.configuration.historical_t2;
+        const auto item = object.value("historical_t2").toObject();
+        c.history_end = read_optional_size(item.value("end")).value_or(0);
+        c.alpha = item.value("alpha").toDouble();
+        c.label = item.value("label").toString().toStdString();
+        c.model_json = item.value("model").toString().toStdString();
+        const auto f = item.value("facts").toObject();
+        if (f.isEmpty()) return;
+        const auto count = [&](const char* key) { return read_optional_size(f.value(key)).value_or(0); };
+        page.facts.historical_t2 = domain::HistoricalT2Facts{
+            f.value("id").toString().toStdString(), count("m"), count("skippedHistory"), count("p"),
+            count("n"), count("skipped"), count("alarms"), count("first"), c.alpha,
+            f.value("ucl").toDouble(), f.value("maximum").toDouble(), f.value("imported").toBool()};
+    }
+    if (page.analysis_command_id == "mean_shift_pelt") {
+        auto& c = page.configuration.mean_shift;
+        const auto item = object.value("mean_shift_pelt").toObject();
+        c.minimum_length = read_optional_size(item.value("minimum")).value_or(0);
+        c.penalty = read_optional(item.value("manual"));
+        const auto f = item.value("facts").toObject();
+        if (f.isEmpty()) return;
+        page.facts.mean_shift = domain::MeanShiftFacts{
+            read_optional_size(f.value("n")).value_or(0), c.minimum_length,
+            f.value("penalty").toDouble(), f.value("sse").toDouble(), !c.penalty,
+            to_sizes(f.value("starts").toArray())};
+    }
+}
+
 }  // namespace
 
 QJsonObject output_page_to_json(const domain::OutputPage& page)
@@ -6339,6 +6402,7 @@ QJsonObject output_page_to_json(const domain::OutputPage& page)
     object.insert(QStringLiteral("graph_payload_version"),
                   page.configuration.graph.payload_version);
     write_interpretation_facts(object, page.facts);
+    write_monitoring(object, page);
     object.insert(QStringLiteral("variable_columns"), size_array(page.configuration.variable_columns));
     object.insert(QStringLiteral("excluded_rows"), size_array(page.configuration.excluded_rows));
     object.insert(QStringLiteral("hidden_rows"), size_array(page.configuration.hidden_rows));
@@ -7980,6 +8044,7 @@ domain::OutputPage output_page_from_json(const QJsonObject& object)
         page.worksheet_export = std::move(export_table);
     }
     read_interpretation_facts(object, page.facts);
+    read_monitoring(object, page);
     page.configuration.msa.gage_keep_interaction =
         object.value(QStringLiteral("gage_keep_interaction")).toBool();
     if (page.dialog_record && page.dialog_record->command_id == "gage_rr") {

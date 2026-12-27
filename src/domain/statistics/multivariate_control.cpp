@@ -33,18 +33,18 @@ double clamp01(double value)
     return std::max(0.0, std::min(1.0, value));
 }
 
-double beta_continued_fraction(double a, double b, double x)
+long double beta_continued_fraction(long double a, long double b, long double x)
 {
     constexpr int kMaxIterations = 200;
-    constexpr double kEpsilon = 1.0e-12;
-    double aa = 1.0;
-    double c = 1.0;
-    double d = 1.0 - (a + b) * x / (a + 1.0);
+    constexpr long double kEpsilon = 8 * std::numeric_limits<long double>::epsilon();
+    long double aa = 1.0;
+    long double c = 1.0;
+    long double d = 1.0 - (a + b) * x / (a + 1.0);
     if (std::abs(d) < 1.0e-30) {
         d = 1.0e-30;
     }
     d = 1.0 / d;
-    double result = d;
+    long double result = d;
     for (int m = 1; m <= kMaxIterations; ++m) {
         const int m2 = 2 * m;
         aa = m * (b - m) * x / ((a + m2 - 1.0) * (a + m2));
@@ -68,7 +68,7 @@ double beta_continued_fraction(double a, double b, double x)
             c = 1.0e-30;
         }
         d = 1.0 / d;
-        const double delta = d * c;
+        const long double delta = d * c;
         result *= delta;
         if (std::abs(delta - 1.0) < kEpsilon) {
             break;
@@ -77,35 +77,35 @@ double beta_continued_fraction(double a, double b, double x)
     return result;
 }
 
-double regularized_beta(double x, double a, double b)
+long double regularized_beta(long double x, long double a, long double b)
 {
     if (!(x >= 0.0) || !(x <= 1.0) || !(a > 0.0) || !(b > 0.0)) {
-        return std::numeric_limits<double>::quiet_NaN();
+        return std::numeric_limits<long double>::quiet_NaN();
     }
     if (x == 0.0 || x == 1.0) {
         return x;
     }
-    const double factor = std::exp(std::lgamma(a + b) - std::lgamma(a) - std::lgamma(b)
-                                   + a * std::log(x) + b * std::log(1.0 - x));
+    const long double factor = std::exp(std::lgamma(a + b) - std::lgamma(a) - std::lgamma(b)
+                                        + a * std::log(x) + b * std::log1p(-x));
     if (x < (a + 1.0) / (a + b + 2.0)) {
         return factor * beta_continued_fraction(a, b, x) / a;
     }
     return 1.0 - factor * beta_continued_fraction(b, a, 1.0 - x) / b;
 }
 
-double beta_quantile(double probability, double a, double b)
+long double beta_quantile(long double probability, long double a, long double b)
 {
-    probability = clamp01(probability);
     if (probability <= 0.0) {
         return 0.0;
     }
     if (probability >= 1.0) {
         return 1.0;
     }
-    double low = 0.0;
-    double high = 1.0;
-    for (int iter = 0; iter < 80; ++iter) {
-        const double mid = 0.5 * (low + high);
+    long double low = 0.0;
+    long double high = 1.0;
+    for (int iter = 0; iter < 144; ++iter) {
+        const long double mid = 0.5 * (low + high);
+        if (mid == low || mid == high) break;
         if (regularized_beta(mid, a, b) < probability) {
             low = mid;
         } else {
@@ -184,20 +184,6 @@ double chi_square_quantile(double probability, double df)
         }
     }
     return 0.5 * (low + high);
-}
-
-double f_quantile(double probability, double numerator_df, double denominator_df)
-{
-    probability = clamp01(probability);
-    if (!(numerator_df > 0.0) || !(denominator_df > 0.0)) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
-    // F = (d2/d1) * (beta^{-1} / (1 - beta^{-1})) with beta(d1/2, d2/2)
-    const double y = beta_quantile(probability, numerator_df / 2.0, denominator_df / 2.0);
-    if (!(y > 0.0) || !(y < 1.0)) {
-        return y <= 0.0 ? 0.0 : std::numeric_limits<double>::infinity();
-    }
-    return (denominator_df / numerator_df) * (y / (1.0 - y));
 }
 
 bool invert_matrix(std::vector<std::vector<double>> matrix,
@@ -305,6 +291,26 @@ bool build_mean_cov(const std::vector<std::vector<double>>& rows,
 
 }  // namespace
 
+double hotelling_prediction_limit(std::size_t history_size, std::size_t dimension,
+                                  double alpha)
+{
+    if (dimension == 0 || history_size <= dimension || !(alpha > 0.0 && alpha < 1.0)) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    const double m = static_cast<double>(history_size);
+    const double p = static_cast<double>(dimension);
+    const double df = m - p;
+    if (dimension == 2) {
+        // F(2, df) has an analytic survival function. expm1 preserves the
+        // difference from one for a large historical sample.
+        return (m + 1.0) * (m - 1.0) / m * std::expm1(-2 * std::log(alpha) / df);
+    }
+    // Evaluate the smaller beta tail directly, so even alpha close to zero
+    // and m close to p retain enough significant digits in the F odds.
+    const long double tail = beta_quantile(alpha, df / 2.0L, p / 2.0L);
+    return static_cast<double>((m + 1.0L) * (m - 1.0L) / m * ((1 - tail) / tail));
+}
+
 HotellingT2Result hotelling_t2_individuals(
     const std::vector<std::vector<double>>& rows,
     const std::vector<std::size_t>& source_rows,
@@ -361,13 +367,7 @@ HotellingT2Result hotelling_t2_individuals(
     const double alpha = options.alpha > 0.0 && options.alpha < 1.0 ? options.alpha : 0.05;
     if (options.phase == "phase2") {
         // NIST Phase II individuals UCL (F form).
-        const double scale = static_cast<double>(p) * (static_cast<double>(m) + 1.0)
-            * (static_cast<double>(m) - 1.0)
-            / (static_cast<double>(m) * static_cast<double>(m)
-               - static_cast<double>(m) * static_cast<double>(p));
-        const double fcrit = f_quantile(1.0 - alpha, static_cast<double>(p),
-                                        static_cast<double>(m - p));
-        result.upper_control_limit = scale * fcrit;
+        result.upper_control_limit = hotelling_prediction_limit(m, p, alpha);
         result.limit_method = "phase2_f";
     } else {
         const double a = static_cast<double>(p) / 2.0;

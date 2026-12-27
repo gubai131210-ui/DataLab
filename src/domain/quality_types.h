@@ -929,6 +929,20 @@ struct ChiSquareMosaicLinkConfiguration {
     int mosaic_max_combinations = 30;
 };
 
+struct HistoricalT2Configuration {
+    // Prefix length counts worksheet rows before exclusions. Imported models
+    // are snapshots, never paths that could change during a later replay.
+    std::size_t history_end = 0;
+    double alpha = 0.01;
+    std::string label;
+    std::string model_json;
+};
+
+struct MeanShiftConfiguration {
+    std::size_t minimum_length = 10;
+    std::optional<double> penalty;
+};
+
 struct AnalysisConfiguration {
     std::string analysis_name;
     std::string chart_type;
@@ -1021,6 +1035,8 @@ struct AnalysisConfiguration {
     ChiSquareMosaicLinkConfiguration chi_square_mosaic_link;
     std::vector<std::size_t> included_rows;
     bool leave_gaps_for_excluded = false;
+    HistoricalT2Configuration historical_t2;
+    MeanShiftConfiguration mean_shift;
 };
 
 struct DiagnosticMessage {
@@ -2970,7 +2986,34 @@ struct MethodMetadata {
     std::string not_computed_reason;
 };
 
+struct HistoricalT2Facts {
+    std::string model_id;
+    std::size_t history_count = 0;
+    std::size_t history_skipped = 0;
+    std::size_t variable_count = 0;
+    std::size_t monitored_count = 0;
+    std::size_t skipped_count = 0;
+    std::size_t alarm_count = 0;
+    std::size_t first_alarm_row = 0; // Worksheet row, 1-based. Zero means none.
+    double alpha = 0.0;
+    double upper_limit = 0.0;
+    double maximum = 0.0;
+    bool imported = false;
+};
+
+struct MeanShiftFacts {
+    std::size_t observation_count = 0;
+    std::size_t minimum_length = 0;
+    double penalty = 0.0;
+    double residual_sse = 0.0;
+    bool automatic = false;
+    // First worksheet row of each new segment, 1-based. Never includes n+1.
+    std::vector<std::size_t> starts;
+};
+
 struct InterpretationFacts {
+    std::optional<HistoricalT2Facts> historical_t2;
+    std::optional<MeanShiftFacts> mean_shift;
     std::optional<CapabilityFacts> capability;
     std::optional<BatchCapabilityFacts> batch_capability;
     std::optional<SpcFacts> spc;

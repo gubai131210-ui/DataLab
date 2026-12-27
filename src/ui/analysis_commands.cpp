@@ -5,6 +5,7 @@
 #include "domain/statistics/arima.h"
 #include "domain/statistics/control_charts.h"
 #include "ui/input_option_catalog.h"
+#include "ui/monitoring_commands.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -2683,6 +2684,7 @@ const std::vector<AnalysisCommand>& all()
             },
             AnalysisService::trend_analysis,
             QStringLiteral("时间序列")},
+        mean_shift_command(),
         {
             QStringLiteral("seasonal_forecasting"),
             QStringLiteral("季节性预测"),
@@ -6854,6 +6856,7 @@ const std::vector<AnalysisCommand>& all()
             },
             AnalysisService::hotelling_t2,
             QStringLiteral("多元 / 稀有事件")},
+        historical_t2_command(),
         {
             QStringLiteral("mewma"),
             QStringLiteral("MEWMA"),

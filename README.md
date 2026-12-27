@@ -18,6 +18,8 @@ DataLab 现作为开源项目向公众开放，包含可离线使用的独立分
 | 如何找出测量序列里的孤立尖峰？ | **数据 → 局部异常筛查** 可以标记 Hampel 异常、计算滑动中位数，或将替换结果写入可撤销的新列 | [操作与判定规则](docs/research/mes-and-worksheet-validation-2026-12-26.md#如何使用) |
 | 同一件产品，为什么不同人量出来的数值不同？ | 用量具 R&R 分析重复性和再现性，用属性一致性分析检查判定结果 | [测量系统分析](samples/measurement_system/README.md) |
 | 生产过程从哪一批开始偏移？ | 用 I-MR、Xbar-R、Xbar-S 等控制图定位异常，用 EWMA、CUSUM 观察小幅持续变化 | [子组控制图](samples/control_charts/variables_subgroups/README.md) · [小幅漂移](samples/control_charts/time_weighted/README.md) |
+| 新批次的多项尺寸一起漂移了吗？ | **控制图 → 多元 / 稀有事件 → 历史基准监控 T²** 用已确认稳定的数据建立固定基准，可保存后用于其他批次，逐个定位超限行并查看峰值贡献 | [基准文件与判读](docs/research/monitoring-validation.md#历史基准监控) |
+| 换刀后，过程均值从哪一件开始变化？ | **统计 → 时间序列 → 均值变点检测** 以原工作表顺序分段，列出前段末行、新段首行、两段均值和变化量 | [行范围与惩罚选择](docs/research/monitoring-validation.md#均值变点检测) |
 | 哪类缺陷最值得优先改善？ | 用柏拉图比较频数和累计占比，用 P、NP、C、U 图跟踪不合格品或缺陷 | [柏拉图](samples/capability/pareto/README.md) · [计数型控制图](samples/control_charts/attribute_charts/README.md) |
 | 尺寸能否稳定满足公差要求？ | 比较 Cp、Cpk 和 Pp、Ppk，区分组内波动、总体波动和均值偏移 | [过程能力](samples/capability/README.md) |
 | 工艺调整后，强度变化有多大？ | 用假设检验和方差分析比较组间差异，用试验设计（DOE）分析多个因素的交互作用 | [温度与压力试验](samples/doe_response/README.md) |
@@ -43,7 +45,8 @@ DataLab 现作为开源项目向公众开放，包含可离线使用的独立分
 | 套用样式 | 下载[通用样式](docs/examples/pdf-reports/DataLab-teal.dlstyle)，在 **载入样式** 中打开，替换示例图片后另存。文件内含图片和填写的文字，分享前请核对编号和保密说明。 |
 | 看实际导出效果 | 同一组模拟轴径数据的[客户版](docs/examples/pdf-reports/DataLab-customer-zh-CN.pdf)、[中文工程师版](docs/examples/pdf-reports/DataLab-shaft-zh-CN.pdf)、[英文工程师版](docs/examples/pdf-reports/DataLab-shaft-en-US.pdf) |
 | 核对计算和版式 | [直方图改进前后对照、跨页表格与中英文验证](docs/research/pdf-branding-2026-12-26.md) |
-| 了解后续算法方向 | [历史基准监控、工艺变点、时间前推验证和预测区间的离线实验](docs/research/monitoring-roadmap-2026-12-26.md)。这些候选方案还未加入桌面菜单。 |
+| 看监控与变点报告 | [固定基准 T² 报告](docs/examples/monitoring/historical-t2-zh-CN.pdf) · [均值分段报告](docs/examples/monitoring/mean-shift-zh-CN.pdf) · [公开数据复算和英文样本](docs/research/monitoring-validation.md) |
+| 了解后续算法方向 | 时间前推验证和预测区间仍在[离线实验阶段](docs/research/monitoring-roadmap-2026-12-26.md)。 |
 
 <details>
 <summary>第一次使用 · 用 125 条活塞环直径记录做一次过程能力分析</summary>
@@ -107,6 +110,8 @@ cmake --build build/analytics-release --target package_dist
 
 | 验证内容与记录 | 对照方法 | 通过项 / 检查项 |
 | --- | --- | ---: |
+| [历史基准 T² 的逐点超限判定](docs/research/monitoring-validation.md#公开数据对照) | 用 R 的 qcc、NumPy QR 分解和 SciPy 分位数分别复算锅炉温度、红酒理化指标 | 606 / 606 |
+| [均值变点的最小代价与分段数](docs/research/monitoring-validation.md#变点检测的交叉验证) | 枚举长度 8 的三值序列、3 种最短段长、4 种惩罚，逐一对照无剪枝整数动态规划 | 78,732 / 78,732 |
 | [工作表公式、滑动中位数与 Hampel 筛查](docs/research/mes-and-worksheet-validation-2026-12-26.md#工作表计算与异常筛查) | 用 Python、SciPy、Decimal 和公开 CO₂ 周数据核对大数抵消、方差、舍入、余数、异常标记及缺测位置 | 210,405 / 210,405 |
 | [统计推断、寿命、分类、量具、过程能力与控制图](docs/research/inference-validation-2026-12-14.md) | 用 SciPy 等工具和独立公式复算，覆盖区间端点、缺失值和判定结果 | 38,481 / 38,481 |
 | [多元回归、共线性和分组分类](docs/research/regression-generalization-2026-12-14.md) | 对照 NIST 认证值、statsmodels、NumPy 等，核对系数、残差、VIF 和留出预测 | 95,555 / 95,555 |
@@ -189,3 +194,15 @@ cmake --build build/analytics-release --target package_dist
 **程序截图**　使用 [UCI 混凝土数据的固定参数弹性网络模型](docs/research/regularized-regression-2026-12-15.md)。横轴是实测值，纵轴是模型在未参与训练的批次上给出的预测值。虚线上方表示高估，下方表示低估。图中 RMSE 为 10.5967 MPa，自动调参的结果另见上文。
 
 ![1,030 条混凝土抗压强度记录的折外预测散点图，橙色虚线表示预测值等于实测值](docs/images/regularized-predictions.png)
+
+### 6. 固定历史基准 T² 控制图 · 新批次的联合偏移
+
+**程序截图**　学习中心示例用前 30 件的长度和宽度建立基准，后 20 件逐件计算。红色虚线是单侧控制上限。第 **38、45、47、48** 行超限，可用右上角的序号和定位按钮回到对应记录。红点提示需要排查，产品合格性还要核对规格。
+
+![历史基准 T² 控制图。第 31 至 50 行中有四件超过历史上限](docs/images/monitoring/historical-t2.png)
+
+### 7. 均值变点阶梯图 · 锡膏高度从何时开始上升
+
+**程序截图**　蓝线为逐件观测，橙线为各段均值。最短段长设为 15 时，均值从第 **41** 行起由 **119.9425** 升至 **124.53**。第 55 行有一次尖峰，算法没有把它单独分成一段。
+
+![均值变点检测阶梯图。第 40 行与第 41 行之间出现一次持续上移](docs/images/monitoring/mean-shift.png)

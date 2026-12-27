@@ -135,7 +135,9 @@ void WorksheetView::scroll_source_rows_into_view(
         const QModelIndex source = proxy->sourceModel()->index(static_cast<int>(row), 0);
         const QModelIndex mapped = proxy->mapFromSource(source);
         if (!mapped.isValid()) continue;
-        setCurrentIndex(mapped);
+        // The chart already selected one or more full rows. Moving focus must
+        // not collapse that selection to the leading cell.
+        if (selectionModel()) selectionModel()->setCurrentIndex(mapped, QItemSelectionModel::NoUpdate);
         scrollTo(mapped, QAbstractItemView::PositionAtCenter);
         break;
     }

@@ -13,7 +13,6 @@
 #include <functional>
 #include <vector>
 
-class ChartModel;
 class QWidget;
 
 namespace page_renderer {
@@ -24,10 +23,12 @@ struct PageRenderOptions {
     // 是否渲染"方法名 + 参数摘要"卡（false 时仅在有摘要时渲染摘要卡）。
     bool include_method = true;
     // 图表显示属性变更回调（interactive_charts 时使用）。
-    std::function<void(std::size_t plot_index, const ChartModel&)>
+    std::function<void(std::size_t plot_index, datalab::domain::PlotSpec)>
         on_display_properties_changed;
     // 图表行选择回调（interactive_charts 时使用）。
     std::function<void(const std::vector<std::size_t>&)> on_rows_selected;
+    // 从结果摘要定位需要同步图上高亮。图上直接点选则保留原来的图元身份。
+    std::function<void(std::size_t)> on_locate_row;
     // G9：打开公式代入对话框（输出页标题行按钮）。
     std::function<void(const datalab::domain::OutputPage&)> on_formula_substitution;
     // 报告/预览图表空态与占位文案 locale（默认 zh-CN；预览/PDF 应传入 ReportProfile locale）。

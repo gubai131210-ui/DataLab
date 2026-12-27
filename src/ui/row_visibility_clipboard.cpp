@@ -1,4 +1,5 @@
 #include "ui/row_visibility_clipboard.h"
+#include "ui/app_ui_tr.h"
 
 #include <QFont>
 #include <QFontMetrics>
@@ -11,8 +12,13 @@ QString row_visibility_footnote(
     const std::size_t excluded_count,
     const std::size_t hidden_count,
     const std::size_t analysis_n,
-    const std::size_t display_n)
+    const std::size_t display_n,
+    const bool plot_hidden)
 {
+    if (plot_hidden) {
+        return ui_tr("分析 N = %1 · 显示 N = %2 · 工作表排除 %3 行，隐藏 %4 行。有效隐藏行参与分析和绘图。")
+            .arg(analysis_n).arg(display_n).arg(excluded_count).arg(hidden_count);
+    }
     if (excluded_count == 0 && hidden_count == 0 && analysis_n == 0 && display_n == 0) {
         return {};
     }

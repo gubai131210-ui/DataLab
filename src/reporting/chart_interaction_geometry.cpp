@@ -1,4 +1,5 @@
 #include "reporting/chart_interaction.h"
+#include "reporting/chart_pixel_coverage.h"
 #include "reporting/chart_plot_context.h"
 #include "reporting/chart_series_contract.h"
 
@@ -302,6 +303,14 @@ void visit_marks(const ChartModel& model, const QRectF& area, const Visitor& vis
         const ChartReferenceStyle styles[] = {model.center_style, model.lower_style, model.upper_style};
         for (std::size_t line = 0; line < 3; ++line) {
             if (!styles[line].visible) continue;
+            if (line == 2 && datalab::reporting::chart_has_fixed_upper_limit(model)) {
+                if (styles[line].line_width > 0) {
+                    const auto y = mapper.to_pixel(mapper.x_min(), model.upper.front()).y();
+                    segment_mark(visitor, Hit{HitKind::ReferenceLine, line},
+                                 QPointF(plot.left(), y), QPointF(plot.right(), y), plot);
+                }
+                continue;
+            }
             for (std::size_t i = 1; i < std::min(lines[line]->size(), model.values.size()); ++i) {
                 Hit hit{HitKind::ReferenceLine, line}; hit.sample_index = i;
                 segment_mark(visitor, hit,
@@ -359,22 +368,71 @@ bool intersects(const Mark& mark, const QRectF& selection)
     QPainterPathStroker stroker; stroker.setWidth(2.0);
     return stroker.createStroke(line).intersects(box);
 }
+bool dense_primary_selection(const ChartModel& model)
+{
+    const auto& view = model.view;
+    const auto count = model.values.size();
+    if (view.selected_points.size() <= datalab::reporting::individual_marker_limit
+        || (view.hovered_point && *view.hovered_point >= count)
+        || !chart_series_is_visible(model.value_style)
+        || (model.value_style.point_style == ChartPointStyle::None && !(model.value_style.line_width > 0))
+        || !std::isfinite(model.value_style.point_size)) return false;
+    if (!datalab::reporting::chart_has_fixed_upper_limit(model)
+        && !datalab::reporting::worksheet_series(model)) return false;
+    return std::all_of(view.selected_points.begin(), view.selected_points.end(),
+                       [count](std::size_t i) { return i < count; });
+}
+
+bool paint_dense_selection(QPainter& painter, const ChartModel& model, const QRectF& area)
+{
+    if (!dense_primary_selection(model)) return false;
+    const auto context = build_chart_plot_context(model, area);
+    if (!context.valid || context.primary_mirrors_series
+        || context.plot.width() <= 1 || context.plot.height() <= 1) return false;
+    const double radius = std::clamp(model.value_style.point_size, 1.0, 12.0) + 3.0;
+    datalab::reporting::ChartPixelCoverage rings(context.plot, radius + 1.0);
+    const auto draw = [&](std::size_t i, bool hover) {
+        const auto point = context.mapper.to_pixel(model.x_values[i], model.values[i]);
+        if (hover ? !finite_point(point) : !rings.first(point)) return;
+        painter.drawEllipse(point, radius, radius);
+    };
+    painter.save();
+    painter.setClipRect(context.plot, Qt::IntersectClip);
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(QColor("#e67e22"), 2.0));
+    for (const auto i : model.view.selected_points) draw(i, false);
+    if (model.view.hovered_point) {
+        painter.setPen(QPen(QColor("#1565c0"), 2.0));
+        draw(*model.view.hovered_point, true);
+    }
+    painter.restore();
+    return true;
+}
+
 } // namespace
 
 std::optional<Hit> hit_test(const ChartModel& model, const QRectF& area, const QPointF& position)
 {
     std::optional<Hit> best;
     double best_distance = 6.0;
+    double best_center = std::numeric_limits<double>::infinity();
     visit_marks(model, area, [&](const Mark& mark) {
         if (!mark.viewport.contains(position)) return;
         if (mark.hit.kind == HitKind::Cell && !mark.bounds.contains(position)) return;
         double gap = distance(mark, position);
         if (mark.hit.kind == HitKind::ReferenceLine) gap += 1.0;
-        if (gap < best_distance || (gap == best_distance
-            && (!best.has_value() || point_priority(model, mark.hit) >= point_priority(model, *best)))) {
-            best_distance = gap;
-            best = mark.hit;
+        if (gap > best_distance || !std::isfinite(gap)) return;
+        // On a dense horizontal line many marker discs contain the cursor.
+        // Keep series priority and use center distance to resolve overlapping discs.
+        const double center = mark.shape == Shape::point
+            ? QLineF(mark.bounds.center(), position).length() : std::numeric_limits<double>::infinity();
+        if (best && gap == best_distance) {
+            const int priority = point_priority(model, mark.hit) - point_priority(model, *best);
+            if (priority < 0 || (!priority && center > best_center)) return;
         }
+        best_distance = gap;
+        best_center = center;
+        best = mark.hit;
     }, QRectF(position - QPointF(6.0, 6.0), QSizeF(12.0, 12.0)));
     return best;
 }
@@ -396,6 +454,7 @@ void paint_selection(QPainter& painter, const ChartModel& model, const QRectF& a
     // point set. Avoid a second complete scan through every visible matrix cell.
     if (model.kind == ChartKind::Matrix) return;
     if (model.view.selected_points.empty() && !model.view.hovered_point.has_value()) return;
+    if (paint_dense_selection(painter, model, area)) return;
     const std::set<std::size_t> selected(model.view.selected_points.begin(), model.view.selected_points.end());
     visit_marks(model, area, [&](const Mark& mark) {
         if (mark.hit.kind == HitKind::ReferenceLine) return;

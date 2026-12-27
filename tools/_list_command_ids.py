@@ -6,15 +6,18 @@ import pathlib
 import re
 import sys
 
+from monitoring_lessons import monitoring_commands
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 cpp = (ROOT / "src/ui/analysis_commands.cpp").read_text(encoding="utf-8")
 # Match command id as first QStringLiteral in each AnalysisCommand initializer block.
 # Pattern used by menu IA patcher-compatible start.
 pat = re.compile(
-    r"\{\s*\n\s*QStringLiteral\(\"([a-zA-Z0-9_]+)\"\)\s*,",
+    r"\{\s*\n\s*QStringLiteral\(\"([a-zA-Z0-9_]+)\"\)\s*,"
+    r"\s*QStringLiteral\([^\n]+\),\s*QStringLiteral\(",
     re.MULTILINE,
 )
-ids = pat.findall(cpp)
+ids = pat.findall(cpp) + [c["id"] for c in monitoring_commands()]
 print(f"count={len(ids)}")
 for i in ids:
     print(i)

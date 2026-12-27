@@ -32,6 +32,7 @@
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QShortcut>
+#include <QSpinBox>
 #include <QStackedWidget>
 #include <QTabWidget>
 #include <QTableView>
@@ -51,6 +52,48 @@ enum class PageContent { complete, charts, tables, diagnostics, method };
 using datalab::ui::ui_tr;
 using datalab::ui::ReportTableModel;
 using datalab::ui::WorksheetSortFilterProxyModel;
+
+// A pan or a style edit must not replace report labels with the current UI translation.
+struct DisplayLabel {
+    QString original;
+    QString translated;
+
+    void localize(QString& field)
+    {
+        original = field;
+        translated = field = ui_tr(field);
+    }
+
+    void restore(std::string& field) const
+    {
+        if (!original.isEmpty() && field == translated.toStdString()) field = original.toStdString();
+    }
+};
+
+struct ChartLabels {
+    DisplayLabel title, horizontal, fit;
+
+    void localize(ChartModel& model)
+    {
+        model.language_tag = ui_tr("zh-CN").toStdString();
+        if (model.title == QStringLiteral("固定基准 T² 监控图")
+            || model.title == QStringLiteral("观测值与分段均值"))
+            title.localize(model.title);
+        if (model.x_axis_title == QStringLiteral("工作表行号"))
+            horizontal.localize(model.x_axis_title);
+        if (!model.series.empty() && model.series.front().label == QStringLiteral("分段均值"))
+            fit.localize(model.series.front().label);
+    }
+
+    datalab::domain::PlotSpec edited_plot(const ChartModel& model) const
+    {
+        auto plot = plot_from_chart_model(model);
+        title.restore(plot.title);
+        horizontal.restore(plot.x_axis_title);
+        if (!plot.series.empty()) fit.restore(plot.series.front().label);
+        return plot;
+    }
+};
 
 // Claim Copy before a containing workspace can route it to a chart shortcut.
 class ResultTableView final : public QTableView {
@@ -268,11 +311,14 @@ static QWidget* build_page_content(
             : page.facts.eda->analysis_eligible_n;
         display_n = page.facts.eda->n != 0 ? page.facts.eda->n : display_n;
     }
+    const bool monitoring = page.facts.historical_t2 || page.facts.mean_shift;
+    if (page.facts.historical_t2) analysis_n = page.facts.historical_t2->monitored_count;
+    if (page.facts.mean_shift) analysis_n = page.facts.mean_shift->observation_count;
     if (display_n == 0 && !page.plots.empty()) {
         display_n = page.plots.front().source_rows.size();
     }
     const QString visibility_footnote = datalab::ui::row_visibility_footnote(
-        excluded_rows, hidden_rows, analysis_n, display_n);
+        excluded_rows, hidden_rows, analysis_n, display_n, monitoring);
 
     if (content == PageContent::complete || content == PageContent::diagnostics) {
     for (const auto& section : page.interpretation) {
@@ -426,8 +472,10 @@ static QWidget* build_page_content(
         auto* chart = new AnalysisChartWidget(container);
         ChartModel model = chart_model_from_plot(plot);
         model.language_tag = options.chart_language_tag;
+        ChartLabels labels;
+        if (monitoring && options.interactive_charts) labels.localize(model);
         chart->set_model(model);
-        chart->set_row_visibility_summary(excluded_rows, hidden_rows, analysis_n, display_n);
+        chart->set_row_visibility_summary(excluded_rows, hidden_rows, analysis_n, display_n, monitoring);
         chart->setMinimumHeight(280);
         chart->setStyleSheet(QStringLiteral(
             "AnalysisChartWidget { background:#fff; border:1px solid #d6e1e5; border-radius:8px; }"));
@@ -443,8 +491,8 @@ static QWidget* build_page_content(
                 QObject::connect(
                     chart, &AnalysisChartWidget::display_properties_changed, chart,
                     [handler = options.on_display_properties_changed,
-                     plot_index](const ChartModel& model) {
-                        handler(plot_index, model);
+                     plot_index, labels](const ChartModel& model) {
+                        handler(plot_index, labels.edited_plot(model));
                     });
             }
         }
@@ -461,6 +509,74 @@ static QWidget* build_page_content(
         layout->addStretch();
     }
     return container;
+}
+
+static QString monitoring_summary(const datalab::domain::InterpretationFacts& facts)
+{
+    if (const auto& f = facts.historical_t2) {
+        return ui_tr("历史 %1 行    监控 %2 行    超限 %3 行    UCL %4")
+            .arg(f->history_count).arg(f->monitored_count).arg(f->alarm_count)
+            .arg(QString::number(f->upper_limit, 'g', 8));
+    }
+    const auto& f = *facts.mean_shift;
+    return ui_tr("观测 %1 行    变点 %2 个    最短段长 %3    β %4")
+        .arg(f.observation_count).arg(f.starts.size()).arg(f.minimum_length)
+        .arg(QString::number(f.penalty, 'g', 8));
+}
+
+static std::vector<std::size_t> event_rows(const datalab::domain::OutputPage& page)
+{
+    std::vector<std::size_t> rows;
+    if (const auto& shifts = page.facts.mean_shift) {
+        for (auto start : shifts->starts) {
+            if (start) rows.push_back(start - 1);
+        }
+    } else if (page.facts.historical_t2 && !page.plots.empty()) {
+        const auto& plot = page.plots.front();
+        // Never parse the rounded score column or assume that every worksheet row was eligible.
+        const auto count = std::min(plot.values.size(), plot.source_rows.size());
+        for (std::size_t i = 0; i < count; ++i) {
+            if (plot.values[i] > page.facts.historical_t2->upper_limit)
+                rows.push_back(plot.source_rows[i]);
+        }
+    }
+    return rows;
+}
+
+static QHBoxLayout* monitoring_bar(const datalab::domain::OutputPage& page, QWidget* parent,
+                                   const PageRenderOptions& options)
+{
+    auto* bar = new QHBoxLayout();
+    auto* label = new QLabel(monitoring_summary(page.facts), parent);
+    label->setObjectName(QStringLiteral("monitoring_summary"));
+    label->setWordWrap(true);
+    label->setTextFormat(Qt::PlainText);
+    bar->addWidget(label, 1);
+    if (!options.on_locate_row) return bar;
+    const auto rows = std::make_shared<const std::vector<std::size_t>>(event_rows(page));
+    if (rows->empty()) return bar;
+
+    auto* item = new QSpinBox(parent);
+    item->setObjectName(QStringLiteral("monitoring_event_index"));
+    item->setAccessibleName(page.facts.mean_shift ? ui_tr("变点序号") : ui_tr("超限点序号"));
+    item->setToolTip(item->accessibleName());
+    item->setRange(1, static_cast<int>(rows->size()));
+    item->setSuffix(QStringLiteral(" / %1").arg(rows->size()));
+    auto* locate = new QPushButton(parent);
+    locate->setObjectName(QStringLiteral("monitoring_locate"));
+    const auto refresh = [rows, locate](int index) {
+        locate->setText(ui_tr("定位第 %1 行").arg((*rows)[index - 1] + 1));
+    };
+    refresh(1);
+    QObject::connect(item, &QSpinBox::valueChanged, locate, refresh);
+    QObject::connect(locate, &QPushButton::clicked, parent,
+                     [item, rows, select = options.on_locate_row] {
+                         select((*rows)[item->value() - 1]);
+                     });
+    bar->addWidget(item);
+    item->setVisible(rows->size() > 1);
+    bar->addWidget(locate);
+    return bar;
 }
 
 QWidget* build_page_widget(
@@ -505,7 +621,9 @@ QWidget* build_page_widget(
     }
     layout->addLayout(heading);
     QStringList summary;
-    if (page.method_metadata.valid_count > 0) {
+    if (page.facts.historical_t2 || page.facts.mean_shift) {
+        layout->addLayout(monitoring_bar(page, container, options));
+    } else if (page.method_metadata.valid_count > 0) {
         summary << QStringLiteral("有效 N = %1").arg(
             static_cast<qulonglong>(page.method_metadata.valid_count));
     }

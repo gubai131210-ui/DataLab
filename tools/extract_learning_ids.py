@@ -4,6 +4,8 @@ import json
 import re
 from pathlib import Path
 
+from monitoring_lessons import monitoring_commands
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -11,10 +13,11 @@ def extract_command_ids() -> list[str]:
     cpp = (ROOT / "src/ui/analysis_commands.cpp").read_text(encoding="utf-8")
     # Each command block starts with { then QStringLiteral("id"),
     pattern = re.compile(
-        r"\{\s*\n\s*QStringLiteral\(\"([a-z][a-z0-9_]+)\"\),\s*\n\s*QStringLiteral\(",
+        r"\{\s*\n\s*QStringLiteral\(\"([a-z][a-z0-9_]+)\"\),\s*\n"
+        r"\s*QStringLiteral\([^\n]+\),\s*QStringLiteral\(",
         re.MULTILINE,
     )
-    return pattern.findall(cpp)
+    return pattern.findall(cpp) + [c["id"] for c in monitoring_commands()]
 
 
 def extract_help_ids() -> list[str]:

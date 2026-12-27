@@ -14,6 +14,7 @@
 #include "infrastructure/table_fingerprint.h"
 #include "ui/analysis_commands.h"
 #include "ui/analysis_setup_dialog.h"
+#include "ui/monitoring_commands.h"
 #include "ui/analysis_chart_widget.h"
 #include "ui/command_registry.h"
 #include "ui/output_workspace.h"
@@ -2772,6 +2773,8 @@ void MainWindow::run_from_spec(const QString& id)
     for (const auto& input : command->inputs) {
         dialog.add_input(input);
     }
+    if (id == QStringLiteral("historical_t2") || id == QStringLiteral("mean_shift_pelt"))
+        analysis_commands::setup_monitoring(dialog, id, table_, base_configuration());
     datalab::domain::AnalysisConfiguration accepted_configuration;
     datalab::application::AnalysisIntent accepted_intent;
     dialog.set_accept_validator([&dialog, &accepted_configuration, &accepted_intent,
@@ -2791,6 +2794,7 @@ void MainWindow::run_from_spec(const QString& id)
             intent.inputs[input.id.toStdString()] =
                 dialog.line_text(input.id).toStdString();
         }
+        analysis_commands::collect_monitoring(dialog, table_, intent);
 
         datalab::domain::AnalysisConfiguration configuration = base_configuration();
         const analysis_commands::AnalysisApplyResult result =

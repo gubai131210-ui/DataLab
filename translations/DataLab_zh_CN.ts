@@ -11178,6 +11178,394 @@
 </context>
 <context>
     <name>DataLabUi</name>
+    <message id="monitoring.chart_language">
+        <source>zh-CN</source>
+        <translation>zh-CN</translation>
+    </message>
+    <message id="monitoring.chart_fixed">
+        <source>固定基准 T² 监控图</source>
+        <translation>固定基准 T² 监控图</translation>
+    </message>
+    <message id="monitoring.chart_means">
+        <source>观测值与分段均值</source>
+        <translation>观测值与分段均值</translation>
+    </message>
+    <message id="monitoring.chart_axis">
+        <source>工作表行号</source>
+        <translation>工作表行号</translation>
+    </message>
+    <message id="monitoring.chart_fit">
+        <source>分段均值</source>
+        <translation>分段均值</translation>
+    </message>
+    <message id="monitoring.interval_label">
+        <source>分析行范围</source>
+        <translation>分析行范围</translation>
+    </message>
+    <message id="monitoring.interval_empty">
+        <source>留空用全表，例 21-80（含首尾）</source>
+        <translation>留空用全表，例 21-80（含首尾）</translation>
+    </message>
+    <message id="monitoring.interval_tip">
+        <source>按工作表原始行号指定连续区间。框选单元格不会限定分析范围。</source>
+        <translation>按工作表原始行号指定连续区间。框选单元格不会限定分析范围。</translation>
+    </message>
+    <message id="monitoring.interval_order">
+        <source>请输入表内的起止行号，例如 21-80。</source>
+        <translation>请输入表内的起止行号，例如 21-80。</translation>
+    </message>
+    <message id="monitoring.interval_short">
+        <source>行范围太短，请至少保留最短段长的两倍。</source>
+        <translation>行范围太短，请至少保留最短段长的两倍。</translation>
+    </message>
+    <message id="monitoring.message.shift_interval">
+        <source>指定的行范围超出了工作表，请重新设置起止行。</source>
+        <translation>指定的行范围超出了工作表，请重新设置起止行。</translation>
+    </message>
+    <message id="monitoring.t2_result">
+        <source>历史 %1 行    监控 %2 行    超限 %3 行    UCL %4</source>
+        <translation>历史 %1 行    监控 %2 行    超限 %3 行    UCL %4</translation>
+    </message>
+    <message id="monitoring.shift_result">
+        <source>观测 %1 行    变点 %2 个    最短段长 %3    β %4</source>
+        <translation>观测 %1 行    变点 %2 个    最短段长 %3    β %4</translation>
+    </message>
+    <message id="monitoring.shift_index">
+        <source>变点序号</source>
+        <translation>变点序号</translation>
+    </message>
+    <message id="monitoring.alarm_index">
+        <source>超限点序号</source>
+        <translation>超限点序号</translation>
+    </message>
+    <message id="monitoring.locate">
+        <source>定位第 %1 行</source>
+        <translation>定位第 %1 行</translation>
+    </message>
+    <message id="monitoring.message.shift_precision">
+        <source>段内残差相对惩罚过大，无法可靠比较分段代价。请核对异常量级、最短段长和惩罚。</source>
+        <translation>段内残差相对惩罚过大，无法可靠比较分段代价。请核对异常量级、最短段长和惩罚。</translation>
+    </message>
+    <message id="monitoring.progress">
+        <source>正在计算，请稍候…</source>
+        <translation>正在计算，请稍候…</translation>
+    </message>
+    <message id="monitoring.visibility">
+        <source>分析 N = %1 · 显示 N = %2 · 工作表排除 %3 行，隐藏 %4 行。有效隐藏行参与分析和绘图。</source>
+        <translation>分析 N = %1 · 显示 N = %2 · 工作表排除 %3 行，隐藏 %4 行。有效隐藏行参与分析和绘图。</translation>
+    </message>
+    <message id="monitoring.review">
+        <source>请检查设置</source>
+        <translation>请检查设置</translation>
+    </message>
+    <message id="monitoring.title">
+        <source>历史基准监控 T²</source>
+        <translation>历史基准监控 T²</translation>
+    </message>
+    <message id="monitoring.need_file">
+        <source>请先载入有效的基准文件。</source>
+        <translation>请先载入有效的基准文件。</translation>
+    </message>
+    <message id="monitoring.match">
+        <source>请按基准中的名称和顺序选择变量，并核对单位。</source>
+        <translation>请按基准中的名称和顺序选择变量，并核对单位。</translation>
+    </message>
+    <message id="monitoring.source_required">
+        <source>请选择基准来源。</source>
+        <translation>请选择基准来源。</translation>
+    </message>
+    <message id="monitoring.enough_rows">
+        <source>历史行数必须大于变量数。</source>
+        <translation>历史行数必须大于变量数。</translation>
+    </message>
+    <message id="monitoring.reserve">
+        <source>请至少留一行待测数据。整表建模可直接保存基准。</source>
+        <translation>请至少留一行待测数据。整表建模可直接保存基准。</translation>
+    </message>
+    <message id="monitoring.distinct">
+        <source>请选择测量列，标签列不得与测量列相同。</source>
+        <translation>请选择测量列，标签列不得与测量列相同。</translation>
+    </message>
+    <message id="monitoring.length">
+        <source>最短段长至少为 2，且需能容纳两段。</source>
+        <translation>最短段长至少为 2，且需能容纳两段。</translation>
+    </message>
+    <message id="monitoring.mean_shift">
+        <source>均值变点检测</source>
+        <translation>均值变点检测</translation>
+    </message>
+    <message id="monitoring.mode_needed">
+        <source>请选择惩罚方式。</source>
+        <translation>请选择惩罚方式。</translation>
+    </message>
+    <message id="monitoring.valid_penalty">
+        <source>手动惩罚须为大于零的有限数。</source>
+        <translation>手动惩罚须为大于零的有限数。</translation>
+    </message>
+    <message id="monitoring.source">
+        <source>基准来源</source>
+        <translation>基准来源</translation>
+    </message>
+    <message id="monitoring.prefix">
+        <source>工作表前段</source>
+        <translation>工作表前段</translation>
+    </message>
+    <message id="monitoring.saved">
+        <source>已保存的基准</source>
+        <translation>已保存的基准</translation>
+    </message>
+    <message id="monitoring.variables">
+        <source>监控变量</source>
+        <translation>监控变量</translation>
+    </message>
+    <message id="monitoring.end">
+        <source>基准末行</source>
+        <translation>基准末行</translation>
+    </message>
+    <message id="monitoring.version">
+        <source>批次或版本</source>
+        <translation>批次或版本</translation>
+    </message>
+    <message id="monitoring.alpha">
+        <source>单点 α</source>
+        <translation>单点 α</translation>
+    </message>
+    <message id="monitoring.penalty_mode">
+        <source>惩罚方式</source>
+        <translation>惩罚方式</translation>
+    </message>
+    <message id="monitoring.automatic">
+        <source>自动估计</source>
+        <translation>自动估计</translation>
+    </message>
+    <message id="monitoring.manual">
+        <source>手动指定</source>
+        <translation>手动指定</translation>
+    </message>
+    <message id="monitoring.pelt">
+        <source>均值变点检测 · PELT</source>
+        <translation>均值变点检测 · PELT</translation>
+    </message>
+    <message id="monitoring.row_label">
+        <source>行标签</source>
+        <translation>行标签</translation>
+    </message>
+    <message id="monitoring.minimum">
+        <source>最短段长</source>
+        <translation>最短段长</translation>
+    </message>
+    <message id="monitoring.penalty">
+        <source>惩罚 β</source>
+        <translation>惩罚 β</translation>
+    </message>
+    <message id="monitoring.positive">
+        <source>正数，单位为测量单位的平方</source>
+        <translation>正数，单位为测量单位的平方</translation>
+    </message>
+    <message id="monitoring.detect">
+        <source>检测变点</source>
+        <translation>检测变点</translation>
+    </message>
+    <message id="monitoring.manual_hint">
+        <source>按工作表顺序分析，标签不参与排序。惩罚越大，保留的变点通常越少。</source>
+        <translation>按工作表顺序分析，标签不参与排序。惩罚越大，保留的变点通常越少。</translation>
+    </message>
+    <message id="monitoring.auto_hint">
+        <source>按工作表顺序分析，标签只用于回查。自动惩罚根据相邻差值估计，最短段长按行数计算。</source>
+        <translation>按工作表顺序分析，标签只用于回查。自动惩罚根据相邻差值估计，最短段长按行数计算。</translation>
+    </message>
+    <message id="monitoring.file_type">
+        <source>DataLab T² 基准 (*.dlt2)</source>
+        <translation>DataLab T² 基准 (*.dlt2)</translation>
+    </message>
+    <message id="monitoring.save_as">
+        <source>保存历史基准</source>
+        <translation>保存历史基准</translation>
+    </message>
+    <message id="monitoring.failed">
+        <source>无法保存基准</source>
+        <translation>无法保存基准</translation>
+    </message>
+    <message id="monitoring.complete">
+        <source>基准已保存</source>
+        <translation>基准已保存</translation>
+    </message>
+    <message id="monitoring.saved_hint">
+        <source>基准 %1
+有效历史行 %2，跳过 %3 行。
+文件仅包含统计量、列名和基准信息。</source>
+        <translation>基准 %1
+有效历史行 %2，跳过 %3 行。
+文件仅包含统计量、列名和基准信息。</translation>
+    </message>
+    <message id="monitoring.whole_sheet">
+        <source>整表用于建立基准。请点“保存基准”，再到待测工作表载入。</source>
+        <translation>整表用于建立基准。请点“保存基准”，再到待测工作表载入。</translation>
+    </message>
+    <message id="monitoring.end_error">
+        <source>基准末行超出了工作表范围。当前有 %1 行。</source>
+        <translation>基准末行超出了工作表范围。当前有 %1 行。</translation>
+    </message>
+    <message id="monitoring.prefix_hint">
+        <source>历史行 1–%1，待测行 %2–%3。先分区，再跳过不完整行。请将单位写入列名。</source>
+        <translation>历史行 1–%1，待测行 %2–%3。先分区，再跳过不完整行。请将单位写入列名。</translation>
+    </message>
+    <message id="monitoring.match_hint">
+        <source>载入文件后按列名自动匹配。核对单位后监控当前整表，基准不会更新。</source>
+        <translation>载入文件后按列名自动匹配。核对单位后监控当前整表，基准不会更新。</translation>
+    </message>
+    <message id="monitoring.loaded_hint">
+        <source>基准 %1，历史 %2 行，%3 个变量。监控当前整表，请核对单位。</source>
+        <translation>基准 %1，历史 %2 行，%3 个变量。监控当前整表，请核对单位。</translation>
+    </message>
+    <message id="monitoring.optional_batch">
+        <source>可选，如 2026-12 A 批</source>
+        <translation>可选，如 2026-12 A 批</translation>
+    </message>
+    <message id="monitoring.monitor">
+        <source>开始监控</source>
+        <translation>开始监控</translation>
+    </message>
+    <message id="monitoring.all">
+        <source>使用整表</source>
+        <translation>使用整表</translation>
+    </message>
+    <message id="monitoring.save">
+        <source>保存基准…</source>
+        <translation>保存基准…</translation>
+    </message>
+    <message id="monitoring.load">
+        <source>载入基准…</source>
+        <translation>载入基准…</translation>
+    </message>
+    <message id="monitoring.load_title">
+        <source>载入历史基准</source>
+        <translation>载入历史基准</translation>
+    </message>
+    <message id="monitoring.missing">
+        <source>工作表缺少唯一的基准列“%1”。请核对名称和单位。</source>
+        <translation>工作表缺少唯一的基准列“%1”。请核对名称和单位。</translation>
+    </message>
+    <message id="monitoring.message.baseline_dimensions">
+        <source>请选择 2 至 32 个数值变量。</source>
+        <translation>请选择 2 至 32 个数值变量。</translation>
+    </message>
+    <message id="monitoring.message.baseline_count">
+        <source>有效历史行数必须大于变量数。请增加稳定的历史样本或减少变量。</source>
+        <translation>有效历史行数必须大于变量数。请增加稳定的历史样本或减少变量。</translation>
+    </message>
+    <message id="monitoring.message.baseline_invalid">
+        <source>基准的数值、相关矩阵或维度不正确。请重新建立基准。</source>
+        <translation>基准的数值、相关矩阵或维度不正确。请重新建立基准。</translation>
+    </message>
+    <message id="monitoring.message.baseline_singular">
+        <source>历史变量共线或近似共线。请移除重复或可由其他列推算的变量。</source>
+        <translation>历史变量共线或近似共线。请移除重复或可由其他列推算的变量。</translation>
+    </message>
+    <message id="monitoring.message.baseline_variation">
+        <source>历史列没有波动或数值超出范围。请检查单位、常数列和量程。</source>
+        <translation>历史列没有波动或数值超出范围。请检查单位、常数列和量程。</translation>
+    </message>
+    <message id="monitoring.message.baseline_data">
+        <source>历史数据需要完整的有限数值。</source>
+        <translation>历史数据需要完整的有限数值。</translation>
+    </message>
+    <message id="monitoring.message.baseline_alpha">
+        <source>单点 α 必须在 0.000001 到 0.5 之间。</source>
+        <translation>单点 α 必须在 0.000001 到 0.5 之间。</translation>
+    </message>
+    <message id="monitoring.message.baseline_small">
+        <source>有效历史行数不超过变量数的两倍，估计可能不稳。建议补充历史样本。</source>
+        <translation>有效历史行数不超过变量数的两倍，估计可能不稳。建议补充历史样本。</translation>
+    </message>
+    <message id="monitoring.message.reference_range">
+        <source>请将基准末行设在工作表的有效行号内。</source>
+        <translation>请将基准末行设在工作表的有效行号内。</translation>
+    </message>
+    <message id="monitoring.message.reference_size">
+        <source>历史部分最多 100 万行、400 万个选中单元格。请缩小建模范围。</source>
+        <translation>历史部分最多 100 万行、400 万个选中单元格。请缩小建模范围。</translation>
+    </message>
+    <message id="monitoring.message.reference_split">
+        <source>请在基准之后至少保留一行待测数据。整表建模请点“保存基准”。</source>
+        <translation>请在基准之后至少保留一行待测数据。整表建模请点“保存基准”。</translation>
+    </message>
+    <message id="monitoring.message.reference_conflict">
+        <source>载入基准时不再使用当前表的历史行。请重新选择基准方式。</source>
+        <translation>载入基准时不再使用当前表的历史行。请重新选择基准方式。</translation>
+    </message>
+    <message id="monitoring.message.reference_label">
+        <source>批次或版本最多 64 个字符，请使用单行文字。</source>
+        <translation>批次或版本最多 64 个字符，请使用单行文字。</translation>
+    </message>
+    <message id="monitoring.message.reference_columns">
+        <source>请检查列名，每个变量需有唯一的名称，最长 128 个字符。</source>
+        <translation>请检查列名，每个变量需有唯一的名称，最长 128 个字符。</translation>
+    </message>
+    <message id="monitoring.message.reference_order">
+        <source>当前变量与基准列名或顺序不符。请按基准顺序选择，核对单位。</source>
+        <translation>当前变量与基准列名或顺序不符。请按基准顺序选择，核对单位。</translation>
+    </message>
+    <message id="monitoring.message.reference_file">
+        <source>请选择有效的 DataLab T² 基准文件（版本 1，最多 128 KB）。</source>
+        <translation>请选择有效的 DataLab T² 基准文件（版本 1，最多 128 KB）。</translation>
+    </message>
+    <message id="monitoring.message.reference_checksum">
+        <source>基准内容已更改或损坏。请重新选择原文件或建立新基准。</source>
+        <translation>基准内容已更改或损坏。请重新选择原文件或建立新基准。</translation>
+    </message>
+    <message id="monitoring.message.monitor_data">
+        <source>待测区没有完整的数值行。请检查缺失值、无效值和排除设置。</source>
+        <translation>待测区没有完整的数值行。请检查缺失值、无效值和排除设置。</translation>
+    </message>
+    <message id="monitoring.message.monitor_size">
+        <source>单次最多监控 10 万行。可保存同一基准并分批监控。</source>
+        <translation>单次最多监控 10 万行。可保存同一基准并分批监控。</translation>
+    </message>
+    <message id="monitoring.message.monitor_range">
+        <source>T² 或上限超出可表示范围，请检查输入量程和历史波动。</source>
+        <translation>T² 或上限超出可表示范围，请检查输入量程和历史波动。</translation>
+    </message>
+    <message id="monitoring.message.monitor_skipped">
+        <source>已分别跳过两部分中的排除行和不完整行，历史截止行保持不变。</source>
+        <translation>已分别跳过两部分中的排除行和不完整行，历史截止行保持不变。</translation>
+    </message>
+    <message id="monitoring.message.shift_column">
+        <source>请选择一个测量列。可选的标签列应与测量列不同。</source>
+        <translation>请选择一个测量列。可选的标签列应与测量列不同。</translation>
+    </message>
+    <message id="monitoring.message.shift_length">
+        <source>最短段长至少为 2。连续有效行数需达到最短段长的两倍。</source>
+        <translation>最短段长至少为 2。连续有效行数需达到最短段长的两倍。</translation>
+    </message>
+    <message id="monitoring.message.shift_penalty">
+        <source>手动惩罚需为大于零的有限数，单位为测量单位的平方。</source>
+        <translation>手动惩罚需为大于零的有限数，单位为测量单位的平方。</translation>
+    </message>
+    <message id="monitoring.message.shift_missing">
+        <source>测量值缺失或无效。请核实数据或选择连续有效区间。</source>
+        <translation>测量值缺失或无效。请核实数据或选择连续有效区间。</translation>
+    </message>
+    <message id="monitoring.message.shift_gap">
+        <source>序列中间存在排除行。请分段运行，避免把缺口两侧拼接起来。</source>
+        <translation>序列中间存在排除行。请分段运行，避免把缺口两侧拼接起来。</translation>
+    </message>
+    <message id="monitoring.message.shift_size">
+        <source>单次最多分析 25 万个连续观测值。</source>
+        <translation>单次最多分析 25 万个连续观测值。</translation>
+    </message>
+    <message id="monitoring.message.shift_range">
+        <source>段内平方和或惩罚超出可表示范围，请调整测量单位后重试。</source>
+        <translation>段内平方和或惩罚超出可表示范围，请调整测量单位后重试。</translation>
+    </message>
+    <message id="monitoring.message.shift_budget">
+        <source>候选分段计算已到保护上限，本次未输出结论。请缩小连续分析区间。</source>
+        <translation>候选分段计算已到保护上限，本次未输出结论。请缩小连续分析区间。</translation>
+    </message>
+    <message id="monitoring.message.shift_resolution">
+        <source>相邻绝对差的中位数为零。已用最小非零差估计分辨率，请用手动惩罚复核。</source>
+        <translation>相邻绝对差的中位数为零。已用最小非零差估计分辨率，请用手动惩罚复核。</translation>
+    </message>
     <message id="pdf_style.filter">
         <source>DataLab PDF 样式 (*.dlstyle)</source>
         <translation>DataLab PDF 样式 (*.dlstyle)</translation>

@@ -10,6 +10,8 @@ import sys
 from datetime import date
 from pathlib import Path
 
+from monitoring_lessons import HISTORY, SHIFTS, monitoring_tutorial
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "learning_data"))
 from wave1_content import GENERATORS as WAVE1_GENERATORS  # noqa: E402
@@ -250,6 +252,8 @@ def create_db(conn: sqlite3.Connection, mapping_doc: dict, research: dict, meta:
     for m in mapping_doc["mappings"]:
         overlay = load_overlay(m["command_id"])
         t = build_tutorial_row(m, research, meta_by_id.get(m["command_id"], {}), overlay)
+        if m["command_id"] in (HISTORY, SHIFTS):
+            t = monitoring_tutorial(conn, m)
         dataset_id = t["dataset_id"] or None
         if dataset_id:
             if dataset_id in BANNED_OLD_DATASET_IDS:

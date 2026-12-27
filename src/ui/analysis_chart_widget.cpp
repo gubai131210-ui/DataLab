@@ -333,8 +333,10 @@ void AnalysisChartWidget::set_row_visibility_summary(
     const std::size_t excluded_count,
     const std::size_t hidden_count,
     const std::size_t analysis_n,
-    const std::size_t display_n)
+    const std::size_t display_n,
+    const bool plot_hidden)
 {
+    plot_hidden_ = plot_hidden;
     excluded_count_ = excluded_count;
     hidden_count_ = hidden_count;
     analysis_n_ = analysis_n;
@@ -743,7 +745,7 @@ bool AnalysisChartWidget::copy_to_clipboard()
         return false;
     }
     const QString footnote = datalab::ui::row_visibility_footnote(
-        excluded_count_, hidden_count_, analysis_n_, display_n_);
+        excluded_count_, hidden_count_, analysis_n_, display_n_, plot_hidden_);
     const QPixmap pixmap = datalab::ui::compose_chart_pixmap_with_footnote(chart, footnote);
     if (pixmap.isNull()) {
         return false;

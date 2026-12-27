@@ -6,6 +6,7 @@
 #include "reporting/chart_coordinate_mapper.h"
 #include "reporting/chart_geometry.h"
 #include "reporting/chart_downsampling.h"
+#include "reporting/chart_pixel_coverage.h"
 #include "reporting/chart_interaction.h"
 #include "reporting/chart_plot_context.h"
 #include "reporting/chart_series_contract.h"
@@ -27,6 +28,7 @@
 namespace {
 
 using datalab::reporting::chart_series_is_visible;
+using datalab::reporting::worksheet_series;
 using datalab::reporting::chart_series_opacity;
 
 bool english_chart(const ChartModel& model)
@@ -352,6 +354,41 @@ void draw_observation_ticks(QPainter& painter, const ChartPlotContext& context,
     painter.restore();
 }
 
+struct FixedLimitView {
+    bool active = false;
+    QPolygonF line;
+    std::vector<bool> markers;
+};
+
+FixedLimitView fixed_limit_view(const ChartModel& model, const ChartPlotContext& scene)
+{
+    const auto n = model.values.size();
+    if (!datalab::reporting::chart_has_fixed_upper_limit(model)) return {};
+    FixedLimitView view;
+    view.active = true;
+    if (n <= std::max(256.0, scene.plot.width() * 3.0)) return view;
+
+    // Sample the trace by X, but retain every distinguishable alarm in two dimensions.
+    const auto indices = datalab::reporting::chart_downsample_indices(
+        model.x_values, model.values, scene.plot, scene.mapper);
+    view.line.reserve(static_cast<int>(indices.size()));
+    for (const auto i : indices)
+        view.line.append(scene.mapper.to_pixel(model.x_values[i], model.values[i]));
+
+    view.markers.resize(n, false);
+    const bool dense = indices.size() > scene.plot.width() / 2 && model.value_style.line_width > 0;
+    const double margin = std::clamp(model.value_style.point_size, 1.0, 12.0) + 1;
+    datalab::reporting::ChartPixelCoverage alarms(scene.plot, margin);
+    datalab::reporting::ChartPixelCoverage ordinary(dense ? QRectF() : scene.plot, margin);
+    for (std::size_t i = 0; i < n; ++i) {
+        const bool alarm = model.values[i] > model.upper[i];
+        if (!alarm && dense) continue;
+        auto& pixels = alarm ? alarms : ordinary;
+        view.markers[i] = pixels.first(scene.mapper.to_pixel(model.x_values[i], model.values[i]));
+    }
+    return view;
+}
+
 void render_control(QPainter& painter, const QRectF& area, const ChartModel& model)
 {
     const ChartSeries* first_series = nullptr;
@@ -373,6 +410,7 @@ void render_control(QPainter& painter, const QRectF& area, const ChartModel& mod
     }
     const QRectF plot = plot_context.plot;
     const ChartCoordinateMapper& mapper = plot_context.mapper;
+    const auto fixed = fixed_limit_view(model, plot_context);
     const double minimum = mapper.y_min();
     const double maximum = mapper.y_max();
     const double x_min = mapper.x_min();
@@ -481,7 +519,7 @@ void render_control(QPainter& painter, const QRectF& area, const ChartModel& mod
             QColor(model.lower_style.color), model.lower_style.line_width,
             qt_line_style(model.lower_style.line_style)));
     }
-    if (model.upper_style.visible) {
+    if (model.upper_style.visible && !fixed.active) {
         draw_series(model.upper, QPen(
             QColor(model.upper_style.color), model.upper_style.line_width,
             qt_line_style(model.upper_style.line_style)));
@@ -492,9 +530,21 @@ void render_control(QPainter& painter, const QRectF& area, const ChartModel& mod
             qt_line_style(model.center_style.line_style)));
     }
     if (chart_series_is_visible(model.value_style)) {
-        draw_series(model.values, QPen(
-            QColor(model.value_style.color), model.value_style.line_width,
-            qt_line_style(model.value_style.line_style)));
+        const QPen pen(QColor(model.value_style.color), model.value_style.line_width,
+                       qt_line_style(model.value_style.line_style));
+        if (fixed.markers.empty()) {
+            draw_series(model.values, pen);
+        } else if (pen.widthF() > 0.0) {
+            painter.setPen(pen);
+            painter.drawPolyline(fixed.line);
+        }
+    }
+    if (fixed.active && model.upper_style.visible && model.upper_style.line_width > 0) {
+        // A single dashed stroke also covers a batch with just one observation.
+        painter.setPen(QPen(QColor(model.upper_style.color), model.upper_style.line_width,
+                            qt_line_style(model.upper_style.line_style)));
+        const auto y = mapper.to_pixel(x_min, model.upper.front()).y();
+        painter.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y));
     }
     for (const ChartSeries& series : model.series) {
         draw_extra_series(series);
@@ -519,10 +569,15 @@ void render_control(QPainter& painter, const QRectF& area, const ChartModel& mod
     painter.save();
     painter.setClipRect(plot, Qt::IntersectClip);
     painter.setPen(Qt::NoPen);
+    std::vector<bool> selected_mask(model.values.size(), false);
+    for (const auto i : model.view.selected_points) {
+        if (i < selected_mask.size()) selected_mask[i] = true;
+    }
     for (std::size_t i = 0; i < model.values.size(); ++i) {
-        const bool selected = std::find(model.view.selected_points.cbegin(),
-                                        model.view.selected_points.cend(), i)
-            != model.view.selected_points.cend();
+        const bool selected = selected_mask[i] && (!fixed.active
+            || model.view.selected_points.size() <= datalab::reporting::individual_marker_limit);
+        if (!fixed.markers.empty() && !fixed.markers[i] && !selected
+            && model.view.hovered_point != i) continue;
         const auto failed_test_number = [&]() -> int {
             for (std::size_t test = 0; test < model.special_cause_points.size(); ++test) {
                 if (std::find(model.special_cause_points[test].cbegin(),
@@ -546,15 +601,16 @@ void render_control(QPainter& painter, const QRectF& area, const ChartModel& mod
         }
         const QPointF point = mapper.to_pixel(x_at(i), model.values[i]);
         if (model.view.hovered_point.has_value() && *model.view.hovered_point == i) {
+            painter.save();
             painter.setPen(QPen(QColor("#0d47a1"), 2.0));
             painter.setBrush(Qt::NoBrush);
             painter.drawEllipse(point, 8.0, 8.0);
-            painter.setBrush(selected ? QColor("#ff9800")
-                                       : (special_cause ? QColor("#d32f2f") : value_color));
+            painter.restore();
         }
         draw_point(painter, point, model.value_style.point_style,
                    model.value_style.point_size);
-        if (special_cause) {
+        if (special_cause && (!fixed.active || selected || model.view.hovered_point == i
+                              || model.values.size() <= plot.width() / 18)) {
             painter.setPen(QColor("#d32f2f"));
             painter.setFont(QFont(QStringLiteral("Microsoft YaHei"), 7));
             const std::size_t row = i < model.source_rows.size() ? model.source_rows[i] + 1 : i + 1;
@@ -664,7 +720,7 @@ ScatterAxis scatter_axis(const QString& title, const QString& fallback, double l
 }
 
 void draw_scatter_ticks(QPainter& painter, const QRectF& plot, const ScatterAxis& horizontal,
-                        const ScatterAxis& vertical)
+                        const ScatterAxis& vertical, bool draw_x)
 {
     painter.save();
     auto font = painter.font();
@@ -677,7 +733,7 @@ void draw_scatter_ticks(QPainter& painter, const QRectF& plot, const ScatterAxis
     for (int tick = 0; tick <= 5; ++tick) {
         const auto x_text = horizontal.label(tick, metrics, width);
         const auto y_text = vertical.label(tick, metrics, 30);
-        if (!x_text.isEmpty() && x_text != last_x) {
+        if (draw_x && !x_text.isEmpty() && x_text != last_x) {
             const double x = plot.left() + tick * step;
             painter.drawText(QRectF(x - width / 2, plot.bottom() + 1, width, 17),
                              Qt::AlignCenter, x_text);
@@ -691,6 +747,51 @@ void draw_scatter_ticks(QPainter& painter, const QRectF& plot, const ScatterAxis
         }
     }
     painter.restore();
+}
+
+void draw_time_series_line(QPainter& painter, const ChartModel& model,
+                           const ChartPlotContext& context, const std::vector<double>& base_x)
+{
+    if (base_x.size() < 2 || model.values.size() < 2 || !context.valid) return;
+    const QRectF& plot = context.plot;
+    const ChartCoordinateMapper& mapper = context.mapper;
+    painter.save();
+    painter.setClipRect(plot, Qt::IntersectClip);
+    painter.setOpacity(std::clamp(model.value_style.opacity, 0.0, 1.0));
+    if (chart_series_is_visible(model.value_style) && !context.primary_mirrors_series
+        && model.value_style.line_width > 0.0) {
+        painter.setPen(QPen(QColor(model.value_style.color), model.value_style.line_width,
+                            qt_line_style(model.value_style.line_style)));
+        const auto visible_indices = datalab::reporting::chart_downsample_indices(
+            base_x, model.values, plot, mapper);
+        for (std::size_t position = 1; position < visible_indices.size(); ++position) {
+            const std::size_t previous = visible_indices[position - 1];
+            const std::size_t index = visible_indices[position];
+            if (datalab::reporting::chart_samples_are_connected(
+                    base_x, model.values, previous, index)) {
+                painter.drawLine(mapper.to_pixel(base_x[previous], model.values[previous]),
+                                 mapper.to_pixel(base_x[index], model.values[index]));
+            }
+        }
+    }
+    painter.restore();
+}
+
+ScatterAxis worksheet_y_axis(const QString& title, const ChartCoordinateMapper& mapper,
+                             QPainter& painter)
+{
+    const ScatterAxis raw{title, mapper.y_min(), mapper.y_max() - mapper.y_min()};
+    auto font = painter.font();
+    font.setPixelSize(11);
+    const QFontMetricsF metrics(font, painter.device());
+    QString previous;
+    for (int tick = 0; tick <= 5; ++tick) {
+        const auto text = raw.label(tick, metrics, 30);
+        if (text.isEmpty() || text == previous)
+            return scatter_axis(title, QStringLiteral("Y"), mapper.y_min(), mapper.y_max());
+        previous = text;
+    }
+    return raw;
 }
 
 void render_scatter(QPainter& painter, const QRectF& area, const ChartModel& model, bool show_title = true)
@@ -726,13 +827,26 @@ void render_scatter(QPainter& painter, const QRectF& area, const ChartModel& mod
     painter.drawLine(plot.bottomLeft(), plot.topLeft());
     painter.save();
     painter.setClipRect(plot, Qt::IntersectClip);
+    // Keep a dense observation line behind the fitted segment means.
+    const bool rows = worksheet_series(model);
+    if (rows) draw_time_series_line(painter, model, plot_context, base_x);
     painter.setBrush(QColor(model.value_style.color));
     painter.setPen(Qt::NoPen);
-    std::vector<std::size_t> visible_indices =
-        datalab::reporting::chart_visible_point_indices(base_x, model.values, plot, mapper);
-    for (const std::size_t selected : model.view.selected_points) {
-        if (selected < count) {
-            visible_indices.push_back(selected);
+    // Line-only series still receive selection rings in paint_selection().
+    // Do not insert and sort all selected rows for symbols that cannot be seen.
+    const bool symbols = model.value_style.point_style != ChartPointStyle::None;
+    std::vector<std::size_t> visible_indices;
+    if (symbols) {
+        visible_indices = datalab::reporting::chart_visible_point_indices(
+            base_x, model.values, plot, mapper);
+    }
+    std::vector<bool> selected_mask;
+    if (!model.view.selected_points.empty()) {
+        selected_mask.resize(count, false);
+        for (const auto i : model.view.selected_points) {
+            if (i >= count) continue;
+            selected_mask[i] = true;
+            if (symbols) visible_indices.push_back(i);
         }
     }
     if (model.view.hovered_point.has_value() && *model.view.hovered_point < count) {
@@ -747,9 +861,7 @@ void render_scatter(QPainter& painter, const QRectF& area, const ChartModel& mod
             continue;
         }
         const QPointF point = mapper.to_pixel(base_x[index], model.values[index]);
-        const bool selected = std::find(model.view.selected_points.cbegin(),
-                                        model.view.selected_points.cend(), index)
-            != model.view.selected_points.cend();
+        const bool selected = !selected_mask.empty() && selected_mask[index];
         if (selected || (model.view.hovered_point.has_value()
                          && *model.view.hovered_point == index)) {
             painter.setBrush(selected ? QColor("#ff9800") : QColor(model.value_style.color));
@@ -834,6 +946,17 @@ void render_scatter(QPainter& painter, const QRectF& area, const ChartModel& mod
             const double width = area.right() - left - 20.0;
             const double line_height = metrics.height() + 5.0;
             double top = plot.top();
+            if (rows && !plot_context.primary_mirrors_series
+                && chart_series_is_visible(model.value_style) && width > 0.0) {
+                const double mid = top + line_height * 0.5;
+                painter.setPen(QPen(QColor(model.value_style.color), model.value_style.line_width));
+                painter.drawLine(QPointF(left, mid), QPointF(left + 14.0, mid));
+                painter.setPen(theme_colors(model).text);
+                const auto name = english_chart(model) ? QStringLiteral("Observed") : QStringLiteral("观测值");
+                painter.drawText(QRectF(left + 19.0, top, width, line_height), Qt::AlignLeft | Qt::AlignVCenter,
+                                 metrics.elidedText(name, Qt::ElideRight, width));
+                top += line_height;
+            }
             for (const auto& series : model.series) {
                 if (!chart_series_is_visible(series.style) || series.label.isEmpty() || series.values.empty()) continue;
                 if (width <= 0 || top + line_height > plot.bottom()) break;
@@ -856,19 +979,20 @@ void render_scatter(QPainter& painter, const QRectF& area, const ChartModel& mod
         }
         painter.setFont(QFont(QStringLiteral("Microsoft YaHei"), model.axis_font_size));
     }
-    const bool ticks = show_title && model.kind == ChartKind::Scatter
+    const bool ticks = show_title && (model.kind == ChartKind::Scatter || rows)
         && plot.width() >= 140 && plot.height() >= 90;
     QString x_title = model.x_axis_title;
     QString y_title = model.y_axis_title;
     if (ticks) {
         const auto x = scatter_axis(x_title, QStringLiteral("X"), mapper.x_min(), mapper.x_max());
-        const auto y = scatter_axis(y_title, QStringLiteral("Y"), mapper.y_min(), mapper.y_max());
+        const auto y = rows ? worksheet_y_axis(y_title, mapper, painter)
+                            : scatter_axis(y_title, QStringLiteral("Y"), mapper.y_min(), mapper.y_max());
         // Never show scaled numbers if their units would be clipped.
         const QFontMetricsF metrics(painter.font(), painter.device());
-        if ((x.title == x_title || metrics.horizontalAdvance(x.title) <= plot.width())
+        if ((rows || x.title == x_title || metrics.horizontalAdvance(x.title) <= plot.width())
             && (y.title == y_title || metrics.horizontalAdvance(y.title) <= plot.height())) {
-            draw_scatter_ticks(painter, plot, x, y);
-            x_title = x.title;
+            draw_scatter_ticks(painter, plot, x, y, !rows);
+            if (!rows) x_title = x.title;
             y_title = y.title;
         }
     }
@@ -2008,6 +2132,10 @@ void draw_time_series_x_axis_labels(
     if (!context.valid) {
         return;
     }
+    if (worksheet_series(model)) {
+        draw_observation_ticks(painter, context, model);
+        return;
+    }
     const QRectF& plot = context.plot;
     const ChartCoordinateMapper& mapper = context.mapper;
     const double x_min = mapper.x_min();
@@ -2036,34 +2164,8 @@ void render_time_series(QPainter& painter, const QRectF& area, const ChartModel&
 
     render_scatter(painter, area, model);
     draw_time_series_x_axis_labels(painter, area, model);
-    if (base_x.size() < 2 || model.values.size() < 2) {
-        return;
-    }
-    const ChartPlotContext context = build_scatter_plot_context(model, area);
-    if (!context.valid) {
-        return;
-    }
-    const QRectF& plot = context.plot;
-    const ChartCoordinateMapper& mapper = context.mapper;
-    painter.save();
-    painter.setClipRect(plot, Qt::IntersectClip);
-    if (chart_series_is_visible(model.value_style) && !context.primary_mirrors_series
-        && model.value_style.line_width > 0.0) {
-        painter.setPen(QPen(QColor(model.value_style.color), model.value_style.line_width,
-                            qt_line_style(model.value_style.line_style)));
-        const auto visible_indices = datalab::reporting::chart_downsample_indices(
-            base_x, model.values, plot, mapper);
-        for (std::size_t position = 1; position < visible_indices.size(); ++position) {
-            const std::size_t previous = visible_indices[position - 1];
-            const std::size_t index = visible_indices[position];
-            if (datalab::reporting::chart_samples_are_connected(
-                    base_x, model.values, previous, index)) {
-                painter.drawLine(mapper.to_pixel(base_x[previous], model.values[previous]),
-                                 mapper.to_pixel(base_x[index], model.values[index]));
-            }
-        }
-    }
-    painter.restore();
+    if (!worksheet_series(model))
+        draw_time_series_line(painter, model, build_scatter_plot_context(model, area), base_x);
 }
 
 void render_area(QPainter& painter, const QRectF& area, const ChartModel& model)

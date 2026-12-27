@@ -64,8 +64,59 @@ QString element_path(const ChartModel& model, const Element& element)
     return QStringLiteral("图形");
 }
 
+static bool has_segment_means(const ChartModel& model)
+{
+    // Labels are editable. Identify the paired endpoints of each horizontal step,
+    // with the shared boundaries halfway between consecutive worksheet rows.
+    if (!datalab::reporting::worksheet_series(model)) return false;
+    const auto& fit = model.series.front();
+    const auto n = fit.values.size();
+    if (n < 2 || n % 2 || n != fit.x_values.size()
+        || fit.x_values.front() != model.x_values.front()
+        || fit.x_values.back() != model.x_values.back()) return false;
+    for (std::size_t i = 0; i < n; i += 2) {
+        const auto start = fit.x_values[i];
+        if (!(start < fit.x_values[i + 1]) || fit.values[i] != fit.values[i + 1]) return false;
+        if (i && (start != fit.x_values[i - 1] || start != std::floor(start) + 0.5)) return false;
+    }
+    return true;
+}
+
+static QString monitoring_tooltip(const ChartModel& model, std::size_t i, bool english)
+{
+    if (i >= model.source_rows.size()) return {};
+    const auto value = model.values[i];
+    if (datalab::reporting::chart_has_fixed_upper_limit(model) && model.triggered_tests.empty()) {
+        const auto limit = model.upper[i];
+        const bool above = value > limit;
+        const auto precision = above && QString::number(value, 'g', 10) == QString::number(limit, 'g', 10)
+            ? 17 : 10;
+        const auto status = english ? (above ? QStringLiteral("Above UCL") : QStringLiteral("Within limit"))
+                                    : (above ? QStringLiteral("超限") : QStringLiteral("限内"));
+        return QStringLiteral("%1    %2\nUCL    %3\n%4")
+            .arg(model.y_axis_title, QString::number(value, 'g', precision),
+                 QString::number(limit, 'g', precision), status);
+    }
+    if (i >= model.x_values.size() || !has_segment_means(model)) return {};
+    const auto& fit = model.series.front();
+    const auto x = model.x_values[i];
+    if (x < fit.x_values.front() || x > fit.x_values.back()) return {};
+    const auto end = std::lower_bound(fit.x_values.begin(), fit.x_values.end(), x);
+    const auto start = std::size_t(end - fit.x_values.begin()) / 2 * 2;
+    const auto reading = [](double v) { return QString::number(v, 'g', std::abs(v) >= 1e9 ? 17 : 10); };
+    QString text = (english ? QStringLiteral("Observed    %1\nSegment mean    %2")
+                            : QStringLiteral("观测值    %1\n分段均值    %2"))
+        .arg(reading(value), reading(fit.values[start]));
+    // The table carries the centered difference. Subtracting two display
+    // coordinates can lose that shift on a large measurement offset.
+    if (start && x == fit.x_values[start] + 0.5)
+        text += english ? QStringLiteral("\nNew segment") : QStringLiteral("\n新段首行");
+    return text;
+}
+
 QString tooltip_text(const ChartModel& model, const Hit& hit)
 {
+    const bool english = model.language_tag == "en" || model.language_tag.rfind("en-", 0) == 0;
     const auto number = [](double value) {
         return std::isfinite(value) ? QString::number(value, 'g', 8) : QStringLiteral("不可用");
     };
@@ -80,12 +131,23 @@ QString tooltip_text(const ChartModel& model, const Hit& hit)
         const std::vector<double>* lines[] = {&model.center, &model.lower, &model.upper};
         const QString labels[] = {model.center_label, QStringLiteral("LCL"), QStringLiteral("UCL")};
         if (hit.index >= 3 || hit.sample_index >= lines[hit.index]->size()) return {};
+        if (hit.index == 2 && datalab::reporting::chart_has_fixed_upper_limit(model))
+            return QStringLiteral("UCL    %1").arg(QString::number(model.upper[hit.sample_index], 'g', 10));
         return labels[hit.index] + QStringLiteral("\n值: ") + number((*lines[hit.index])[hit.sample_index]);
     }
     if (hit.kind == HitKind::SeriesPoint && hit.series_index.has_value()
         && *hit.series_index < model.series.size()) {
         const auto& series = model.series[*hit.series_index];
         if (hit.sample_index >= series.values.size()) return {};
+        if (hit.series_index == 0 && has_segment_means(model)) {
+            const auto start = hit.sample_index / 2 * 2;
+            const double mean = series.values[hit.sample_index];
+            return (english ? QStringLiteral("Segment mean    %1\nWorksheet rows    %2–%3")
+                            : QStringLiteral("分段均值    %1\n工作表行号    %2–%3"))
+                .arg(QString::number(mean, 'g', std::abs(mean) >= 1e9 ? 17 : 10),
+                     QString::number(std::ceil(series.x_values[start]), 'f', 0),
+                     QString::number(std::floor(series.x_values[start + 1]), 'f', 0));
+        }
         const double x = hit.sample_index < series.x_values.size() ? series.x_values[hit.sample_index] : static_cast<double>(hit.sample_index);
         return rows_note(QStringLiteral("系列: %1\nX: %2\nY: %3").arg(series.label, number(x), number(series.values[hit.sample_index])));
     }
@@ -197,12 +259,14 @@ QString tooltip_text(const ChartModel& model, const Hit& hit)
         const double x = hit.index < model.x_values.size() ? model.x_values[hit.index] : static_cast<double>(hit.index);
         QString text = QStringLiteral("点 %1\nX: %2\nY: %3")
             .arg(static_cast<qulonglong>(hit.index + 1)).arg(number(x), number(model.values[hit.index]));
+        const auto detail = monitoring_tooltip(model, hit.index, english);
+        if (!detail.isEmpty()) text = detail;
         if (model.kind == ChartKind::Probability) text = QStringLiteral("点 %1\n理论分位数: %2\n观测值: %3")
             .arg(static_cast<qulonglong>(hit.index + 1)).arg(number(x), number(model.values[hit.index]));
         if (model.kind == ChartKind::Bubble && hit.index < model.bubble_sizes.size()) text += QStringLiteral("\n气泡大小: ") + number(model.bubble_sizes[hit.index]);
         if (hit.index < model.point_labels.size() && !model.point_labels[hit.index].isEmpty()) text += QStringLiteral("\n标签: ") + model.point_labels[hit.index];
         if (hit.index < model.point_groups.size() && !model.point_groups[hit.index].isEmpty()) text += QStringLiteral("\n分组: ") + model.point_groups[hit.index];
-        if (model.kind == ChartKind::Control) {
+        if (model.kind == ChartKind::Control && detail.isEmpty()) {
             QStringList tests;
             if (hit.index < model.triggered_tests.size()) {
                 for (int test : model.triggered_tests[hit.index]) tests << QString::fromStdString(datalab::domain::statistics::special_cause_rule_display_name(test));
@@ -218,6 +282,8 @@ QString tooltip_text(const ChartModel& model, const Hit& hit)
             if (hit.index < model.signal_direction.size() && model.signal_direction[hit.index] != 0)
                 text += QStringLiteral("\n信号方向: ") + (model.signal_direction[hit.index] > 0 ? QStringLiteral("上侧") : QStringLiteral("下侧"));
         }
+        if (!detail.isEmpty() && english)
+            return text + QStringLiteral("\nWorksheet row    %1").arg(model.source_rows[hit.index] + 1);
         return rows_note(text);
     }
     return {};
@@ -284,6 +350,25 @@ std::vector<std::size_t> resolve_mark_indices_for_source_rows(
     const ChartModel& model,
     const std::vector<std::size_t>& source_rows)
 {
+    if (source_rows.empty()) return {};
+    // Monitoring charts map each observation to one ordered worksheet row.
+    // A fitted step curve has no extra row identities to resolve.
+    if ((model.kind == ChartKind::Control || model.kind == ChartKind::TimeSeries)
+        && model.member_source_rows.empty() && model.source_rows.size() == model.values.size()
+        && std::all_of(model.series.begin(), model.series.end(),
+                       [](const auto& s) { return s.role == ChartSeriesRole::Fitted; })
+        && std::is_sorted(model.source_rows.begin(), model.source_rows.end())
+        && std::is_sorted(source_rows.begin(), source_rows.end())) {
+        std::vector<std::size_t> result;
+        result.reserve(std::min(model.values.size(), source_rows.size()));
+        auto wanted = source_rows.begin();
+        for (std::size_t i = 0; i < model.source_rows.size(); ++i) {
+            while (wanted != source_rows.end() && *wanted < model.source_rows[i]) ++wanted;
+            if (wanted == source_rows.end()) break;
+            if (*wanted == model.source_rows[i]) result.push_back(i);
+        }
+        return result;
+    }
     std::set<std::size_t> marks;
     const std::set<std::size_t> wanted(source_rows.begin(), source_rows.end());
     for (std::size_t index = 0; index < model.member_source_rows.size(); ++index) {

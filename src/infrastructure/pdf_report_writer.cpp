@@ -121,10 +121,12 @@ private:
     void paint_source();
     void paint_metadata();
     void paint_summary(const domain::ReportPageView& page_view);
+    void paint_monitoring_metrics(const domain::InterpretationFacts& facts);
     void paint_section(const domain::InterpretationSection& section, bool conclusion);
     void paint_evidence(const domain::ReportPageView& page_view);
+    bool paint_baseline(const domain::ReportPageView& page);
     bool paint_table(const domain::StatisticTable& table_block);
-    bool paint_plot(const domain::PlotSpec& plot);
+    bool paint_plot(const domain::PlotSpec& plot, bool monitoring);
 
     QPainter& painter;
     QPaintDevice& writer;
@@ -150,14 +152,47 @@ bool ReportBody::paint()
     for (const auto& page : document.pages) {
         if (page_error) return false;
         paint_summary(page);
+        if (page.source_page.facts.historical_t2 && !page.visible_tables.empty()) {
+            if (!paint_baseline(page)) return false;
+            paint_evidence(page);
+            continue;
+        }
         for (const auto& table : page.visible_tables) {
             if (page_error || !paint_table(table)) return false;
         }
         paint_evidence(page);
+        const bool monitoring = page.source_page.facts.historical_t2 || page.source_page.facts.mean_shift;
         for (const auto& plot : page.visible_plots) {
-            if (page_error || !paint_plot(plot)) return false;
+            if (page_error || !paint_plot(plot, monitoring)) return false;
         }
     }
+    return !page_error;
+}
+
+bool ReportBody::paint_baseline(const domain::ReportPageView& page)
+{
+    const auto& table = page.visible_tables.front();
+    // Keep the chart beside its baseline summary, ahead of long per-row results.
+    const bool pairs = table.headers.size() == 2 && table.rows.size() >= 6 && table.rows.size() <= 14
+        && std::all_of(table.rows.begin(), table.rows.end(), [](const auto& row) { return row.size() == 2; });
+    if (pairs) {
+        auto summary = table;
+        const auto half = (table.rows.size() + 1) / 2;
+        summary.headers.insert(summary.headers.end(), table.headers.begin(), table.headers.end());
+        summary.rows.resize(half);
+        for (std::size_t i = 0; i < half; ++i) {
+            auto& row = summary.rows[i];
+            if (i + half < table.rows.size()) {
+                const auto& right = table.rows[i + half];
+                row.insert(row.end(), right.begin(), right.end());
+            } else row.resize(4);
+        }
+        if (!paint_table(summary)) return false;
+    } else if (!paint_table(table)) return false;
+    for (const auto& plot : page.visible_plots)
+        if (page_error || !paint_plot(plot, true)) return false;
+    for (std::size_t i = 1; i < page.visible_tables.size(); ++i)
+        if (page_error || !paint_table(page.visible_tables[i])) return false;
     return !page_error;
 }
 
@@ -322,6 +357,42 @@ void ReportBody::paint_metadata()
     }
 }
 
+void ReportBody::paint_monitoring_metrics(const domain::InterpretationFacts& facts)
+{
+    if (!facts.historical_t2 && !facts.mean_shift) return;
+    ensure_space(72);
+    if (page_error) return;
+    const auto tile = [&](int index, const QString& label, const QString& value, bool alert = false) {
+        const auto width = (page_rect.width() - 16) / 3;
+        const auto x = cursor.x() + index * (width + 8);
+        const auto y = cursor.y() + 3;
+        note_text(label);
+        note_text(value);
+        const QColor accent(alert ? "#AA4025" : "#15696D");
+        painter.fillRect(QRectF(x, y, width, 42), QColor(alert ? "#FEF1EA" : "#EAF5F4"));
+        painter.fillRect(QRectF(x, y, 3, 42), accent);
+        painter.setPen(QColor("#405C67"));
+        painter.setFont(QFont(family, 8));
+        painter.drawText(QRectF(x + 11, y + 4, width - 16, 13), Qt::AlignVCenter, label);
+        painter.setPen(accent);
+        painter.setFont(QFont(family, 12, QFont::Bold));
+        painter.drawText(QRectF(x + 11, y + 17, width - 16, 22), Qt::AlignVCenter, value);
+    };
+    if (facts.historical_t2) {
+        const auto& f = *facts.historical_t2;
+        tile(0, english ? "Monitored rows" : "监控有效行数", QString::number(f.monitored_count));
+        tile(1, english ? "Above UCL" : "超限行数", QString::number(f.alarm_count), f.alarm_count != 0);
+        tile(2, english ? "Peak T²" : "最大 T²", QString::number(f.maximum, 'g', 9));
+    } else {
+        const auto& f = *facts.mean_shift;
+        tile(0, english ? "Observations" : "有效观测数", QString::number(f.observation_count));
+        tile(1, english ? "Mean shifts" : "均值变点数", QString::number(f.starts.size()));
+        tile(2, english ? "First new segment starts at row" : "首个变点后的起始行",
+             f.starts.empty() ? QStringLiteral("—") : QString::number(f.starts.front()));
+    }
+    cursor.advance(52);
+}
+
 void ReportBody::paint_summary(const domain::ReportPageView& page_view)
 {
     const domain::OutputPage& page = page_view.source_page;
@@ -348,6 +419,8 @@ void ReportBody::paint_summary(const domain::ReportPageView& page_view)
     const auto is_error = [](const auto& item) {
         return item.severity == domain::DiagnosticMessage::Severity::error;
     };
+    if (!sections.empty() && std::none_of(page.diagnostics.begin(), page.diagnostics.end(), is_error))
+        paint_monitoring_metrics(page.facts);
     // In a customer summary, put results on the first page, unless an error
     // makes the original warning-first order essential.
     const bool lead = document.profile.template_kind == domain::ReportTemplateKind::customer
@@ -362,6 +435,17 @@ void ReportBody::paint_summary(const domain::ReportPageView& page_view)
     for (const auto& section : sections) {
         if (lead && section.heading == conclusion) continue;
         paint_section(section, section.heading == conclusion);
+    }
+    if (page_view.show_parameter_summary && (page.facts.historical_t2 || page.facts.mean_shift)
+        && !page.computation_traces.empty()) {
+        const auto& trace = page.computation_traces.front();
+        std::string title = page.facts.historical_t2
+            ? (english ? "Phase II upper limit" : "第二阶段控制上限")
+            : (english ? "Segmentation objective" : "分段目标值");
+        if (document.profile.include_formula_references && !page_view.show_evidence_appendix)
+            title += " · " + tr_report("report.formula_references", lang, &missing).toStdString()
+                + " " + trace.formula_id;
+        paint_section({title, {trace.plain_formula + "    " + trace.substituted_text}}, false);
     }
 }
 
@@ -413,6 +497,7 @@ void ReportBody::paint_evidence(const domain::ReportPageView& page_view)
     const auto error = tr_report("interp.analysis_error_prefix", lang, &missing);
     for (const auto& diagnostic : page_view.visible_diagnostics) {
         const auto message = QString::fromStdString(diagnostic.message);
+        if (bullets.contains(message)) continue;
         using Severity = domain::DiagnosticMessage::Severity;
         if (diagnostic.severity == Severity::warning
             && bullets.contains(apply_one_arg(limitation, message))) continue;
@@ -450,6 +535,10 @@ void ReportBody::paint_evidence(const domain::ReportPageView& page_view)
             if (ref.kind != domain::EvidenceKind::formula_reference) {
                 continue;
             }
+            const auto& page = page_view.source_page;
+            if (page_view.show_parameter_summary && (page.facts.historical_t2 || page.facts.mean_shift)
+                && !page.computation_traces.empty()
+                && ref.formula_ref_id == page.computation_traces.front().formula_id) continue;
             if (!drew_heading) {
                 draw_wrapped(
                     tr_report("report.formula_references", lang, &missing),
@@ -580,14 +669,17 @@ bool ReportBody::paint_table(const domain::StatisticTable& table_block)
         [&](std::size_t row_index) {
             if (page_error) return;
             const auto& row = table_block.rows[row_index];
+            const bool alarm = (table_block.title == "逐行监控" || table_block.title == "Observation scores")
+                && row.size() == 4 && (row.back() == "超限" || row.back() == "Above UCL");
             const double row_height = row_heights[row_index];
             double x = page_rect.left();
             for (std::size_t column = 0; column < table_block.headers.size(); ++column) {
                 const QRectF cell(x, cursor.y(), column_widths[column], row_height);
-                if (row_index % 2) painter.fillRect(cell, QColor("#f5f9fb"));
+                if (alarm) painter.fillRect(cell, QColor("#fef1ea"));
+                else if (row_index % 2) painter.fillRect(cell, QColor("#f5f9fb"));
                 painter.setPen(QPen(QColor("#d3dfe6"), 0.5));
                 painter.drawRect(cell);
-                painter.setPen(QColor("#223949"));
+                painter.setPen(alarm ? QColor("#993511") : QColor("#223949"));
                 const QString text = column < row.size()
                     ? display_cell_text(row[column])
                     : QStringLiteral("—");
@@ -609,7 +701,7 @@ bool ReportBody::paint_table(const domain::StatisticTable& table_block)
     return !page_error;
 }
 
-bool ReportBody::paint_plot(const domain::PlotSpec& plot)
+bool ReportBody::paint_plot(const domain::PlotSpec& plot, bool monitoring)
 {
     ChartModel chart_model = chart_model_from_plot(plot);
     chart_model.language_tag = lang;
@@ -639,7 +731,8 @@ bool ReportBody::paint_plot(const domain::PlotSpec& plot)
     constexpr double spacing = 10.0;
     const double limit = page_rect.height() - caption_height - spacing;
     const double remaining = page_rect.bottom() - cursor.y() - caption_height - spacing;
-    const double chart_height = std::min(410.0, remaining >= 340.0 ? remaining : limit);
+    const double share_threshold = monitoring ? 216.0 : 340.0;
+    const double chart_height = std::min(410.0, remaining >= share_threshold ? remaining : limit);
     if (chart_height < 180.0) {
         if (error_message) {
             *error_message = QCoreApplication::translate("DataLabUi",
@@ -648,7 +741,9 @@ bool ReportBody::paint_plot(const domain::PlotSpec& plot)
         return false;
     }
     const QRectF chart_bounds(page_rect.left(), 0.0, page_rect.width(), chart_height);
-    QRectF chart_rect = ReportPainter::contain(chart_bounds, 16.0 / 9.0);
+    const double aspect = monitoring
+        ? std::clamp(page_rect.width() / chart_height, 16.0 / 9.0, 3.1) : 16.0 / 9.0;
+    QRectF chart_rect = ReportPainter::contain(chart_bounds, aspect);
     ensure_space(chart_height + caption_height + spacing);
     if (page_error) return false;
     chart_rect.translate(0.0, cursor.y());

@@ -1120,6 +1120,16 @@ void AnalysisSetupDialog::set_settings_title(const QString& text)
     settings_title_->setText(text);
 }
 
+void AnalysisSetupDialog::add_action_row(QWidget* actions)
+{
+    roles_layout_->addRow(actions);
+}
+
+void AnalysisSetupDialog::set_input_visible(const QString& id, bool visible)
+{
+    if (auto* editor = findChild<QWidget*>(id)) roles_layout_->setRowVisible(editor, visible);
+}
+
 void AnalysisSetupDialog::set_description(const QString& text)
 {
     description_->setText(text);

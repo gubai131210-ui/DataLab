@@ -4,6 +4,26 @@
   "learning_center_wave": 4,
   "shared_families": [
     {
+      "family_id": "historical_monitoring",
+      "dataset_id": "t2_two_var_shift",
+      "command_ids": [
+        "hotelling_t2",
+        "historical_t2"
+      ],
+      "why": "固定前 30 行后，对比同表估计与新行预测的区别。",
+      "buried_ok": true
+    },
+    {
+      "family_id": "mean_shift_monitoring",
+      "dataset_id": "imr_spi_shift",
+      "command_ids": [
+        "imr",
+        "mean_shift_pelt"
+      ],
+      "why": "同一序列分别核对单点异常和持续水平变化。",
+      "buried_ok": true
+    },
+    {
       "family_id": "msa_crossed_aiag",
       "dataset_id": "msa_crossed_aiag",
       "command_ids": [
@@ -3170,6 +3190,33 @@
     }
   },
   "mappings": [
+    {
+      "command_id": "historical_t2",
+      "title": "历史基准监控 T²",
+      "menu_path": "控制图 > 多元 / 稀有事件",
+      "implemented_status": "implemented",
+      "requires_data": true,
+      "dataset_id": "t2_two_var_shift",
+      "role_map": {
+        "variables": "长度_mm,宽度_mm"
+      },
+      "import_worksheet_name": "demo_t2_two_var_shift",
+      "no_import_reason": null
+    },
+    {
+      "command_id": "mean_shift_pelt",
+      "title": "均值变点检测",
+      "menu_path": "统计 > 时间序列",
+      "implemented_status": "implemented",
+      "requires_data": true,
+      "dataset_id": "imr_spi_shift",
+      "role_map": {
+        "value": "锡膏高度_um",
+        "row_label": "片号"
+      },
+      "import_worksheet_name": "demo_imr_spi_shift",
+      "no_import_reason": null
+    },
     {
       "command_id": "accelerated_life",
       "title": "加速寿命分析",

@@ -612,8 +612,10 @@ ENTRIES.append(entry(
 ))
 
 from help_catalog_families import add_remaining
+from monitoring_lessons import monitoring_entries
 
 add_remaining(entry, fb, t, frac, sqrt, ENTRIES, bar, dbar, heading, line, cases, stack, sub, sup)
+ENTRIES.extend(monitoring_entries())
 
 
 def main() -> None:

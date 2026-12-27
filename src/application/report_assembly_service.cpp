@@ -1,4 +1,5 @@
 #include "application/report_assembly_service.h"
+#include "application/monitoring_report.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -639,6 +640,11 @@ void append_formula_refs_from_facts(
 {
     const domain::InterpretationFacts& facts = page.facts;
 
+    if (facts.historical_t2 || facts.mean_shift) {
+        const std::string id = facts.historical_t2 ? "historical_t2" : "mean_shift_pelt";
+        append_formula_ref(out, page_prefix + ":formula:" + id, "formula_reference", id);
+    }
+
     if (facts.capability.has_value()) {
         const domain::CapabilityFacts& cap = *facts.capability;
         const std::string method_id = cap.method.empty() ? "capability" : cap.method;
@@ -751,6 +757,22 @@ std::string stable_content_digest(const std::string& text)
 std::string facts_fingerprint(const domain::InterpretationFacts& facts)
 {
     std::ostringstream stream;
+    if (facts.historical_t2) {
+        const auto& f = *facts.historical_t2;
+        stream << "historical_t2|" << f.model_id << '|' << f.history_count << '|'
+               << f.history_skipped << '|' << f.variable_count << '|' << f.monitored_count
+               << '|' << f.skipped_count << '|' << f.alarm_count << '|' << f.first_alarm_row
+               << '|' << optional_double_text(f.alpha) << '|' << optional_double_text(f.upper_limit)
+               << '|' << optional_double_text(f.maximum) << '|' << f.imported << ';';
+    }
+    if (facts.mean_shift) {
+        const auto& f = *facts.mean_shift;
+        stream << "mean_shift_pelt|" << f.observation_count << '|' << f.minimum_length << '|'
+               << optional_double_text(f.penalty) << '|' << optional_double_text(f.residual_sse)
+               << '|' << f.automatic;
+        for (const auto row : f.starts) stream << '|' << row;
+        stream << ';';
+    }
     if (facts.capability.has_value()) {
         const auto& c = *facts.capability;
         stream << "cap|" << optional_double_text(c.cp) << '|' << optional_double_text(c.cpk)
@@ -791,6 +813,7 @@ std::string facts_fingerprint(const domain::InterpretationFacts& facts)
                << optional_double_text(d.standard_deviation) << ';';
     }
     stream << "empty=" << (!facts.capability && !facts.spc && !facts.multivariate_spc
+                           && !facts.historical_t2 && !facts.mean_shift
                            && !facts.reliability && !facts.doe && !facts.descriptive);
     return stable_content_digest(stream.str());
 }
@@ -1076,7 +1099,10 @@ domain::ReportPageView apply_report_profile(
             if (table.rows.size() > profile.max_preview_rows) {
                 view.truncated_table_row_count += table.rows.size() - profile.max_preview_rows;
             }
-            view.visible_tables.push_back(truncate_table(table, profile.max_preview_rows));
+            if (auto preview = monitoring_preview(page, table, profile.max_preview_rows))
+                view.visible_tables.push_back(std::move(*preview));
+            else
+                view.visible_tables.push_back(truncate_table(table, profile.max_preview_rows));
         }
     }
 
@@ -1088,8 +1114,8 @@ domain::ReportPageView apply_report_profile(
                 plot.subtitle = customer_facet_caption(plot.subtitle);
             }
             // Presentation-only visibility caption; does not recompute series.
-            if (!page.configuration.excluded_rows.empty()
-                || !page.configuration.hidden_rows.empty()) {
+            if (!page.facts.historical_t2 && !page.facts.mean_shift
+                && (!page.configuration.excluded_rows.empty() || !page.configuration.hidden_rows.empty())) {
                 const std::string visibility =
                     "excluded=" + std::to_string(page.configuration.excluded_rows.size())
                     + " hidden=" + std::to_string(page.configuration.hidden_rows.size())

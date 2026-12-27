@@ -22,4 +22,12 @@ inline bool chart_series_is_visible(const ChartSeriesStyle& style)
 // source-row linking. Exact coordinate equality identifies that existing contract.
 bool chart_primary_mirrors_series(const ChartModel& model);
 
+// Worksheet observations against a single, constant, upper limit.
+bool chart_has_fixed_upper_limit(const ChartModel& model);
+
+bool worksheet_series(const ChartModel& model);
+
+// Coalesce selection rings only for densely selected primary observations.
+inline constexpr std::size_t individual_marker_limit = 4096;
+
 } // namespace datalab::reporting

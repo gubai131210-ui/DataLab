@@ -33,6 +33,8 @@ public:
     void add_role(const QString& id, const QString& label, bool multi, bool optional);
     void add_role(const analysis_commands::RoleSpec& spec);
     QWidget* add_input(const analysis_commands::InputSpec& spec);
+    void add_action_row(QWidget* actions);
+    void set_input_visible(const QString& id, bool visible);
     QWidget* add_line_edit(const QString& id, const QString& label, const QString& placeholder = {});
     QList<int> role_indices(const QString& id) const;
     int first_role_index(const QString& id) const;

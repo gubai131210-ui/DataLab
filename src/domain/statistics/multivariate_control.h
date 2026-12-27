@@ -9,6 +9,10 @@
 
 namespace datalab::domain::statistics {
 
+// One-sided Phase II prediction limit for an independent individual.
+double hotelling_prediction_limit(std::size_t history_size, std::size_t dimension,
+                                  double alpha);
+
 struct HotellingT2Options {
     double alpha = 0.05;
     std::string phase = "phase1";  // phase1 | phase2

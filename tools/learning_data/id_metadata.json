@@ -1,6 +1,60 @@
 {
-  "union_count": 186,
+  "union_count": 188,
   "entries": [
+    {
+      "id": "historical_t2",
+      "command": {
+        "id": "historical_t2",
+        "menu_label": "历史基准监控 T²",
+        "dialog_title": "历史基准监控 T²",
+        "menu_path": "控制图",
+        "requires_data": true,
+        "roles": [
+          {
+            "id": "variables",
+            "label": "监控变量"
+          }
+        ]
+      },
+      "help": {
+        "title": "历史基准监控 T²",
+        "category": "控制图",
+        "menu_path": "控制图 > 多元 / 稀有事件",
+        "implemented_status": "implemented",
+        "purpose": "用确认稳定的历史数据建立固定基准，检查新批次中哪些行的多个测量值联合偏离。",
+        "output_description": "固定基准摘要、上控制限、各待测行 T² 与超限标记、趋势图。",
+        "interpretation_limits": "超限提示联合偏离，不能据此判废或认定某一列是原因。基准失稳、量纲变化和强自相关都会影响判读。"
+      }
+    },
+    {
+      "id": "mean_shift_pelt",
+      "command": {
+        "id": "mean_shift_pelt",
+        "menu_label": "均值变点检测",
+        "dialog_title": "均值变点检测 · PELT",
+        "menu_path": "统计",
+        "requires_data": true,
+        "roles": [
+          {
+            "id": "value",
+            "label": "测量列"
+          },
+          {
+            "id": "row_label",
+            "label": "行标签"
+          }
+        ]
+      },
+      "help": {
+        "title": "均值变点检测",
+        "category": "统计",
+        "menu_path": "统计 > 时间序列",
+        "implemented_status": "implemented",
+        "purpose": "从按时间顺序排列的测量值中，定位平均水平发生持续变化的候选边界。",
+        "output_description": "分段数、惩罚与目标值、变点两侧行号、分段统计和均值阶梯图。",
+        "interpretation_limits": "候选边界需要现场核查。变点不直接给出根因、显著性概率或在线报警时刻。"
+      }
+    },
     {
       "id": "accelerated_life",
       "command": {

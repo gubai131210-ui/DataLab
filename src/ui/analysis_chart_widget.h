@@ -38,7 +38,8 @@ public:
         std::size_t excluded_count,
         std::size_t hidden_count,
         std::size_t analysis_n = 0,
-        std::size_t display_n = 0);
+        std::size_t display_n = 0,
+        bool plot_hidden = false);
     bool copy_to_clipboard();
 signals:
     void rows_selected(const std::vector<std::size_t>& rows);
@@ -97,6 +98,7 @@ private:
     std::size_t hidden_count_ = 0;
     std::size_t analysis_n_ = 0;
     std::size_t display_n_ = 0;
+    bool plot_hidden_ = false;
     QPoint last_mouse_position_;
     QPoint selection_start_;
     QPoint selection_end_;
