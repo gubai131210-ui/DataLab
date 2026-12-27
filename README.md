@@ -124,9 +124,13 @@ cmake --build build/analytics-release --target package_dist
 - **多元回归**　[NIST Longley](https://www.itl.nist.gov/div898/strd/lls/data/Longley.shtml) 的回归截距认证值为 `−3482258.63459582`，DataLab 算得 `−3482258.634595816`。即使 R² 达到 0.995479，最大 VIF 仍达 1788.51，解释单个系数时要考虑共线性。
 - **新批次预测**　[分组调参实验](docs/research/editor-and-tuning-2026-12-15.md)使用 UCI 混凝土和建筑能效数据。DataLab 与独立复算的逐行折外预测最大绝对差约为 **3.19 × 10⁻¹¹**。这个差值衡量两套实现的一致性。用混凝土实测强度评估预测误差时，单独调参的弹性网络均方根误差（RMSE）为 **10.4747 MPa**，三模型自动选择为 **10.4814 MPa**。增加候选模型未降低这组数据的预测误差。
 
-[Windows Release 验证记录](https://github.com/gubai131210-ui/DataLab/actions/runs/49435847686)显示，代码版本 `70db41c` 的 **118 个 CTest 测试目标全部通过**，分层检查和便携包验证通过。另对三种报告模板的[中英文 PDF 样本](docs/research/editor-and-tuning-2026-12-15.md#中英文-pdf)共 6 份进行了抽查。
+[Windows Release 验证记录](https://github.com/gubai131210-ui/DataLab/actions/runs/52073945728)显示，代码版本 `74eb8ae` 的 **123 个 CTest 测试目标全部通过**，分层检查和便携包验证通过。两种监控方法覆盖中英文、三种模板、正常和异常输入，共回读 [84 份 PDF、242 页](docs/research/monitoring-validation.md#界面与报告)。
 
 ## 内存泄漏与稳定性测试
+
+### 历史基准监控与均值变点
+
+使用 10 万个新点测试 T²，使用 25 万个观测值测试均值变点。两版分别连续运行 100 轮，T² 全选重绘的中位耗时从 702.5 毫秒降至 17 毫秒。改进版进程峰值工作集为 200.40 MiB。短期采样中的内存和句柄数有所增长，仍需长期观察。详见[分项计时、资源采样与报告对照](docs/research/monitoring-validation.md#release-连续运行与图表响应)。
 
 ### MES 批量读取与数据处理
 

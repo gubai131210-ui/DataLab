@@ -35,6 +35,7 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QWheelEvent>
 #include <QProcess>
 #include <QPushButton>
@@ -133,6 +134,22 @@ QString template_name(ReportTemplateKind kind)
     if (kind == ReportTemplateKind::audit) return "audit";
     if (kind == ReportTemplateKind::customer) return "customer";
     return "engineer";
+}
+
+ChartModel spiky_monitoring_trace(int count)
+{
+    ChartModel model;
+    model.kind = ChartKind::Control;
+    model.value_style.color = "#1565c0";
+    model.value_style.line_width = 1.8;
+    model.value_style.point_style = ChartPointStyle::Circle;
+    for (int i = 0; i < count; ++i) {
+        model.values.push_back(i % 2500 == 1250 ? 90.0 : 1.0);
+        model.source_rows.push_back(i + 30);
+        model.x_values.push_back(i + 31.0);
+        model.upper.push_back(12.0);
+    }
+    return model;
 }
 
 template<typename Accept>
@@ -709,6 +726,98 @@ private slots:
             QVERIFY(color_count(dense, area(7303), red) > 4);
             QVERIFY(color_count(dense, ring(9999), orange) > 6);
             QCOMPARE(model.view.selected_points.size(), model.values.size());
+        }
+    }
+
+    void denseSpikesStayConnected()
+    {
+        auto model = spiky_monitoring_trace(100000);
+        for (std::size_t i = 0; i < model.values.size(); ++i) model.view.selected_points.push_back(i);
+        const auto blue = [](QColor c) { return c.blue() > 130 && c.blue() > c.red() + 50; };
+        const auto red = [](QColor c) { return c.red() > 150 && c.blue() < 115 && c.green() < 115; };
+        const auto orange = [](QColor c) { return c.red() > 205 && c.green() > 110 && c.blue() < 75; };
+        const QSize size(1008, 500);
+        for (const auto dpi : {1.0, 1.25, 2.0}) {
+            const auto image = ChartRenderer::render_to_pixmap(model, size, dpi).toImage();
+            const auto context = build_control_plot_context(model, QRectF(QPointF(), size));
+            QVERIFY(context.valid);
+            for (int i = 1250; i < 100000; i += 2500) {
+                const auto point = [&](double value) {
+                    return (context.mapper.to_pixel(model.x_values[i], value) * dpi).toPoint();
+                };
+                const auto peak = point(90.0);
+                const auto radius = qRound((model.value_style.point_size + 3.0) * dpi);
+                QVERIFY(color_count(image, QRect(peak - QPoint(4, 4), QSize(9, 9)), red) > 4);
+                for (int dx : {-radius, radius})
+                    QVERIFY(color_count(image, QRect(peak + QPoint(dx - 2, -2), QSize(5, 5)), orange) > 1);
+                const int top = point(65.0).y();
+                const int bottom = point(25.0).y();
+                QVERIFY(top < bottom);
+                for (int y = top; y <= bottom; ++y)
+                    QVERIFY(color_count(image, QRect(peak.x() - 4, y, 9, 1), blue) > 0);
+            }
+        }
+    }
+
+    void monitoringTraceOpacity()
+    {
+        auto model = spiky_monitoring_trace(5000);
+        const QSize size(1008, 500);
+        const auto context = build_control_plot_context(model, QRectF(QPointF(), size));
+        QVERIFY(context.valid);
+        const auto center = context.mapper.to_pixel(model.x_values[1250], 45.0).toPoint();
+        const QRect band(center - QPoint(4, 10), QSize(9, 21));
+        const auto strong = [](QColor c) { return c.blue() > c.red() + 110; };
+        const auto overdrawn = [](QColor c) { return c.blue() > c.red() + 60; };
+        const auto soft = [](QColor c) { return c.blue() > c.red() + 15; };
+        const auto render = [&] { return ChartRenderer::render_to_pixmap(model, size).toImage(); };
+        QVERIFY(color_count(render(), band, strong) > 8);
+        model.value_style.opacity = 0.25;
+        const auto faded = render();
+        // A single pass at 25% yields a blue/red difference of 43, two passes yield 75.
+        QCOMPARE(color_count(faded, band, overdrawn), 0);
+        QVERIFY(color_count(faded, band, soft) > 8);
+        model.value_style.opacity = 0.0;
+        QCOMPARE(color_count(render(), band, soft), 0);
+    }
+
+    void denseShiftSelectionAndHover()
+    {
+        DataTable table;
+        table.columns = {"Width"};
+        for (int i = 0; i < 5000; ++i) table.rows.push_back({i < 2500 ? "5" : "8"});
+        table.rows[1250][0] = "11";
+        table.rows[3750][0] = "11";
+        AnalysisConfiguration options;
+        options.mean_shift.minimum_length = 20;
+        options.mean_shift.penalty = 40.0;
+        const auto page = mean_shift_page(table, options);
+        QVERIFY(page.facts.mean_shift && !page.plots.empty());
+        QCOMPARE(page.facts.mean_shift->starts, std::vector<std::size_t>{2501});
+        auto model = chart_model_from_plot(page.plots.front());
+        for (std::size_t i = 0; i < model.values.size(); ++i) model.view.selected_points.push_back(i);
+        model.view.hovered_point = 3750;
+        const QSize size(1008, 500);
+        const QRectF area(QPointF(), size);
+        const auto context = build_chart_plot_context(model, area);
+        QVERIFY(context.valid);
+        for (const auto dpi : {1.0, 1.25, 2.0}) {
+            QImage overlay(size * dpi, QImage::Format_ARGB32_Premultiplied);
+            overlay.setDevicePixelRatio(dpi);
+            overlay.fill(Qt::transparent);
+            QPainter painter(&overlay);
+            painter.setRenderHint(QPainter::Antialiasing);
+            chart_interaction::paint_selection(painter, model, area);
+            painter.end();
+            const auto ring = [&](int i) {
+                const auto right = context.mapper.to_pixel(model.x_values[i], model.values[i])
+                                   + QPointF(model.value_style.point_size + 3.0, 0.0);
+                return QRect((right * dpi).toPoint() - QPoint(2, 2), QSize(5, 5));
+            };
+            const auto orange = [](QColor c) { return c.alpha() > 140 && c.red() > 205 && c.blue() < 75; };
+            const auto blue = [](QColor c) { return c.alpha() > 140 && c.blue() > 150 && c.red() < 80; };
+            QVERIFY(color_count(overlay, ring(1250), orange) > 1);
+            QVERIFY(color_count(overlay, ring(3750), blue) > 1);
         }
     }
 

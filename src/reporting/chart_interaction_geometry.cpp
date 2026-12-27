@@ -3,7 +3,9 @@
 #include "reporting/chart_plot_context.h"
 #include "reporting/chart_series_contract.h"
 
+#include <QImage>
 #include <QLineF>
+#include <QPaintEngine>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPainterPathStroker>
@@ -383,6 +385,29 @@ bool dense_primary_selection(const ChartModel& model)
                        [count](std::size_t i) { return i < count; });
 }
 
+// Draw a selected ring once per frame at screen resolution. Vector output and
+// transformed views still use the exact ellipse at each observation.
+QImage selection_stamp(const QPainter& painter, double radius, const QPen& pen)
+{
+    if (!painter.paintEngine() || painter.paintEngine()->type() != QPaintEngine::Raster
+        || painter.compositionMode() != QPainter::CompositionMode_SourceOver
+        || painter.viewTransformEnabled()
+        || painter.worldTransform().type() > QTransform::TxTranslate) return {};
+    const auto scale = painter.device()->devicePixelRatioF();
+    if (!(scale >= 1.0 && scale <= 4.0)) return {};
+    const auto half = static_cast<int>(std::ceil((radius + 2) * scale));
+    QImage image(half * 2, half * 2, QImage::Format_ARGB32_Premultiplied);
+    if (image.isNull()) return {};
+    image.setDevicePixelRatio(scale);
+    image.fill(Qt::transparent);
+    QPainter stamp(&image);
+    stamp.setRenderHint(QPainter::Antialiasing, painter.testRenderHint(QPainter::Antialiasing));
+    stamp.setPen(pen);
+    stamp.drawEllipse(QPointF(half / scale, half / scale), radius, radius);
+    stamp.end();
+    return image;
+}
+
 bool paint_dense_selection(QPainter& painter, const ChartModel& model, const QRectF& area)
 {
     if (!dense_primary_selection(model)) return false;
@@ -391,15 +416,19 @@ bool paint_dense_selection(QPainter& painter, const ChartModel& model, const QRe
         || context.plot.width() <= 1 || context.plot.height() <= 1) return false;
     const double radius = std::clamp(model.value_style.point_size, 1.0, 12.0) + 3.0;
     datalab::reporting::ChartPixelCoverage rings(context.plot, radius + 1.0);
+    const QPen selection_pen(QColor("#e67e22"), 2.0);
+    const auto stamp = selection_stamp(painter, radius, selection_pen);
+    const auto half = stamp.isNull() ? 0.0 : stamp.deviceIndependentSize().width() / 2.0;
     const auto draw = [&](std::size_t i, bool hover) {
         const auto point = context.mapper.to_pixel(model.x_values[i], model.values[i]);
         if (hover ? !finite_point(point) : !rings.first(point)) return;
-        painter.drawEllipse(point, radius, radius);
+        if (hover || stamp.isNull()) painter.drawEllipse(point, radius, radius);
+        else painter.drawImage(point - QPointF(half, half), stamp);
     };
     painter.save();
     painter.setClipRect(context.plot, Qt::IntersectClip);
     painter.setBrush(Qt::NoBrush);
-    painter.setPen(QPen(QColor("#e67e22"), 2.0));
+    painter.setPen(selection_pen);
     for (const auto i : model.view.selected_points) draw(i, false);
     if (model.view.hovered_point) {
         painter.setPen(QPen(QColor("#1565c0"), 2.0));

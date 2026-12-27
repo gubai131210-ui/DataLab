@@ -12,6 +12,7 @@
 #include "reporting/chart_series_contract.h"
 
 #include <QFontMetricsF>
+#include <QPaintEngine>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
@@ -389,6 +390,22 @@ FixedLimitView fixed_limit_view(const ChartModel& model, const ChartPlotContext&
     return view;
 }
 
+void draw_fixed_limit_trace(QPainter& painter, const QPolygonF& line, const QPen& pen,
+                            const ChartSeriesStyle& style)
+{
+    painter.setPen(pen);
+    // Rasterizing a single, wide, self-overlapping stroke is expensive for repeated
+    // narrow spikes. Retain continuous joins for vector output, dash phase and alpha.
+    if (line.size() <= 256 || pen.style() != Qt::SolidLine || pen.color().alpha() != 255
+        || datalab::reporting::chart_series_opacity(style) != 1.0 || painter.opacity() != 1.0
+        || !painter.paintEngine() || painter.paintEngine()->type() != QPaintEngine::Raster) {
+        painter.drawPolyline(line);
+        return;
+    }
+    for (qsizetype i = 1; i < line.size(); ++i)
+        painter.drawLine(line.at(i - 1), line.at(i));
+}
+
 void render_control(QPainter& painter, const QRectF& area, const ChartModel& model)
 {
     const ChartSeries* first_series = nullptr;
@@ -529,14 +546,15 @@ void render_control(QPainter& painter, const QRectF& area, const ChartModel& mod
             QColor(model.center_style.color), model.center_style.line_width,
             qt_line_style(model.center_style.line_style)));
     }
+    QColor value_color(model.value_style.color);
+    if (fixed.active) value_color.setAlphaF(value_color.alphaF() * chart_series_opacity(model.value_style));
     if (chart_series_is_visible(model.value_style)) {
-        const QPen pen(QColor(model.value_style.color), model.value_style.line_width,
+        const QPen pen(value_color, model.value_style.line_width,
                        qt_line_style(model.value_style.line_style));
         if (fixed.markers.empty()) {
             draw_series(model.values, pen);
         } else if (pen.widthF() > 0.0) {
-            painter.setPen(pen);
-            painter.drawPolyline(fixed.line);
+            draw_fixed_limit_trace(painter, fixed.line, pen, model.value_style);
         }
     }
     if (fixed.active && model.upper_style.visible && model.upper_style.line_width > 0) {
@@ -593,7 +611,6 @@ void render_control(QPainter& painter, const QRectF& area, const ChartModel& mod
                 || (i < model.upper.size() && std::isfinite(model.upper[i]) && model.values[i] > model.upper[i]));
         const int special_cause_test = failed_test_number();
         const bool special_cause = out_of_control || special_cause_test > 0;
-        const QColor value_color(model.value_style.color);
         painter.setBrush(selected ? QColor("#ff9800")
                                    : (special_cause ? QColor("#d32f2f") : value_color));
         if (!chart_series_is_visible(model.value_style) || !std::isfinite(x_at(i)) || !std::isfinite(model.values[i])) {
