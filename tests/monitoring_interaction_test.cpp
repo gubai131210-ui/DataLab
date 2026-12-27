@@ -28,6 +28,7 @@
 #include <QAction>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QLabel>
@@ -411,6 +412,9 @@ private slots:
         auto* source = dialog.findChild<QComboBox*>("baseline_source");
         auto* end = dialog.findChild<QSpinBox*>("history_end");
         QVERIFY(source && end && end->isVisible());
+        const auto* alpha = dialog.findChild<QDoubleSpinBox*>("monitor_alpha");
+        QVERIFY(alpha && alpha->toolTip().contains("一批内至少一次误报"));
+        QVERIFY(alpha->accessibleDescription().contains("单个新点"));
         dialog.findChild<QPushButton*>("baseline_all")->click();
         QCOMPARE(end->value(), 44);
         source->setCurrentIndex(1);
@@ -508,7 +512,10 @@ private slots:
         auto* mode = dialog.findChild<QComboBox*>("penalty_mode");
         auto* penalty = dialog.findChild<QLineEdit*>("shift_penalty");
         QVERIFY(mode && penalty && !penalty->isVisible());
+        const auto* hint = dialog.findChild<QLabel*>("dialog_description");
+        QVERIFY(hint && hint->text().contains("正自相关"));
         mode->setCurrentIndex(1);
+        QVERIFY(!hint->text().contains("自动惩罚"));
         QVERIFY(penalty->isVisible());
         AnalysisConfiguration c;
         for (const char* invalid : {"", "0", "-2", "inf", "nan", "1e999", "3abc"}) {
@@ -520,6 +527,7 @@ private slots:
         QCOMPARE(c.mean_shift.penalty.value_or(0), 0.001);
         capture(dialog, "manual-small");
         mode->setCurrentIndex(0);
+        QVERIFY(hint->text().contains("正自相关"));
         QVERIFY(apply(dialog, t, "mean_shift_pelt", c).valid);
         QVERIFY(!c.mean_shift.penalty);
     }
@@ -605,9 +613,16 @@ private slots:
             auto* mode = dialog.findChild<QComboBox*>(history ? "baseline_source" : "penalty_mode");
             QVERIFY(mode);
             QCOMPARE(mode->itemText(1), history ? "Saved baseline" : "Set manually");
-            mode->setCurrentIndex(1);
             auto* description = dialog.findChild<QLabel*>("dialog_description");
-            QVERIFY(description && description->text().contains(history ? "units" : "penalty"));
+            QVERIFY(description);
+            if (history) {
+                const auto* alpha = dialog.findChild<QDoubleSpinBox*>("monitor_alpha");
+                QVERIFY(alpha && alpha->toolTip().contains("at least one false alarm"));
+            } else {
+                QVERIFY(description->text().contains("Positive autocorrelation"));
+            }
+            mode->setCurrentIndex(1);
+            QVERIFY(description->text().contains(history ? "units" : "penalty"));
             dialog.show();
             QVERIFY(QTest::qWaitForWindowExposed(&dialog));
             capture(dialog, cmd->id + "-en");

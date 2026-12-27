@@ -91,8 +91,8 @@ Sections t2_text(const HistoricalT2Facts& f, bool en)
             {en ? "Baseline" : "历史基准", {details}},
             {en ? "Review" : "复核建议", {next}},
             {en ? "Assumptions" : "适用条件",
-             {en ? "Phase II assumes independent, approximately multivariate normal observations and a stable baseline. New rows never update the baseline."
-                 : "第二阶段假设观测独立、近似多元正态且历史过程稳定。待测行不更新基准。"}}};
+             {en ? "Phase II assumes a stable, fixed baseline and independent, approximately multivariate normal observations. The nominal false alarm probability is α per point. The chance of at least one false alarm is usually higher per batch."
+                 : "第二阶段假设历史过程稳定、观测独立且近似多元正态。待测行不更新基准。α 为单点名义误报概率，整批至少一次误报的概率通常更高。"}}};
 }
 
 Sections shift_text(const MeanShiftFacts& f, bool en)
@@ -109,11 +109,11 @@ Sections shift_text(const MeanShiftFacts& f, bool en)
         + (f.automatic ? (en ? " (automatic)" : "（自动）") : (en ? " (manual)" : "（手动）"));
     return {{en ? "Detected shifts" : "分段结论", {summary, setting}},
             {en ? "Review" : "复核建议",
-             {en ? "Check changeover and maintenance records. Repeat with a different penalty or minimum length to assess sensitivity."
+             {en ? "Check maintenance and changeover logs. Check autocorrelation in a stable period. Vary the penalty or minimum length to test sensitivity."
                  : "对应换型、换刀或维修记录进行核实。调整惩罚或最短段长，复核位置是否稳定。"}},
             {en ? "Scope" : "适用范围",
-             {en ? "Offline mean shifts in worksheet order. Trends, outliers and autocorrelation can also cause splits. Segments require a separate stability check."
-                 : "按工作表顺序离线检测均值变化。趋势、离群值和自相关也可能产生分段，段内稳定性需另行检验。"}}};
+             {en ? "Offline analysis in worksheet order. Trends, outliers and positive autocorrelation can cause extra splits. Check stability within each segment."
+                 : "按工作表顺序离线检测。趋势、离群值也可能产生分段。请在稳定时段检查自相关，正自相关可能导致过多分段。段内稳定性需另行检验。"}}};
 }
 
 Sections narrative(const OutputPage& page, bool en)

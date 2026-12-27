@@ -77,6 +77,9 @@ def read_pdf(path, render):
 def verify_history(text, name, english, details):
     assert "LCL" not in text and "控制下限" not in text
     assert all(term in text for term in T2[name]), "Alarm count or UCL"
+    assert ("nominalfalsealarmprobabilityisαperpoint" if english else "α为单点名义误报概率") in text
+    batch_risk = "atleastonefalsealarmisusuallyhigherperbatch" if english else "整批至少一次误报的概率通常更高"
+    assert batch_risk in text, "Batch risk"
     if name == "filtered":
         assert "displayomitsboth" not in text
         assert ("Hiddenrowsremaineligible" if english else "隐藏行仍按相同规则") in text
@@ -102,6 +105,8 @@ def verify_history(text, name, english, details):
 
 def verify_shifts(text, name, english, details):
     assert all(term in text for term in PELT[name])
+    risk = "positiveautocorrelationcancauseextrasplits" if english else "正自相关可能导致过多分段"
+    assert risk in text, "Serial correlation"
     if name == "flat":
         assert ("Nomeanchangedetected" if english else "当前设置下未检出均值变点") in text
         assert "→" not in text

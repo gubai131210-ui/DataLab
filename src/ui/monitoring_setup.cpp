@@ -61,7 +61,7 @@ void setup_shift(AnalysisSetupDialog& dialog, std::size_t rows)
         dialog.set_input_visible("shift_penalty", manual);
         dialog.set_description(manual
             ? ui_tr("按工作表顺序分析，标签不参与排序。惩罚越大，保留的变点通常越少。")
-            : ui_tr("按工作表顺序分析，标签只用于回查。自动惩罚根据相邻差值估计，最短段长按行数计算。"));
+            : ui_tr("按工作表行序分析，标签只用于回查。自动惩罚取决于相邻差值，正自相关可能导致过多分段。"));
     };
     QObject::connect(choice, &QComboBox::currentIndexChanged, &dialog, update);
     QObject::connect(choice, &QComboBox::currentIndexChanged, &dialog, [&dialog, penalty] {
@@ -153,7 +153,11 @@ void setup_history(AnalysisSetupDialog& dialog, const DataTable& table, const An
     auto* mode = dialog.findChild<QComboBox*>("baseline_source");
     label->setPlaceholderText(ui_tr("可选，如 2026-12 A 批"));
     label->setMaxLength(64);
-    dialog.findChild<QDoubleSpinBox*>("monitor_alpha")->setSingleStep(0.001);
+    auto* alpha = dialog.findChild<QDoubleSpinBox*>("monitor_alpha");
+    alpha->setSingleStep(0.001);
+    const auto risk = ui_tr("α 是在控时单个新点的名义误报概率。一批内至少一次误报的概率通常更高。");
+    alpha->setAccessibleDescription(risk);
+    alpha->setToolTip(alpha->toolTip() + "\n" + risk);
     dialog.set_run_button_text(ui_tr("开始监控"));
 
     // A hidden snapshot field participates in restore/reset but is deliberately

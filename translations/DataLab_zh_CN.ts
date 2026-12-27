@@ -11371,8 +11371,12 @@
         <translation>按工作表顺序分析，标签不参与排序。惩罚越大，保留的变点通常越少。</translation>
     </message>
     <message id="monitoring.auto_hint">
-        <source>按工作表顺序分析，标签只用于回查。自动惩罚根据相邻差值估计，最短段长按行数计算。</source>
-        <translation>按工作表顺序分析，标签只用于回查。自动惩罚根据相邻差值估计，最短段长按行数计算。</translation>
+        <source>按工作表行序分析，标签只用于回查。自动惩罚取决于相邻差值，正自相关可能导致过多分段。</source>
+        <translation>按工作表行序分析，标签只用于回查。自动惩罚取决于相邻差值，正自相关可能导致过多分段。</translation>
+    </message>
+    <message id="monitoring.batch_risk">
+        <source>α 是在控时单个新点的名义误报概率。一批内至少一次误报的概率通常更高。</source>
+        <translation>α 是在控时单个新点的名义误报概率。一批内至少一次误报的概率通常更高。</translation>
     </message>
     <message id="monitoring.file_type">
         <source>DataLab T² 基准 (*.dlt2)</source>

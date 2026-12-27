@@ -113,6 +113,7 @@ cmake --build build/analytics-release --target package_dist
 | [历史基准 T² 的逐点超限判定](docs/research/monitoring-validation.md#公开数据对照) | 用 R 的 qcc、NumPy QR 分解和 SciPy 分位数分别复算锅炉温度、红酒理化指标 | 606 / 606 |
 | [均值变点的最小代价与分段数](docs/research/monitoring-validation.md#变点检测的交叉验证) | 枚举长度 8 的三值序列、3 种最短段长、4 种惩罚，逐一对照无剪枝整数动态规划 | 78,732 / 78,732 |
 | [活塞环内径的变点位置](docs/research/monitoring-validation.md#汽车活塞环内径的变点) | 对 200 次内径测量和 40 个组均值分别改变最短段长和惩罚，和 ruptures、skchange 逐项核对 | 18 / 18 |
+| [单点与整批误报、变点的适用范围](docs/research/monitoring-validation.md#单点与整批的误报风险) | 模拟在控批次、相邻读数相关及不同大小的阶跃，独立复算 T² 判定和变点位置 | 80 万个评分、1 万条序列 |
 | [工作表公式、滑动中位数与 Hampel 筛查](docs/research/mes-and-worksheet-validation-2026-12-26.md#工作表计算与异常筛查) | 用 Python、SciPy、Decimal 和公开 CO₂ 周数据核对大数抵消、方差、舍入、余数、异常标记及缺测位置 | 210,405 / 210,405 |
 | [统计推断、寿命、分类、量具、过程能力与控制图](docs/research/inference-validation-2026-12-14.md) | 用 SciPy 等工具和独立公式复算，覆盖区间端点、缺失值和判定结果 | 38,481 / 38,481 |
 | [多元回归、共线性和分组分类](docs/research/regression-generalization-2026-12-14.md) | 对照 NIST 认证值、statsmodels、NumPy 等，核对系数、残差、VIF 和留出预测 | 95,555 / 95,555 |
@@ -125,7 +126,7 @@ cmake --build build/analytics-release --target package_dist
 - **多元回归**　[NIST Longley](https://www.itl.nist.gov/div898/strd/lls/data/Longley.shtml) 的回归截距认证值为 `−3482258.63459582`，DataLab 算得 `−3482258.634595816`。即使 R² 达到 0.995479，最大 VIF 仍达 1788.51，解释单个系数时要考虑共线性。
 - **新批次预测**　[分组调参实验](docs/research/editor-and-tuning-2026-12-15.md)使用 UCI 混凝土和建筑能效数据。DataLab 与独立复算的逐行折外预测最大绝对差约为 **3.19 × 10⁻¹¹**。这个差值衡量两套实现的一致性。用混凝土实测强度评估预测误差时，单独调参的弹性网络均方根误差（RMSE）为 **10.4747 MPa**，三模型自动选择为 **10.4814 MPa**。增加候选模型未降低这组数据的预测误差。
 
-[Windows Release 验证记录](https://github.com/gubai131210-ui/DataLab/actions/runs/52078193277)显示，代码版本 `c400f61` 的 **123 个 CTest 测试目标全部通过**，分层检查和便携包验证通过。两种监控方法覆盖中英文、三种模板、正常和异常输入，共回读 [84 份 PDF、242 页](docs/research/monitoring-validation.md#界面与报告)。
+[Windows Release 验证记录](https://github.com/gubai131210-ui/DataLab/actions/runs/52081791136)显示，代码版本 `144d0c3` 的 **123 个 CTest 测试目标全部通过**，分层检查和便携包验证通过。两种监控方法覆盖中英文、三种模板、正常和异常输入，共回读 [84 份 PDF、242 页](docs/research/monitoring-validation.md#界面与报告)。
 
 ## 内存泄漏与稳定性测试
 
@@ -133,7 +134,7 @@ cmake --build build/analytics-release --target package_dist
 
 使用 10 万个新点测试 T²，使用 25 万个观测值测试均值变点。两版分别连续运行 100 轮，T² 全选重绘的中位耗时从 702.5 毫秒降至 17 毫秒。改进版进程峰值工作集为 200.40 MiB。短期采样中的内存和句柄数有所增长，仍需长期观察。详见[分项计时、资源采样与报告对照](docs/research/monitoring-validation.md#release-连续运行与图表响应)。
 
-另完成 500 轮大表操作，首轮延长测试受 Qt 日志上限影响，逐轮计时不完整。独立复测学习中心两个监控教程时，遗留的临时数据库从 2 份减至 0 份。详见[延长运行、空闲回落与临时文件验证](docs/research/monitoring-validation.md#延长运行和临时文件)。
+调整 Qt 日志上限后，另一次 [500 轮大表复测](docs/research/monitoring-desktop-144d0c3.json)完整记录了 1,000 次分析，峰值工作集 217.06 MiB。独立复测学习中心两个监控教程时，遗留的临时数据库从 2 份减至 0 份。详见[延长运行、空闲回落与临时文件验证](docs/research/monitoring-validation.md#延长运行和临时文件)。
 
 ### MES 批量读取与数据处理
 
